@@ -202,6 +202,43 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .alpha button{padding:1px 4px}
 @media (min-width:821px){.alpha{display:none}}
 .genre{display:inline-block;margin:0 6px 6px 0}
+/* wrapped */
+.wr{margin:0}
+.wc{min-height:88vh;display:flex;align-items:center;padding:60px 28px}
+.wi{max-width:860px;width:100%;margin:0 auto}
+.wk{font-weight:800;text-transform:uppercase;letter-spacing:1.5px;font-size:14px;opacity:.85}
+.wbig{font-size:clamp(44px,9vw,104px);font-weight:900;line-height:.95;letter-spacing:-2px;margin:10px 0 14px;overflow-wrap:anywhere}
+.wnum{font-size:clamp(72px,17vw,190px);font-weight:900;line-height:.9;letter-spacing:-4px;margin:8px 0;font-variant-numeric:tabular-nums}
+.wl{font-size:clamp(17px,2.2vw,21px);max-width:620px;line-height:1.4}
+.c-dark{background:#111;color:#f4f2ee}.c-red{background:#e3262f;color:#fff}.c-blue{background:#1f3fd6;color:#fff}.c-lime{background:#c6f432;color:#111}.c-pink{background:#ff7ab6;color:#111}.c-orange{background:#ff8a1f;color:#111}
+.c-grad{background:linear-gradient(135deg,#ff5a4f,#ffb347);color:#111}
+.wsplit{display:flex;gap:36px;align-items:center}
+.wart{background:#0003 center/cover;aspect-ratio:1;border-radius:14px;box-shadow:0 20px 50px #0005}
+.wart.round{border-radius:50%}.wart.poster{aspect-ratio:2/3}
+.wsplit>.wart{width:min(40%,340px);flex:none}
+.wlist{list-style:none;padding:0;margin:18px 0 22px;counter-reset:w}
+.wlist li{display:flex;align-items:center;gap:14px;padding:8px 0;border-bottom:1px solid #0000001a;counter-increment:w}
+.c-pink .wlist li,.c-lime .wlist li{border-color:#0000001a}.c-dark .wlist li,.c-blue .wlist li{border-color:#ffffff1f}
+.wlist li::before{content:counter(w);font-weight:900;font-size:22px;width:30px;text-align:right;opacity:.6}
+.wth{width:48px;height:48px;border-radius:8px;background:#0002 center/cover;flex:none}.wth.round{border-radius:50%}
+.wnm{flex:1;min-width:0}.wnm b{display:block;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wnm small{opacity:.7}
+.wct{font-weight:800;font-variant-numeric:tabular-nums}
+.wlist.small li::before{font-size:16px}
+.walbs{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:20px}
+.walbs b{display:block;margin-top:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.walbs small{opacity:.65}
+.wposters{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:20px}
+.wbars{display:flex;flex-direction:column;gap:10px;margin-top:20px}
+.wbars div{display:grid;grid-template-columns:130px 1fr 60px;gap:12px;align-items:center;font-weight:700}
+.wbars i{display:block;height:22px;border-radius:6px;background:#111}
+.wbars b{text-align:right}
+.wclock{display:flex;align-items:flex-end;gap:4px;height:180px;margin-top:26px}
+.wclock i{flex:1;background:#fff;border-radius:4px 4px 0 0;opacity:.9}
+.wclk{display:flex;justify-content:space-between;font-size:12px;opacity:.7;margin-top:6px}
+.wsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:22px;margin:20px 0}
+.wsum b{display:block;font-size:26px;font-weight:900;line-height:1.1;overflow-wrap:anywhere}.wsum small{font-weight:700;opacity:.7;text-transform:uppercase;font-size:12px;letter-spacing:1px}
+.wbanner{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:26px;padding:22px 26px;border-radius:18px;background:linear-gradient(120deg,#e3262f,#ff7ab6 55%,#ffb347);color:#fff;font-weight:800}
+.wbanner span{font-size:22px;letter-spacing:-.4px}.wbanner small{display:block;font-weight:600;opacity:.85;font-size:13px}
+@media (max-width:820px){.wc{padding:70px 18px 50px;min-height:80vh}.wsplit{flex-direction:column;align-items:flex-start;gap:22px}.wsplit>.wart{width:62%}.walbs{grid-template-columns:repeat(2,1fr);gap:16px}.wposters{grid-template-columns:repeat(3,1fr)}.wbars div{grid-template-columns:96px 1fr 44px}}
 .settings label{display:block;margin:14px 0 6px;color:var(--dim);font-size:13px}
 .settings input,.settings select{width:100%;max-width:520px;padding:11px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}
 </style>
@@ -242,6 +279,7 @@ pip:'<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width=
 air:'<path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><path d="m12 15 5 6H7z"/>',
 trailer:'<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/>',
 };
+I.star='<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>';
 const ic=(n,s='')=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${s}>${I[n]}</svg>`;
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -298,7 +336,7 @@ const app=$('#app');
 let views=[];let libs={};
 function shell(){
  const nav=[['home','Home','home'],['movies','Movies','movie'],['shows','Shows','tv'],['music','Music','music'],['search','Search','search']];
- app.innerHTML=`<aside id="side"><div class="logo"><i></i>Marquee</div>${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}<div class="grow"></div><a class="nav" href="#/settings" data-n="settings">${ic('gear')}Settings</a></aside>
+ app.innerHTML=`<aside id="side"><div class="logo"><i></i>Marquee</div>${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}<a class="nav" href="#/wrapped" data-n="wrapped">${ic('star')}Wrapped</a><div class="grow"></div><a class="nav" href="#/settings" data-n="settings">${ic('gear')}Settings</a></aside>
  <main id="main"></main><nav id="tabs">${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}</nav><div id="miniwrap"></div>`;
 }
 function setNav(n){$$('.nav').forEach(a=>a.classList.toggle('on',a.dataset.n===n))}
@@ -342,6 +380,7 @@ async function homePage(){
  if(hero.length){h+=`<section class="hero" id="hero">${hero.map((it,i)=>`<div class="bg" style="background-image:url('${img(it,'Backdrop',1920)}');opacity:${i?0:1}"></div>`).join('')}<div class="txt"></div><div class="dots">${hero.map((_,i)=>`<b class="${i?'':'on'}"></b>`).join('')}</div></section>`}
  h+=`<div class="page" style="${hero.length?'padding-top:0;position:relative;z-index:3':''}">`;
  if(!hero.length)h+='<h1>Home</h1>';
+ {const _m=new Date().getMonth();if(_m>=10||_m<1)h+=`<a class="wbanner" href="#/wrapped"><div><span>Your ${_m<1?new Date().getFullYear()-1:new Date().getFullYear()} Wrapped is here</span><small>Your year in music, films and shows</small></div>${ic('star','width=34 height=34')}</a>`}
  h+=rowHtml('Continue watching',resume.Items,'wide').replace('class="row"','class="row resume"');
  h+=rowHtml('Next up',nextup.Items,'wide').replace('class="row"','class="row resume"');
  h+=`<h2>Libraries</h2><div class="row">${views.map(v=>`<div class="card wide" data-id="${v.Id}" data-type="UserView"><div class="im" style="background-image:url('${img(v,'Primary',500)}')"></div><div class="t">${esc(v.Name)}</div></div>`).join('')}</div>`;
@@ -398,7 +437,7 @@ async function musicPage(libId){
  setNav('music');
  const ml=libs.music;if(!libId){if(!ml?.length){main().innerHTML='<div class="page"><h1>Music</h1><div class="empty">No music library found.</div></div>';return}libId=ml[0].Id}
  const tabs=[['home','Listen now'],['albums','Albums'],['artists','Artists'],['songs','Songs'],['playlists','Playlists'],['favs','Favourites']];
- main().innerHTML=`<div class="page"><h1>Music</h1><div class="bar">${tabs.map(([k,t])=>`<button class="chip ${k===musicTab?'on':''}" data-mt="${k}">${t}</button>`).join('')}<button class="chip" id="shuf">${ic('shuffle','width=14 height=14 style="vertical-align:-2px"')} Shuffle all</button></div><div id="mbody"><div class="loader"><i></i></div></div></div>`;
+ main().innerHTML=`<div class="page"><h1>Music</h1><div class="bar">${tabs.map(([k,t])=>`<button class="chip ${k===musicTab?'on':''}" data-mt="${k}">${t}</button>`).join('')}<a class="chip" href="#/wrapped">${ic('star','width=14 height=14 style="vertical-align:-2px"')} Wrapped</a><button class="chip" id="shuf">${ic('shuffle','width=14 height=14 style="vertical-align:-2px"')} Shuffle all</button></div><div id="mbody"><div class="loader"><i></i></div></div></div>`;
  $$('[data-mt]').forEach(b=>b.onclick=()=>{musicTab=b.dataset.mt;musicPage(libId)});
  $('#shuf').onclick=async()=>{const r=await api(`/Items?${qs({userId:U(),ParentId:libId,IncludeItemTypes:'Audio',Recursive:true,SortBy:'Random',Limit:200,Fields:'MediaSources'})}`);playTracks(r.Items,0)};
  const body=$('#mbody');
@@ -825,6 +864,72 @@ function closeVideo(silent){
  if(!silent)route();
 }
 
+/* ---------- wrapped ---------- */
+async function fetchAll(path,params,max=6000){
+ let out=[],start=0;
+ while(out.length<max){const r=await api(`${path}?${qs({...params,StartIndex:start,Limit:1000})}`);const it=r.Items||[];out=out.concat(it);start+=it.length;if(!it.length||start>=r.TotalRecordCount)break}
+ return out;
+}
+const yr=d=>d?new Date(d).getFullYear():0;
+async function wrappedPage(){
+ setNav('wrapped');
+ const Y=new Date().getMonth()<1?new Date().getFullYear()-1:new Date().getFullYear();
+ main().innerHTML=`<div class="page"><div class="loader" style="padding-top:30vh"><i></i></div><div class="empty">Crunching your ${Y}…</div></div>`;
+ const f={userId:U(),Recursive:true,Filters:'IsPlayed',Fields:'Genres,RunTimeTicks,DateCreated',EnableImageTypes:'Primary',ImageTypeLimit:1,EnableTotalRecordCount:true};
+ const [songs,vids,log]=await Promise.all([
+  fetchAll('/Items',{...f,IncludeItemTypes:'Audio'}),
+  fetchAll('/Items',{...f,IncludeItemTypes:'Movie,Episode'}),
+  api(`/System/ActivityLog/Entries?${qs({minDate:`${Y}-01-01T00:00:00Z`,Limit:20000})}`).then(r=>r.Items||[]).catch(()=>null)]);
+ const S_=songs.filter(s=>yr(s.UserData?.LastPlayedDate)===Y&&s.UserData?.PlayCount);
+ const V_=vids.filter(v=>yr(v.UserData?.LastPlayedDate)===Y);
+ const plays=S_.reduce((a,s)=>a+s.UserData.PlayCount,0);
+ const mins=Math.round(S_.reduce((a,s)=>a+s.UserData.PlayCount*(s.RunTimeTicks||0)/6e8,0));
+ const add=(m,k,v,extra)=>{if(!k)return;const e=m.get(k)||{n:0,mins:0,...extra};e.n+=v.n;e.mins+=v.mins;m.set(k,e)};
+ const arts=new Map,albs=new Map,gens=new Map;
+ for(const s of S_){const pc=s.UserData.PlayCount,m=pc*(s.RunTimeTicks||0)/6e8;
+  const a=s.ArtistItems?.[0]||(s.AlbumArtists?.[0]);if(a)add(arts,a.Id,{n:pc,mins:m},{name:a.Name,id:a.Id});
+  if(s.AlbumId)add(albs,s.AlbumId,{n:pc,mins:m},{name:s.Album,id:s.AlbumId,artist:s.AlbumArtist,tag:s.AlbumPrimaryImageTag});
+  for(const g of s.Genres||[])add(gens,g,{n:pc,mins:m},{name:g})}
+ const top=(m,k=10)=>[...m.values()].sort((a,b)=>b.n-a.n).slice(0,k);
+ const topSongs=[...S_].sort((a,b)=>b.UserData.PlayCount-a.UserData.PlayCount).slice(0,10);
+ const topArts=top(arts),topAlbs=top(albs,6),topGens=top(gens,5);
+ const movies=V_.filter(v=>v.Type==='Movie'),eps=V_.filter(v=>v.Type==='Episode');
+ const vidMins=Math.round(V_.reduce((a,v)=>a+(v.UserData.PlayCount||1)*(v.RunTimeTicks||0)/6e8,0));
+ const shows=new Map;for(const e of eps)add(shows,e.SeriesId,{n:1,mins:(e.RunTimeTicks||0)/6e8},{name:e.SeriesName,id:e.SeriesId});
+ const topShows=top(shows,5);
+ // activity log (admins only): hours/months
+ let hours=null,months=null,dow=null;
+ if(log){const mine=log.filter(e=>e.UserId&&e.UserId.replace(/-/g,'')===U().replace(/-/g,'')&&/Playback$/.test(e.Type||'')&&!/Stopped/.test(e.Type));
+  if(mine.length>20){hours=Array(24).fill(0);months=Array(12).fill(0);dow=Array(7).fill(0);for(const e of mine){const d=new Date(e.Date);if(d.getFullYear()!==Y)continue;hours[d.getHours()]++;months[d.getMonth()]++;dow[d.getDay()]++}}}
+ if(!plays&&!V_.length){main().innerHTML=`<div class="page"><h1>Wrapped ${Y}</h1><div class="empty">Not enough plays yet this year. Go watch and listen to something!</div></div>`;return}
+ const fmt=n=>n.toLocaleString();
+ const artImg=a=>`${base}/Items/${a.id}/Images/Primary?fillWidth=600&quality=85`;
+ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],DAY=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+ const peakH=hours?hours.indexOf(Math.max(...hours)):null;
+ const hourLabel=h=>h===0?'midnight':h<12?h+'am':h===12?'noon':(h-12)+'pm';
+ const vibe=peakH==null?'':peakH<5?'Night owl':peakH<11?'Early riser':peakH<17?'Daytime grinder':peakH<21?'Evening winder-downer':'Late-night listener';
+ let h=`<div class="wr"><a class="back" href="#/home">${ic('back','width=22 height=22')}</a>
+ <section class="wc c-dark"><div class="wi"><div class="wk">${esc(auth.userName)}'s</div><div class="wbig">Wrapped<br>${Y}</div><p class="wl">Everything you watched and played on your own server this year. Scroll down.</p></div></section>`;
+ if(plays){
+  h+=`<section class="wc c-red"><div class="wi"><div class="wk">You listened for</div><div class="wnum">${fmt(mins)}</div><div class="wk">minutes</div><p class="wl">That's ${fmt(Math.round(mins/60))} hours, across ${fmt(plays)} plays of ${fmt(S_.length)} different songs.</p></div></section>`;
+  if(topArts[0]){const a=topArts[0];h+=`<section class="wc c-blue"><div class="wi wsplit"><div class="wart round" style="background-image:url('${artImg(a)}')"></div><div><div class="wk">Your top artist</div><div class="wbig">${esc(a.name)}</div><p class="wl">${fmt(a.n)} plays, ${fmt(Math.round(a.mins))} minutes. That's ${Math.round(a.n/plays*100)}% of everything you played.</p><button class="btn pri" data-wplay="artist" data-id="${a.id}">${ic('play')}Play ${esc(a.name)}</button></div></div></section>`}
+  h+=`<section class="wc c-lime"><div class="wi"><div class="wk">Your top songs</div><ol class="wlist">${topSongs.map(s=>`<li><span class="wth" style="background-image:url('${img(s,'Primary',120)}')"></span><span class="wnm"><b>${esc(s.Name)}</b><small>${esc((s.Artists||[]).join(', '))}</small></span><span class="wct">${s.UserData.PlayCount}×</span></li>`).join('')}</ol><button class="btn" style="background:#111;color:#fff;border:0" data-wplay="top">${ic('play')}Play your top 10</button></div></section>`;
+  if(topArts.length>1)h+=`<section class="wc c-pink"><div class="wi"><div class="wk">Your top artists</div><ol class="wlist">${topArts.map(a=>`<li><span class="wth round" style="background-image:url('${artImg(a)}')"></span><span class="wnm"><b>${esc(a.name)}</b><small>${fmt(Math.round(a.mins))} min</small></span><span class="wct">${fmt(a.n)}</span></li>`).join('')}</ol></div></section>`;
+  if(topAlbs.length)h+=`<section class="wc c-dark"><div class="wi"><div class="wk">Albums on repeat</div><div class="walbs">${topAlbs.map((a,i)=>`<a href="#/item/${a.id}"><div class="wart" style="background-image:url('${base}/Items/${a.id}/Images/Primary?fillWidth=400&quality=85')"></div><b>${i+1}. ${esc(a.name)}</b><small>${esc(a.artist||'')} · ${fmt(a.n)} plays</small></a>`).join('')}</div></div></section>`;
+  if(topGens.length)h+=`<section class="wc c-orange"><div class="wi"><div class="wk">Your sound</div><div class="wbig">${esc(topGens[0].name)}</div><div class="wbars">${topGens.map(g=>`<div><span>${esc(g.name)}</span><i style="width:${Math.max(4,g.n/topGens[0].n*100)}%"></i><b>${fmt(g.n)}</b></div>`).join('')}</div></div></section>`;
+ }
+ if(hours){const mx=Math.max(...hours),bm=months.indexOf(Math.max(...months)),bd=dow.indexOf(Math.max(...dow));
+  h+=`<section class="wc c-blue"><div class="wi"><div class="wk">When you press play</div><div class="wbig">${vibe}</div><p class="wl">Your busiest hour was ${hourLabel(peakH)}. Your busiest day was ${DAY[bd]}, and ${MON[bm]} was your biggest month.</p><div class="wclock">${hours.map((v,i)=>`<i title="${hourLabel(i)}: ${v}" style="height:${Math.max(3,v/mx*100)}%"></i>`).join('')}</div><div class="wclk"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>11pm</span></div></div></section>`}
+ if(V_.length){
+  h+=`<section class="wc c-red"><div class="wi"><div class="wk">On screen</div><div class="wnum">${fmt(Math.round(vidMins/60))}</div><div class="wk">hours watched</div><p class="wl">${movies.length} film${movies.length===1?'':'s'} and ${eps.length} episode${eps.length===1?'':'s'}${topShows.length?`, across ${shows.size} show${shows.size===1?'':'s'}`:''}.</p></div></section>`;
+  if(topShows[0])h+=`<section class="wc c-dark"><div class="wi wsplit"><div class="wart poster" style="background-image:url('${base}/Items/${topShows[0].id}/Images/Primary?fillWidth=500&quality=85')"></div><div><div class="wk">Your top show</div><div class="wbig">${esc(topShows[0].name)}</div><p class="wl">${topShows[0].n} episodes, about ${fmt(Math.round(topShows[0].mins/60))} hours.</p>${topShows.length>1?`<ol class="wlist small">${topShows.slice(1).map(s=>`<li><span class="wnm"><b>${esc(s.name)}</b></span><span class="wct">${s.n} eps</span></li>`).join('')}</ol>`:''}</div></div></section>`;
+  if(movies.length)h+=`<section class="wc c-lime"><div class="wi"><div class="wk">Films you watched</div><div class="wposters">${movies.slice(0,12).map(m=>`<a href="#/item/${m.Id}" class="wart poster" style="background-image:url('${img(m,'Primary',300)}')"></a>`).join('')}</div></div></section>`;
+ }
+ h+=`<section class="wc c-grad"><div class="wi"><div class="wk">That's a wrap</div><div class="wbig">${Y}</div><div class="wsum">${plays?`<div><b>${fmt(mins)}</b><small>minutes of music</small></div><div><b>${esc(topArts[0]?.name||'-')}</b><small>top artist</small></div><div><b>${esc(topSongs[0]?.Name||'-')}</b><small>top song</small></div>`:''}${V_.length?`<div><b>${fmt(Math.round(vidMins/60))}h</b><small>watched</small></div>`:''}${topShows[0]?`<div><b>${esc(topShows[0].name)}</b><small>top show</small></div>`:''}</div><p class="wl" style="opacity:.7;font-size:13px">Counted from your play history on this server.</p></div></section></div>`;
+ main().innerHTML=h;window.scrollTo(0,0);
+ $$('[data-wplay]').forEach(b=>b.onclick=async()=>{if(b.dataset.wplay==='top')playTracks(topSongs,0);else{const r=await api(`/Items?${qs({userId:U(),ArtistIds:b.dataset.id,IncludeItemTypes:'Audio',Recursive:true,SortBy:'PlayCount',SortOrder:'Descending',Limit:50})}`);playTracks(r.Items,0)}});
+}
+
 /* ---------- login ---------- */
 function loginPage(msg){
  app.innerHTML=`<div id="login"><form id="lf"><div class="logo" style="padding:0 0 10px;font-size:30px"><i style="width:34px;height:34px"></i>Marquee</div><small>Your movies, shows and music, from your own server.</small>
@@ -856,6 +961,7 @@ async function route(){
   else if(p==='item')await itemPage(a);
   else if(p==='search')await searchPage();
   else if(p==='settings')settingsPage();
+  else if(p==='wrapped')await wrappedPage();
   else await homePage();
  }catch(e){if(auth?.token)main().innerHTML=`<div class="page"><div class="empty">Something went wrong: ${esc(e.message)}<br><br><button class="btn" onclick="route()">Try again</button></div></div>`}
  renderMini();
