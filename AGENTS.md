@@ -18,3 +18,12 @@ needed, and none should be added to this public repo.
   iPhone Safari (home-screen web app), desktop Safari, Chrome and Edge.
 - Talks to the Jellyfin REST API with the user's token; test against a real
   server where possible.
+
+## Music service (`server/`)
+- `server/app.py` is a small Python service on the NAS (instant YouTube Music
+  search, streaming proxy, "Add to NAS"). The site reaches it same-origin at
+  `/api/` (nginx proxies it). Endpoints: `GET /api/health`, `GET /api/search?q=`,
+  `GET /api/stream/<videoId>?api_key=<jellyfin token>`, `POST /api/add`,
+  `GET /api/jobs`. Every call except health needs a valid Jellyfin token.
+- The updater syncs `server/` to the NAS too; `app.py` restarts itself when it
+  changes. All settings are environment variables set on the NAS, never in git.
