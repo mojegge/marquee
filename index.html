@@ -269,7 +269,7 @@ button.route.active{color:var(--acc)!important}
 <h2 id="outTitle">Playback devices</h2>
 <p role="status"></p>
 <button class="btn choose"></button>
-<p id="mirror-help">Missing subtitles? Before connecting, open CC, select a language, then choose “Burn in for TV”.</p>
+<p id="mirror-help">Missing subtitles? Before connecting, open Marquee’s CC menu, tap “Burn in for TV” and choose a language if prompted.</p>
 <h3>Screen Mirroring</h3>
 <p>Connect to the same Wi-Fi as your TV. On iPhone or iPad, swipe down from the top right to open Control Center. On Mac, click Control Center in the menu bar.</p>
 <p>Choose <b>Screen Mirroring</b> and select your TV or Mac. Everything on your screen will be visible. To finish, open Screen Mirroring again and choose Stop Mirroring or deselect the display.</p>
@@ -1065,10 +1065,19 @@ function openVideoUI(){
  function menu(){
   const ex=$('#vp .menu');if(ex){ex.remove();return}
   const m=document.createElement('div');m.className='menu';
-  m.innerHTML=`<h4>Subtitles</h4>${V.curSub>=0?`<button data-burn class="${V.burn?'on':''}">${V.burn?'✓ TV subtitles · Switch back':'Burn in for TV'}</button>`:''}<button data-s="-1" class="${V.curSub===-1?'on':''}">Off</button>${V.subs.map(s=>`<button data-s="${s.Index}" class="${V.curSub===s.Index?'on':''}">${esc(s.DisplayTitle||s.Language||'Track '+s.Index)}</button>`).join('')}${V.auds.length>1?`<h4>Audio</h4>${V.auds.map(a=>`<button data-a="${a.Index}" class="${V.curAudio===a.Index?'on':''}">${esc(a.DisplayTitle||a.Language)}</button>`).join('')}`:''}<h4>Quality</h4>${[['140000000','Original'],['20000000','20 Mbps'],['8000000','8 Mbps'],['3000000','3 Mbps']].map(([v,l])=>`<button data-q="${v}" class="${S.get('vq','140000000')===v?'on':''}">${l}</button>`).join('')}`;
+  m.innerHTML=`<h4>Subtitles</h4><button data-burn class="${V.burn?'on':''}" ${V.subs.length?'':'disabled'}>${V.burn?'✓ Burn in for TV · Switch back':'Burn in for TV'}</button>${V.subs.length?'':'<small>No subtitle tracks available</small>'}<button data-s="-1" class="${V.curSub===-1?'on':''}">Off</button>${V.subs.map(s=>`<button data-s="${s.Index}" class="${V.curSub===s.Index?'on':''}">${esc(s.DisplayTitle||s.Language||'Track '+s.Index)}</button>`).join('')}${V.auds.length>1?`<h4>Audio</h4>${V.auds.map(a=>`<button data-a="${a.Index}" class="${V.curAudio===a.Index?'on':''}">${esc(a.DisplayTitle||a.Language)}</button>`).join('')}`:''}<h4>Quality</h4>${[['140000000','Original'],['20000000','20 Mbps'],['8000000','8 Mbps'],['3000000','3 Mbps']].map(([v,l])=>`<button data-q="${v}" class="${S.get('vq','140000000')===v?'on':''}">${l}</button>`).join('')}`;
   el.appendChild(m);
   m.onclick=e=>{const b=e.target.closest('button');if(!b)return;const pos=Math.floor(vTime(vid)*1e7);
    if(b.hasAttribute('data-burn')){
+    if(V.curSub<0){
+     const selecting=b.getAttribute('aria-pressed')!=='true';
+     b.setAttribute('aria-pressed',String(selecting));
+     b.classList.toggle('on',selecting);
+     b.textContent=selecting?'Choose a language below · Cancel':'Burn in for TV';
+     m.querySelector('[data-s="-1"]').hidden=selecting;
+     m.querySelector('[data-s="-1"]').style.display=selecting?'none':'';
+     return;
+    }
     b.disabled=true;b.textContent='Switching…';
     playVideo(V.id,pos,{...V.opts,burn:!V.burn,audio:V.curAudio,sub:V.curSub})
      .catch(()=>toast('Could not switch subtitle mode.'))
@@ -1076,6 +1085,11 @@ function openVideoUI(){
     return;
    }
    if(b.dataset.s!==undefined){const si=+b.dataset.s;const s=V.subs.find(x=>x.Index===si);
+    if(si>=0 && m.querySelector('[data-burn]').getAttribute('aria-pressed')==='true'){
+     m.remove();
+     playVideo(V.id,pos,{...V.opts,burn:true,audio:V.curAudio,sub:si}).catch(()=>toast('Could not enable TV subtitles.'));
+     return;
+    }
     if(!V.burn&&(si===-1||s&&s.IsTextSubtitleStream&&s.DeliveryMethod!=='Encode'&&V.method!=='Transcode')){V.curSub=si;V.opts.sub=si;addSubTrack(vid);if(si===-1)for(const t of vid.textTracks)t.mode='disabled';m.remove()}
     else playVideo(V.id,pos,{...V.opts,burn:si>=0&&V.burn,sub:si,audio:V.curAudio})}
    else if(b.dataset.a!==undefined)playVideo(V.id,pos,{...V.opts,audio:+b.dataset.a,sub:V.curSub,forceTranscode:V.method==='Transcode'});
