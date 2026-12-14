@@ -632,8 +632,9 @@ async function ytSearch(v){
  const have=new Set(lastLocalSongs.map(x=>norm(x.Name)+'|'+norm((x.Artists||[])[0])));
  items.forEach(x=>{x.inLib=have.has(norm(x.Name)+'|'+norm(x.Artists[0]))});
  b.innerHTML=items.length?`<h2><span>${ic('yt','width=20 height=20 style="vertical-align:-3px;color:#ff4e45"')} Play anything <small style="color:var(--dim);font-weight:500;font-size:13px">instant, lower quality · ${ic('dl','width=12 height=12')} adds it to your NAS</small></span></h2><div class="tracks withart" id="yttl">${items.map((x,i)=>trackRow(x,i,true)).join('')}</div>`:'';
- if(items.length)bindTracks($('#yttl'),items);
+ if(items.length){bindTracks($('#yttl'),items);items.slice(0,3).forEach(x=>prepareYt(x.yt.videoId));$('#yttl').addEventListener('pointerdown',e=>{const r=e.target.closest('.tr');const t=r&&items[+r.dataset.i];if(t)prepareYt(t.yt.videoId)})}
 }
+const prepared=new Set();function prepareYt(v){if(prepared.has(v))return;prepared.add(v);mapi('/prepare/'+v).catch(()=>prepared.delete(v))}
 function addLabel(t){const j=addJobs[t.yt.videoId];return j?.state==='done'?'On NAS':j&&j.state!=='error'?'Adding…':'Add to NAS'}
 function addBtn(t){const j=addJobs[t.yt.videoId];const done=j?.state==='done'||t.inLib;return `<button class="fav" data-add="${t.yt.videoId}" title="${done?'Already on your NAS':'Add to NAS (best quality)'}" style="${done?'color:#4ade80':''}">${ic(done?'check':'dl','width=18 height=18')}</button>`}
 let pollT;
@@ -764,7 +765,7 @@ function startTrack(){
   navigator.mediaSession.metadata=new MediaMetadata({title:t.Name,artist:(t.Artists||[]).join(', ')||t.AlbumArtist||'',album:t.Album||'',artwork:[{src:img(t,'Primary',512),sizes:'512x512',type:'image/jpeg'}]});
  }
  // prefetch next art
- const n=Q.list[Q.i+1];if(n){const im=new Image();im.src=img(n,'Primary',600)}
+ const n=Q.list[Q.i+1];if(n?.yt)prepareYt(n.yt.videoId);if(n){const im=new Image();im.src=img(n,'Primary',600)}
 }
 function report(stopped){const t=Q.list[Q.i];if(!t||!audio.src||t.yt)return;api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:t.Id,PositionTicks:Math.floor(audio.currentTime*1e7),IsPaused:audio.paused,PlayMethod:'DirectStream'}}).catch(()=>{})}
 function next(auto){

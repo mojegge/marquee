@@ -93,6 +93,11 @@ def resolve(vid):
         return hit
     with yt_dlp.YoutubeDL(YDL_STREAM) as ydl:
         info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
+    # Some YouTube clients hand out links that only start working at "available_at"
+    # (yt-dlp's own downloader sleeps for this too).
+    wait = (info.get("available_at") or 0) - time.time()
+    if wait > 0:
+        time.sleep(min(wait + 0.3, 15))
     url = info["url"]
     ext = info.get("ext") or "m4a"
     mime = "audio/mp4" if ext in ("m4a", "mp4") else "audio/webm"
@@ -101,6 +106,18 @@ def resolve(vid):
     hit = (exp, url, mime, info.get("filesize") or 0)
     _url_cache[vid] = hit
     return hit
+
+_resolving = set()
+def _safe_resolve(vid):
+    if vid in _resolving:
+        return
+    _resolving.add(vid)
+    try:
+        resolve(vid)
+    except Exception as e:
+        log("prepare failed", vid, e)
+    finally:
+        _resolving.discard(vid)
 
 # ---------- add to NAS ----------
 def safe(s):
@@ -262,6 +279,12 @@ class H(BaseHTTPRequestHandler):
             if path == "/search" and method == "GET":
                 q = (qs.get("q") or [""])[0].strip()
                 return self.send_json({"results": search(q) if len(q) > 1 else []})
+            m = re.fullmatch(r"/prepare/([\w-]{11})", path)
+            if m:  # warm the stream link in the background so the tap plays fast
+                vid = m.group(1)
+                if vid not in _url_cache:
+                    threading.Thread(target=_safe_resolve, args=(vid,), daemon=True).start()
+                return self.send_json({"ok": True})
             m = re.fullmatch(r"/stream/([\w-]{11})", path)
             if m and method in ("GET", "HEAD"):
                 return self.stream(m.group(1), method)
