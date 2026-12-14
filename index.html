@@ -588,9 +588,15 @@ function settingsPage(){
 /* ---------- music player ---------- */
 const audio=$('#audio');
 const Q={list:[],i:-1,shuffle:false,repeat:'off',orig:null};
-function audioUrl(t){
+let sourceIndex=0,playAttempt=0;
+function audioUrl(t,attempt){
+ const stream=`${base}/Audio/${t.Id}/stream`;
+ const common={DeviceId:devId,api_key:auth.token};
  const mq=+S.get('mq','0');
- const p={UserId:U(),DeviceId:devId,MaxStreamingBitrate:mq||140000000,Container:mq?'mp3,aac,m4a|aac':'opus,webm|opus,mp3,aac,m4a|aac,m4b|aac,flac,webma,webm|webma,wav,ogg',TranscodingContainer:'mp3',TranscodingProtocol:'http',AudioCodec:'mp3',api_key:auth.token,StartTimeTicks:0,EnableRedirection:true,EnableRemoteMedia:false};
+ // Original files support Safari's byte-range requests. Respect capped quality.
+ if(!mq && attempt===0)return stream+'?'+qs({...common,Static:true});
+ if(attempt===2)return stream+'.mp3?'+qs({...common,Static:false,AudioCodec:'mp3',AudioBitRate:mq||320000,MaxAudioChannels:2});
+ const p={UserId:U(),DeviceId:devId,MaxStreamingBitrate:mq||140000000,Container:mq?'mp3,aac,m4a|aac':'mp3,aac,m4a|aac,m4b|aac,flac,wav',TranscodingContainer:'mp3',TranscodingProtocol:'http',AudioCodec:'mp3',api_key:auth.token,StartTimeTicks:0,EnableRedirection:false,EnableRemoteMedia:false};
  if(mq)p.AudioBitRate=mq;
  return `${base}/Audio/${t.Id}/universal?${qs(p)}`;
 }
@@ -603,7 +609,8 @@ let reportT=0;
 function startTrack(){
  const t=Q.list[Q.i];if(!t)return;
  stopVideoIfAny();
- audio.src=audioUrl(t);audio.play().catch(()=>{});
+ sourceIndex=+S.get('mq','0')?1:0;
+ loadAudio(t);
  renderMini();renderNP();
  $$('.tr').forEach(r=>r.classList.toggle('playing',r.dataset.tid===t.Id));
  api('/Sessions/Playing',{method:'POST',body:{ItemId:t.Id,CanSeek:true,PlayMethod:'DirectStream',PositionTicks:0,IsPaused:false}}).catch(()=>{});
@@ -615,7 +622,7 @@ function startTrack(){
 }
 function report(stopped){const t=Q.list[Q.i];if(!t||!audio.src)return;api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:t.Id,PositionTicks:Math.floor(audio.currentTime*1e7),IsPaused:audio.paused,PlayMethod:'DirectStream'}}).catch(()=>{})}
 function next(auto){
- if(Q.repeat==='one'&&auto){audio.currentTime=0;audio.play();return}
+ if(Q.repeat==='one'&&auto){audio.currentTime=0;playAudio();return}
  report(true);
  if(Q.i<Q.list.length-1)Q.i++;else if(Q.repeat==='all')Q.i=0;else{audio.pause();renderMini();return}
  startTrack();
@@ -630,11 +637,34 @@ audio.addEventListener('timeupdate',()=>{
  if(Date.now()-reportT>10000){reportT=Date.now();report()}
  if('mediaSession' in navigator&&audio.duration&&isFinite(audio.duration)){try{navigator.mediaSession.setPositionState({duration:audio.duration,position:audio.currentTime,playbackRate:1})}catch{}}
 });
-let aErr=0;audio.addEventListener('playing',()=>{aErr=0});
-audio.addEventListener('error',()=>{if(!audio.src)return;aErr++;if(aErr>=3){toast("Can't play music right now. Check your connection.");audio.pause();aErr=0;return}toast('Could not play this song, skipping');setTimeout(()=>next(true),800)});
+function loadAudio(t){
+ audio.src=audioUrl(t,sourceIndex);
+ playAudio();
+}
+function playAudio(){
+ const attempt=++playAttempt;
+ audio.play().catch(err=>{
+  if(attempt!==playAttempt || err.name==='AbortError')return;
+  if(err.name==='NotAllowedError')toast('Tap Play to start music.');
+  // Media failures also dispatch an error event. Retry only there.
+  else if(!audio.error)toast('Playback failed. Tap Play to retry.');
+ });
+}
+function toggleAudio(){
+ if(!audio.paused){audio.pause();return}
+ if(audio.error)startTrack();else playAudio();
+}
+audio.addEventListener('error',()=>{
+ const t=Q.list[Q.i];
+ if(!t || !audio.error || audio.error.code===1)return;
+ if(sourceIndex<2){sourceIndex++;loadAudio(t);return}
+ ++playAttempt;
+ audio.pause();
+ toast('Could not stream this song. Tap Play to retry or skip to the next track.');
+});
 if('mediaSession' in navigator){
  const ms=navigator.mediaSession;
- ms.setActionHandler('play',()=>audio.play());ms.setActionHandler('pause',()=>audio.pause());
+ ms.setActionHandler('play',()=>{if(audio.paused)toggleAudio()});ms.setActionHandler('pause',()=>audio.pause());
  ms.setActionHandler('nexttrack',()=>next());ms.setActionHandler('previoustrack',()=>prev());
  try{ms.setActionHandler('seekto',d=>{audio.currentTime=d.seekTime})}catch{}
 }
@@ -642,7 +672,7 @@ function renderMini(){
  const w=$('#miniwrap');if(!w)return;const t=Q.list[Q.i];
  if(!t){w.innerHTML='';return}
  w.innerHTML=`<div id="mini"><div class="art" style="background-image:url('${img(t,'Primary',150)}')"></div><div class="info"><div class="tt">${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div></div><div class="ctl"><button class="hidem" id="m-prev">${ic('prev')}</button><button class="pp" id="m-pp">${ic(audio.paused?'play':'pause')}</button><button id="m-next">${ic('next')}</button></div><div class="pb"><i></i></div></div>`;
- $('#m-pp').onclick=()=>audio.paused?audio.play():audio.pause();$('#m-next').onclick=()=>next();$('#m-prev').onclick=prev;
+ $('#m-pp').onclick=toggleAudio;$('#m-next').onclick=()=>next();$('#m-prev').onclick=prev;
  $('#mini .info').onclick=$('#mini .art').onclick=()=>openNP();
 }
 let npOpen=false,npQueue=false;
@@ -663,7 +693,7 @@ function renderNP(){
  $('#np-x').onclick=()=>history.back();
  $('#np-q').onclick=()=>{npQueue=!npQueue;renderNP();if(npQueue)$('#npql .playing')?.scrollIntoView({block:'center'})};
  if(npQueue){$('#npql').onclick=e=>{const r=e.target.closest('.tr');if(r){Q.i=+r.dataset.i;startTrack()}}}
- $('#np-pp').onclick=()=>audio.paused?audio.play():audio.pause();$('#np-next').onclick=()=>next();$('#np-prev').onclick=prev;
+ $('#np-pp').onclick=toggleAudio;$('#np-next').onclick=()=>next();$('#np-prev').onclick=prev;
  $('#np-fav').onclick=async e=>{const b=e.currentTarget;await api(`/UserFavoriteItems/${t.Id}?${qs({userId:U()})}`,{method:fav?'DELETE':'POST'});t.UserData={...(t.UserData||{}),IsFavorite:!fav};renderNP();toast(fav?'Removed from favourites':'Added to favourites')};
  $('#np-sh').onclick=()=>{Q.shuffle=!Q.shuffle;const cur=Q.list[Q.i];if(Q.shuffle){Q.orig=Q.list.slice();const rest=Q.list.filter((_,k)=>k!==Q.i);Q.list=[cur,...shuffle(rest)];Q.i=0}else if(Q.orig){Q.list=Q.orig;Q.i=Q.list.findIndex(x=>x.Id===cur.Id);Q.orig=null}renderNP()};
  $('#np-rep').onclick=()=>{Q.repeat=Q.repeat==='off'?'all':Q.repeat==='all'?'one':'off';renderNP()};
