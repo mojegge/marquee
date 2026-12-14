@@ -1,0 +1,349 @@
+"""Marquee music service: instant YouTube Music search + streaming, and
+"Add to NAS" (Lidarr first, YouTube download as fallback).
+
+Runs next to the Marquee web app; nginx proxies /api/ to it.
+All settings come from environment variables (never commit real values):
+  JELLYFIN_URL     e.g. http://jellyfin:8096 (used to check sign-ins)
+  MUSIC_DIR        folder Jellyfin's music library scans (default /music)
+  LIDARR_URL, LIDARR_API_KEY   optional; Lidarr is tried first when set
+  MUSIC_UID, MUSIC_GID         owner for downloaded files (default 568)
+  PORT             default 8080
+"""
+import json, os, re, sys, time, threading, traceback, urllib.request, urllib.parse, urllib.error
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+import yt_dlp
+from ytmusicapi import YTMusic
+
+JF = os.environ.get("JELLYFIN_URL", "").rstrip("/")
+MUSIC_DIR = os.environ.get("MUSIC_DIR", "/music")
+LIDARR = os.environ.get("LIDARR_URL", "").rstrip("/")
+LIDARR_KEY = os.environ.get("LIDARR_API_KEY", "")
+UID, GID = int(os.environ.get("MUSIC_UID", "568")), int(os.environ.get("MUSIC_GID", "568"))
+PORT = int(os.environ.get("PORT", "8080"))
+CODE_MTIME = os.path.getmtime(__file__)
+
+ytm = YTMusic()
+_lock = threading.Lock()
+_auth_cache = {}      # token -> (expires, user)
+_search_cache = {}    # query -> (expires, results)
+_url_cache = {}       # videoId -> (expires, url, mime, size)
+jobs = {}             # videoId -> job dict
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+# ---------- auth: any valid Jellyfin sign-in may use this ----------
+def check_token(token):
+    if not token or not JF:
+        return None
+    now = time.time()
+    hit = _auth_cache.get(token)
+    if hit and hit[0] > now:
+        return hit[1]
+    req = urllib.request.Request(JF + "/Users/Me", headers={
+        "Authorization": f'MediaBrowser Client="Marquee", Device="music-service", DeviceId="marquee-music", Version="1.0", Token="{token}"'})
+    try:
+        with urllib.request.urlopen(req, timeout=6) as r:
+            user = json.load(r)
+    except Exception:
+        user = None
+    _auth_cache[token] = (now + (600 if user else 30), user)
+    return user
+
+# ---------- search ----------
+def thumb(t):
+    th = t.get("thumbnails") or []
+    if not th:
+        return ""
+    u = th[-1]["url"]
+    return re.sub(r"=w\d+-h\d+", "=w544-h544", u)
+
+def search(q):
+    key = q.lower().strip()
+    hit = _search_cache.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    out = []
+    for r in ytm.search(q, filter="songs", limit=20):
+        vid = r.get("videoId")
+        if not vid:
+            continue
+        out.append({
+            "videoId": vid,
+            "title": r.get("title"),
+            "artists": [a["name"] for a in (r.get("artists") or []) if a.get("name")],
+            "album": (r.get("album") or {}).get("name") or "",
+            "duration": r.get("duration_seconds") or 0,
+            "thumb": thumb(r),
+            "explicit": bool(r.get("isExplicit")),
+        })
+    _search_cache[key] = (time.time() + 3600, out)
+    if len(_search_cache) > 2000:
+        _search_cache.clear()
+    return out
+
+# ---------- streaming ----------
+YDL_STREAM = {"quiet": True, "no_warnings": True, "skip_download": True,
+              "format": "140/bestaudio[ext=m4a]/bestaudio"}
+
+def resolve(vid):
+    hit = _url_cache.get(vid)
+    if hit and hit[0] > time.time():
+        return hit
+    with yt_dlp.YoutubeDL(YDL_STREAM) as ydl:
+        info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
+    url = info["url"]
+    ext = info.get("ext") or "m4a"
+    mime = "audio/mp4" if ext in ("m4a", "mp4") else "audio/webm"
+    m = re.search(r"[?&]expire=(\d+)", url)
+    exp = int(m.group(1)) - 300 if m else time.time() + 3 * 3600
+    hit = (exp, url, mime, info.get("filesize") or 0)
+    _url_cache[vid] = hit
+    return hit
+
+# ---------- add to NAS ----------
+def safe(s):
+    s = re.sub(r'[\\/:*?"<>|]+', "", s or "").strip().strip(".")
+    return s[:120] or "Unknown"
+
+def lidarr(path, method="GET", body=None):
+    req = urllib.request.Request(LIDARR + "/api/v1" + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"X-Api-Key": LIDARR_KEY, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        t = r.read()
+        return json.loads(t) if t else None
+
+def try_lidarr(job):
+    """Ask Lidarr for the album this song is on. Returns a message, or None if Lidarr can't help."""
+    if not (LIDARR and LIDARR_KEY and job.get("album") and job.get("artist")):
+        return None
+    try:
+        lidarr("/system/status")
+    except Exception:
+        return None  # Lidarr is off or unreachable
+    term = f'{job["artist"]} {job["album"]}'
+    found = lidarr("/album/lookup?term=" + urllib.parse.quote(term)) or []
+    norm = lambda s: re.sub(r"\W+", "", (s or "").lower())
+    album = next((a for a in found if norm(a.get("title")) == norm(job["album"])
+                  and norm(job["artist"]) in norm((a.get("artist") or {}).get("artistName"))), None)
+    if not album:
+        return None
+    if album.get("id"):  # already in Lidarr: just search for it
+        lidarr("/command", "POST", {"name": "AlbumSearch", "albumIds": [album["id"]]})
+        return "Lidarr is searching for the album"
+    roots = lidarr("/rootfolder") or []
+    qps = lidarr("/qualityprofile") or []
+    mps = lidarr("/metadataprofile") or []
+    if not (roots and qps and mps):
+        return None
+    artist = album["artist"]
+    if not artist.get("id"):
+        artist.update({"qualityProfileId": qps[0]["id"], "metadataProfileId": mps[0]["id"],
+                       "rootFolderPath": roots[0]["path"], "monitored": True,
+                       "monitorNewItems": "none", "addOptions": {"monitor": "none", "searchForMissingAlbums": False}})
+    album.update({"monitored": True, "artist": artist, "addOptions": {"searchForNewAlbum": True}})
+    lidarr("/album", "POST", album)
+    return "Lidarr is searching for the album"
+
+def yt_download(job):
+    artist = safe(job.get("artist") or "Unknown Artist")
+    album = safe(job.get("album") or "Singles")
+    folder = os.path.join(MUSIC_DIR, artist, album)
+    os.makedirs(folder, exist_ok=True)
+    title = safe(job.get("title") or job["videoId"])
+    opts = {
+        "quiet": True, "no_warnings": True,
+        "format": "bestaudio[acodec=opus]/bestaudio",
+        "outtmpl": os.path.join(folder, title + ".%(ext)s"),
+        "writethumbnail": True,
+        "postprocessors": [
+            {"key": "FFmpegExtractAudio", "preferredcodec": "opus"},
+            {"key": "FFmpegMetadata", "add_metadata": True},
+            {"key": "EmbedThumbnail"},
+        ],
+        "postprocessor_args": {"ffmpegmetadata": [
+            "-metadata", f"title={job.get('title') or ''}",
+            "-metadata", f"artist={job.get('artist') or ''}",
+            "-metadata", f"album_artist={job.get('artist') or ''}",
+            "-metadata", f"album={job.get('album') or 'Singles'}"]},
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download(["https://music.youtube.com/watch?v=" + job["videoId"]])
+    for root, dirs, files in os.walk(os.path.join(MUSIC_DIR, artist)):
+        for n in dirs + files:
+            try:
+                os.chown(os.path.join(root, n), UID, GID)
+            except Exception:
+                pass
+    try:
+        os.chown(os.path.join(MUSIC_DIR, artist), UID, GID)
+    except Exception:
+        pass
+    return f"Saved to {artist}/{album}"
+
+def refresh_jellyfin(token):
+    if not JF:
+        return
+    try:
+        req = urllib.request.Request(JF + "/Library/Refresh", method="POST", headers={
+            "Authorization": f'MediaBrowser Client="Marquee", Device="music-service", DeviceId="marquee-music", Version="1.0", Token="{token}"'})
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception:
+        pass  # non-admins can't trigger a scan; Jellyfin's own scan picks it up later
+
+def run_add(job, token):
+    try:
+        job["state"] = "working"
+        msg = None
+        try:
+            msg = try_lidarr(job)
+        except Exception as e:
+            log("lidarr failed", e)
+        if msg:
+            job["via"] = "lidarr"
+            # Lidarr can take a while; also grab the YouTube copy so it's on the NAS right away
+            job["message"] = msg + ", and saving the YouTube copy now"
+        job["message"] = (job.get("message") or "Downloading from YouTube")
+        out = yt_download(job)
+        refresh_jellyfin(token)
+        job.update(state="done", message=(msg + ". " if msg else "") + out)
+    except Exception as e:
+        traceback.print_exc()
+        job.update(state="error", message=str(e)[:300])
+
+# ---------- http ----------
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *a):
+        pass
+
+    def send_json(self, obj, code=200):
+        b = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "no-store")
+        self.cors()
+        self.end_headers()
+        self.wfile.write(b)
+
+    def cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Emby-Token, Range")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
+
+    def token(self, qs):
+        t = self.headers.get("X-Emby-Token") or (qs.get("api_key") or [""])[0]
+        if not t:
+            m = re.search(r'Token="([^"]+)"', self.headers.get("Authorization", ""))
+            t = m.group(1) if m else ""
+        return t
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def route(self, method):
+        u = urllib.parse.urlparse(self.path)
+        path = re.sub(r"^/api", "", u.path)
+        qs = urllib.parse.parse_qs(u.query)
+        if path == "/health":
+            return self.send_json({"ok": True, "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+        tok = self.token(qs)
+        if not check_token(tok):
+            return self.send_json({"error": "Sign in to Marquee first"}, 401)
+        try:
+            if path == "/search" and method == "GET":
+                q = (qs.get("q") or [""])[0].strip()
+                return self.send_json({"results": search(q) if len(q) > 1 else []})
+            m = re.fullmatch(r"/stream/([\w-]{11})", path)
+            if m and method in ("GET", "HEAD"):
+                return self.stream(m.group(1), method)
+            if path == "/add" and method == "POST":
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                vid = body.get("videoId", "")
+                if not re.fullmatch(r"[\w-]{11}", vid):
+                    return self.send_json({"error": "bad videoId"}, 400)
+                with _lock:
+                    j = jobs.get(vid)
+                    if j and j["state"] in ("queued", "working", "done"):
+                        return self.send_json(j)
+                    j = jobs[vid] = {"videoId": vid, "title": body.get("title"), "artist": body.get("artist"),
+                                     "album": body.get("album"), "state": "queued", "message": "Queued", "at": time.time()}
+                threading.Thread(target=run_add, args=(j, tok), daemon=True).start()
+                return self.send_json(j)
+            if path == "/jobs":
+                return self.send_json({"jobs": sorted(jobs.values(), key=lambda j: -j["at"])[:50]})
+            self.send_json({"error": "not found"}, 404)
+        except Exception as e:
+            traceback.print_exc()
+            self.send_json({"error": str(e)[:300]}, 500)
+
+    def stream(self, vid, method):
+        exp, url, mime, size = resolve(vid)
+        headers = {"User-Agent": "Mozilla/5.0"}
+        rng = self.headers.get("Range")
+        if rng:
+            headers["Range"] = rng
+        try:
+            up = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20)
+        except urllib.error.HTTPError as e:
+            if e.code == 403:  # link expired or blocked: resolve again once
+                _url_cache.pop(vid, None)
+                exp, url, mime, size = resolve(vid)
+                up = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20)
+            elif e.code == 416:
+                self.send_response(416); self.cors(); self.send_header("Content-Length", "0"); self.end_headers(); return
+            else:
+                raise
+        self.send_response(up.status)
+        for h in ("Content-Length", "Content-Range", "Accept-Ranges"):
+            if up.headers.get(h):
+                self.send_header(h, up.headers[h])
+        if not up.headers.get("Accept-Ranges"):
+            self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Type", mime)
+        self.send_header("Cache-Control", "no-store")
+        self.cors()
+        self.end_headers()
+        if method == "HEAD":
+            up.close(); return
+        try:
+            while True:
+                chunk = up.read(64 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            up.close()
+
+    def do_GET(self): self.route("GET")
+    def do_HEAD(self): self.route("HEAD")
+    def do_POST(self): self.route("POST")
+
+def watchdog():
+    """Exit (so the container restarts) when this file changes, and once a day to pick up a fresh yt-dlp."""
+    started = time.time()
+    while True:
+        time.sleep(30)
+        try:
+            if os.path.getmtime(__file__) != CODE_MTIME:
+                log("code changed, restarting"); os._exit(3)
+        except FileNotFoundError:
+            pass
+        if time.time() - started > 86400 and time.localtime().tm_hour == 4 and not any(j["state"] == "working" for j in jobs.values()):
+            log("daily restart"); os._exit(3)
+
+if __name__ == "__main__":
+    threading.Thread(target=watchdog, daemon=True).start()
+    log(f"Marquee music service on :{PORT}, jellyfin={JF or 'unset'}, lidarr={'on' if LIDARR else 'off'}, yt-dlp {yt_dlp.version.__version__}")
+    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
