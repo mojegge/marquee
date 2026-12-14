@@ -87,10 +87,31 @@ def search(q):
 YDL_STREAM = {"quiet": True, "no_warnings": True, "skip_download": True,
               "format": "140/bestaudio[ext=m4a]/bestaudio"}
 
+_inflight = {}  # videoId -> Event, so a tap waits for a warm-up already running
+
 def resolve(vid):
     hit = _url_cache.get(vid)
     if hit and hit[0] > time.time():
         return hit
+    with _lock:
+        ev = _inflight.get(vid)
+        mine = ev is None
+        if mine:
+            ev = _inflight[vid] = threading.Event()
+    if not mine:
+        ev.wait(30)
+        hit = _url_cache.get(vid)
+        if hit and hit[0] > time.time():
+            return hit
+    try:
+        return _resolve(vid)
+    finally:
+        if mine:
+            with _lock:
+                _inflight.pop(vid, None)
+            ev.set()
+
+def _resolve(vid):
     with yt_dlp.YoutubeDL(YDL_STREAM) as ydl:
         info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
     # Some YouTube clients hand out links that only start working at "available_at"
@@ -171,7 +192,7 @@ def yt_download(job):
     os.makedirs(folder, exist_ok=True)
     title = safe(job.get("title") or job["videoId"])
     opts = {
-        "quiet": True, "no_warnings": True,
+        "quiet": True, "no_warnings": True, "noprogress": True,
         "format": "bestaudio[acodec=opus]/bestaudio",
         "outtmpl": os.path.join(folder, title + ".%(ext)s"),
         "writethumbnail": True,
@@ -180,14 +201,10 @@ def yt_download(job):
             {"key": "FFmpegMetadata", "add_metadata": True},
             {"key": "EmbedThumbnail"},
         ],
-        "postprocessor_args": {"ffmpegmetadata": [
-            "-metadata", f"title={job.get('title') or ''}",
-            "-metadata", f"artist={job.get('artist') or ''}",
-            "-metadata", f"album_artist={job.get('artist') or ''}",
-            "-metadata", f"album={job.get('album') or 'Singles'}"]},
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download(["https://music.youtube.com/watch?v=" + job["videoId"]])
+    tag(folder, title, job)
     for root, dirs, files in os.walk(os.path.join(MUSIC_DIR, artist)):
         for n in dirs + files:
             try:
@@ -199,6 +216,24 @@ def yt_download(job):
     except Exception:
         pass
     return f"Saved to {artist}/{album}"
+
+def tag(folder, title, job):
+    """Write proper title/artist/album tags (yt-dlp's own use the video's names)."""
+    try:
+        import mutagen
+        for n in os.listdir(folder):
+            if n.startswith(title + ".") and not n.endswith((".jpg", ".webp", ".png", ".part")):
+                f = mutagen.File(os.path.join(folder, n), easy=True)
+                if f is None:
+                    continue
+                f["title"] = job.get("title") or title
+                if job.get("artist"):
+                    f["artist"] = job["artist"]
+                    f["albumartist"] = job["artist"]
+                f["album"] = job.get("album") or "Singles"
+                f.save()
+    except Exception as e:
+        log("tagging failed", e)
 
 def refresh_jellyfin(token):
     if not JF:
