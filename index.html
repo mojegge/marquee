@@ -167,6 +167,9 @@ select.chip{appearance:none;-webkit-appearance:none;padding-right:14px}
 #verses .verse{display:block;text-align:left;width:100%;font-size:clamp(21px,5vw,30px);font-weight:750;line-height:1.25;padding:10px 0;overflow-wrap:anywhere;white-space:pre-line}
 #verses button.verse{opacity:.5;transition:opacity .2s}
 #verses button.verse[aria-current=true]{opacity:1;color:white}
+#verses form input{background:#fff1;color:white;border:1px solid #fff4;border-radius:12px;padding:12px;width:100%;font-size:16px;margin-bottom:8px}
+#verses form [role=status]{margin-top:12px}
+#verses .match{display:block;text-align:left;padding:14px 0;border-bottom:1px solid #fff3;width:100%;overflow-wrap:anywhere}
 #verses p{font-size:14px;line-height:1.5;margin:12px 0}
 #np .queue{width:100%;max-height:40vh;overflow:auto}
 input[type=range]{-webkit-appearance:none;appearance:none;height:5px;border-radius:5px;background:#ffffff30;outline:0}
@@ -866,7 +869,7 @@ async function resolveLyrics(t){
  const exact={...params};
  if(t.Album)exact.album_name=t.Album;
  if(duration>0)exact.duration=Math.round(duration);
- let best=own,failed=false;
+ let best=own,searchComplete=false;
  for(const [path,args] of [['get',exact],['search',params]]){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
   try{
@@ -874,6 +877,7 @@ async function resolveLyrics(t){
    if(r.status===404)continue;
    if(!r.ok)throw Error();
    const data=await r.json();
+   if(path==='search')searchComplete=true;
    const matches=(Array.isArray(data)?data:[data]).filter(x=>
     norm(x.trackName)===norm(title) && (!artist||norm(x.artistName)===norm(artist)) &&
     (!duration||!x.duration||Math.abs(x.duration-duration)<=4));
@@ -883,9 +887,46 @@ async function resolveLyrics(t){
     if(isTimed(lyricRows({Lyrics:lines})))return {Lyrics:lines};
     if(!lyricRows(best).length && (x.plainLyrics||lines.length))best={Lyrics:x.plainLyrics?[{Text:x.plainLyrics}]:lines};
    }
-  }catch{failed=true}finally{clearTimeout(timer)}
+  }catch{/* Continue to the next lookup. */}finally{clearTimeout(timer)}
  }
- return best||{error:failed};
+ return lyricRows(best).length?best:{error:!searchComplete};
+}
+function lyricSearch(box,t){
+ const form=document.createElement('form');
+ form.innerHTML='<p>Search LRCLIB by another title or artist. Only your search terms are sent.</p><input aria-label="Title or artist" type="search" required maxlength="200"><button class="btn">Search</button><div role="status"></div>';
+ const input=$('input',form),results=$('div',form);
+ input.value=t.Name.replace(/\s*[(\[].*$/,'').trim();
+ box.append(form);
+ let serial=0;
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  const q=input.value.trim();if(!q)return;
+  const id=++serial;
+  results.textContent='Searching…';
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+  try{
+   const r=await fetch('https://lrclib.net/api/search?'+new URLSearchParams({q}),{credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal});
+   if(!r.ok)throw Error();
+   const list=await r.json();
+   if(id!==serial||!box.isConnected)return;
+   results.replaceChildren();
+   for(const x of list){
+    const text=x.syncedLyrics||x.plainLyrics;
+    if(!text?.trim())continue;
+    const pick=document.createElement('button');
+    pick.type='button';pick.className='match';
+    pick.textContent=[x.trackName,x.artistName,x.albumName,x.duration&&clock(x.duration),x.syncedLyrics?'Synced':'Plain'].filter(Boolean).join(' · ');
+    pick.onclick=()=>{
+     try{S.set(lyricKey(t),text)}catch{toast('Could not save lyrics on this device.');return}
+     lyricTrack=null;renderNP();
+    };
+    results.append(pick);
+   }
+   if(!results.childElementCount)results.textContent='No results. Try fewer words or import a lyrics file.';
+   else results.prepend('Select a version to save it on this device.');
+  }catch{if(id===serial)results.textContent='Could not reach LRCLIB. Try again.'}
+  finally{clearTimeout(timer)}
+ };
 }
 async function showLyrics(t){
  const box=$('#verses');
@@ -898,8 +939,12 @@ async function showLyrics(t){
  if(timed)rows.sort((a,b)=>a.Start-b.Start);
  else{
   const note=document.createElement('p');
-  note.textContent=rows.length?'Lyrics without timing':data?.error?'Could not load lyrics.':'No matching lyrics found.';
+  note.textContent=rows.length?'Lyrics without timing':data?.error?'Lyrics service unavailable. Try again.':'No matching lyrics found.';
   box.append(note);
+  if(data?.error){
+   const retry=document.createElement('button');retry.className='btn';retry.textContent='Retry';
+   retry.onclick=()=>{lyricTrack=null;renderNP()};box.append(retry);
+  }
   if(!data?.local&&!S.get('autoLyrics',false)){
    const lookup=document.createElement('button');
    lookup.className='btn';lookup.textContent='Find lyrics automatically';
@@ -937,6 +982,7 @@ async function showLyrics(t){
   input.click();
  };
  box.append(action);
+ if(!timed&&!data?.local)lyricSearch(box,t);
  syncLyrics();
 }
 function openNP(){npOpen=true;renderNP();history.pushState({np:1},'',location.hash)}
