@@ -970,9 +970,10 @@ async function playVideo(id,startTicks,opts={}){
  const it=await api(`/Items/${id}?${qs({userId:U()})}`);
  if(it.Type==='Series'||it.Type==='Season')return playSeries(it.SeriesId||it.Id);
  if(startTicks===undefined)startTicks=it.UserData?.PlaybackPositionTicks||0;
- const maxBr=+S.get('vq','140000000');
+ const maxBr=Math.min(+S.get('vq','140000000'),opts.compat?4000000:Infinity);
  const burn=!!opts.burn && opts.sub>=0;
  const profile=deviceProfile(maxBr);
+ if(burn||opts.compat)Object.assign(profile.TranscodingProfiles[0],{Container:'ts',VideoCodec:'h264',AudioCodec:'aac',MaxAudioChannels:'2'});
  if(burn){
   profile.DirectPlayProfiles=[];
   profile.SubtitleProfiles=profile.SubtitleProfiles.map(p=>({...p,Method:'Encode'}));
@@ -980,8 +981,9 @@ async function playVideo(id,startTicks,opts={}){
  const pb=await api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true,AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,AudioStreamIndex:opts.audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
  const ms=pb.MediaSources?.[0];if(!ms){toast('Cannot play this');return}
  let url,method,hls=false;
+ if(opts.compat&&!ms.TranscodingUrl){toast('Jellyfin could not provide a compatible stream.');return}
  if(burn&&!ms.TranscodingUrl){toast('This server cannot burn in subtitles. Check Jellyfin transcoding permissions.');return}
- if(!burn&&(ms.SupportsDirectPlay||ms.SupportsDirectStream&&!ms.TranscodingUrl)){method=ms.SupportsDirectPlay?'DirectPlay':'DirectStream';url=`${base}/Videos/${id}/stream?${qs({Static:true,MediaSourceId:ms.Id,DeviceId:devId,api_key:auth.token,Tag:ms.ETag,PlaySessionId:pb.PlaySessionId})}`}
+ if(!opts.compat&&!burn&&(ms.SupportsDirectPlay||ms.SupportsDirectStream&&!ms.TranscodingUrl)){method=ms.SupportsDirectPlay?'DirectPlay':'DirectStream';url=`${base}/Videos/${id}/stream?${qs({Static:true,MediaSourceId:ms.Id,DeviceId:devId,api_key:auth.token,Tag:ms.ETag,PlaySessionId:pb.PlaySessionId})}`}
  else{method='Transcode';url=base+ms.TranscodingUrl;hls=/m3u8/.test(ms.TranscodingUrl)}
  if(burn){
   const target=new URL(url,location.href);
@@ -1001,6 +1003,11 @@ async function playVideo(id,startTicks,opts={}){
   if(pref==='always')curSub=(subs.find(s=>/en/i.test(s.Language||'')&&!s.IsForced)||subs[0])?.Index;
   else if(pref==='auto')curSub=(subs.find(s=>s.IsForced)||(a&&a.Language&&!/^en/i.test(a.Language)?subs.find(s=>/^en/i.test(s.Language||'')):null))?.Index;
   if(curSub===undefined)curSub=-1}
+ if(opts.retryFrom && opts.retryFrom!==V)return;
+ if(V?.method==='Transcode'&&V.pb.PlaySessionId&&V.pb.PlaySessionId!==pb.PlaySessionId){
+  api('/Videos/ActiveEncodings?'+qs({DeviceId:devId,PlaySessionId:V.pb.PlaySessionId}),{method:'DELETE'}).catch(()=>{});
+ }
+ delete opts.retryFrom;
  const transcodeStart=method==='Transcode'?startTicks/1e7:0;
  V={it,id,ms,pb,url,method,hls,burn,subs,auds,curAudio,curSub,offset:method==='Transcode'&&!hls?startTicks/1e7:0,startSec:startTicks/1e7,next:null,opts};
  openVideoUI();
@@ -1008,7 +1015,7 @@ async function playVideo(id,startTicks,opts={}){
  if(hls&&!canNativeHls()){await loadHls();if(window.Hls?.isSupported()){hlsObj=new Hls({startPosition:-1});hlsObj.loadSource(url);hlsObj.attachMedia(vid)}else vid.src=url}
  else vid.src=url;
  addSubTrack(vid);
- vid.addEventListener('loadedmetadata',()=>{if((method!=='Transcode'||hls&&vid.duration>V.startSec)&&V.startSec)vid.currentTime=V.startSec;vid.play().catch(()=>{})},{once:true});
+ vid.addEventListener('loadedmetadata',()=>{if((method!=='Transcode'||hls&&vid.duration>V.startSec)&&V.startSec)vid.currentTime=V.startSec;vid.play().catch(err=>{if(err.name==='NotAllowedError'&&vid.isConnected)vid.showRecovery(true)})},{once:true});
  api('/Sessions/Playing',{method:'POST',body:{ItemId:id,MediaSourceId:ms.Id,PlaySessionId:pb.PlaySessionId,PositionTicks:startTicks,PlayMethod:method,CanSeek:true,AudioStreamIndex:curAudio,SubtitleStreamIndex:curSub}}).catch(()=>{});
  // up next
  if(it.Type==='Episode')api(`/Shows/${it.SeriesId}/Episodes?${qs({userId:U(),StartItemId:it.Id,Limit:2,Fields:'Overview'})}`).then(r=>{if(V&&V.id===id)V.next=(r.Items||[]).find(x=>x.Id!==id)||null}).catch(()=>{});
@@ -1041,10 +1048,41 @@ function openVideoUI(){
  const ui=()=>{el.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>{if(!vid.paused&&!$('#vp .menu'))el.classList.add('idle')},3200)};
  el.addEventListener('mousemove',ui);el.addEventListener('touchstart',ui,{passive:true});ui();
  vid.addEventListener('click',()=>{if(el.classList.contains('idle')){ui();return}vid.paused?vid.play():vid.pause()});
- vid.addEventListener('waiting',()=>$('#vspin')?.classList.remove('hidden'));
- vid.addEventListener('playing',()=>$('#vspin')?.classList.add('hidden'));
+ const session=V;
+ const recovery=document.createElement('button');
+ recovery.className='btn';recovery.style.cssText='position:absolute;z-index:5;top:50%;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:90%;display:none';
+ el.append(recovery);
+ let timer;
+ function clearWait(){
+  clearTimeout(timer);timer=null;
+  recovery.style.display='none';
+  $('#vspin',el).classList.add('hidden');
+ }
+ vid.showRecovery=(blocked=false)=>{
+  if(V!==session||!el.isConnected)return;
+  clearWait();ui();
+  recovery.textContent=blocked?'Tap to play':'Playback stalled · Retry at up to 4 Mbps';
+  recovery.style.display='block';
+  recovery.onclick=async()=>{
+   if(blocked){try{await vid.play()}catch{vid.showRecovery()}return}
+   const pos=vid.currentTime?vTime(vid):session.startSec;
+   recovery.disabled=true;recovery.textContent='Retrying…';
+   try{await playVideo(session.id,Math.round(pos*1e7),{...session.opts,compat:true,forceTranscode:true,audio:session.curAudio,sub:session.curSub,retryFrom:session})}
+   catch{toast('Could not restart playback.')}
+   finally{recovery.disabled=false;vid.showRecovery()}
+  };
+ };
+ function waitForStream(){
+  if(timer||recovery.style.display==='block')return;
+  $('#vspin',el).classList.remove('hidden');
+  timer=setTimeout(()=>vid.showRecovery(),15000);
+ }
+ waitForStream();
+ vid.addEventListener('waiting',waitForStream);
+ vid.addEventListener('playing',clearWait);
+ vid.addEventListener('pause',()=>{if(vid.readyState>=2)clearWait()});
  vid.addEventListener('play',()=>{$('#v-pp').innerHTML=ic('pause');ui()});vid.addEventListener('pause',()=>{$('#v-pp').innerHTML=ic('play');el.classList.remove('idle');vReport()});
- vid.addEventListener('error',()=>{if(V&&!V.opts.forceTranscode&&V.method!=='Transcode'){toast('Switching to server conversion…');playVideo(V.id,Math.floor(vTime(vid)*1e7),{...V.opts,forceTranscode:true})}else toast('Playback error')});
+ vid.addEventListener('error',()=>{if(V!==session)return;if(V&&!V.opts.forceTranscode&&V.method!=='Transcode'){toast('Switching to server conversion…');playVideo(V.id,Math.floor(vTime(vid)*1e7),{...V.opts,forceTranscode:true})}else vid.showRecovery()});
  vid.addEventListener('timeupdate',()=>{
   const t=vTime(vid);const sk=$('#v-seek');if(sk&&!sk.dragging)sk.value=t;
   $('#v-tm').textContent=`${clock(t)} / ${clock(dur)}`;
