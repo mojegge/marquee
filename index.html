@@ -269,6 +269,7 @@ button.route.active{color:var(--acc)!important}
 <h2 id="outTitle">Playback devices</h2>
 <p role="status"></p>
 <button class="btn choose"></button>
+<p id="mirror-help">Missing subtitles? Before connecting, open CC, select a language, then choose “Burn in for TV”.</p>
 <h3>Screen Mirroring</h3>
 <p>Connect to the same Wi-Fi as your TV. On iPhone or iPad, swipe down from the top right to open Control Center. On Mac, click Control Center in the menu bar.</p>
 <p>Choose <b>Screen Mirroring</b> and select your TV or Mac. Everything on your screen will be visible. To finish, open Screen Mirroring again and choose Stop Mirroring or deselect the display.</p>
@@ -709,7 +710,7 @@ function watchOutput(media){
    btn.classList.toggle('active',!!active);
    btn.title=active?'Wireless playback active':'AirPlay and screen mirroring';
    btn.setAttribute('aria-label',btn.title);
-   btn.onclick=()=>{sheet.player=media;update();sheet.showModal()};
+   btn.onclick=()=>{sheet.player=media;$('#mirror-help').hidden=media===audio;update();sheet.showModal()};
   }
   if(sheet.player!==media)return;
   status.textContent=active?'Wireless playback is active.':available?'Choose a speaker or TV for this player.':'For AirPlay, open the media controls in Control Center and tap the AirPlay icon.';
@@ -970,11 +971,28 @@ async function playVideo(id,startTicks,opts={}){
  if(it.Type==='Series'||it.Type==='Season')return playSeries(it.SeriesId||it.Id);
  if(startTicks===undefined)startTicks=it.UserData?.PlaybackPositionTicks||0;
  const maxBr=+S.get('vq','140000000');
- const pb=await api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',body:{UserId:U(),DeviceProfile:deviceProfile(maxBr),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,AudioStreamIndex:opts.audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:!opts.forceTranscode,EnableDirectStream:!opts.forceTranscode,EnableTranscoding:true}});
+ const burn=!!opts.burn && opts.sub>=0;
+ const profile=deviceProfile(maxBr);
+ if(burn){
+  profile.DirectPlayProfiles=[];
+  profile.SubtitleProfiles=profile.SubtitleProfiles.map(p=>({...p,Method:'Encode'}));
+ }
+ const pb=await api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true,AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,AudioStreamIndex:opts.audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
  const ms=pb.MediaSources?.[0];if(!ms){toast('Cannot play this');return}
  let url,method,hls=false;
- if(ms.SupportsDirectPlay||ms.SupportsDirectStream&&!ms.TranscodingUrl){method=ms.SupportsDirectPlay?'DirectPlay':'DirectStream';url=`${base}/Videos/${id}/stream?${qs({Static:true,MediaSourceId:ms.Id,DeviceId:devId,api_key:auth.token,Tag:ms.ETag,PlaySessionId:pb.PlaySessionId})}`}
+ if(burn&&!ms.TranscodingUrl){toast('This server cannot burn in subtitles. Check Jellyfin transcoding permissions.');return}
+ if(!burn&&(ms.SupportsDirectPlay||ms.SupportsDirectStream&&!ms.TranscodingUrl)){method=ms.SupportsDirectPlay?'DirectPlay':'DirectStream';url=`${base}/Videos/${id}/stream?${qs({Static:true,MediaSourceId:ms.Id,DeviceId:devId,api_key:auth.token,Tag:ms.ETag,PlaySessionId:pb.PlaySessionId})}`}
  else{method='Transcode';url=base+ms.TranscodingUrl;hls=/m3u8/.test(ms.TranscodingUrl)}
+ if(burn){
+  const target=new URL(url,location.href);
+  for(const key of [...target.searchParams.keys()]){
+   if(['subtitlemethod','subtitlestreamindex','allowvideostreamcopy'].includes(key.toLowerCase()))target.searchParams.delete(key);
+  }
+  target.searchParams.set('SubtitleMethod','Encode');
+  target.searchParams.set('SubtitleStreamIndex',opts.sub);
+  target.searchParams.set('AllowVideoStreamCopy','false');
+  url=target.href;
+ }
  const streams=ms.MediaStreams||[];
  const subs=streams.filter(s=>s.Type==='Subtitle');const auds=streams.filter(s=>s.Type==='Audio');
  const curAudio=opts.audio??ms.DefaultAudioStreamIndex;
@@ -984,13 +1002,13 @@ async function playVideo(id,startTicks,opts={}){
   else if(pref==='auto')curSub=(subs.find(s=>s.IsForced)||(a&&a.Language&&!/^en/i.test(a.Language)?subs.find(s=>/^en/i.test(s.Language||'')):null))?.Index;
   if(curSub===undefined)curSub=-1}
  const transcodeStart=method==='Transcode'?startTicks/1e7:0;
- V={it,id,ms,pb,url,method,hls,subs,auds,curAudio,curSub,offset:method==='Transcode'&&!hls?startTicks/1e7:0,startSec:startTicks/1e7,next:null,opts};
+ V={it,id,ms,pb,url,method,hls,burn,subs,auds,curAudio,curSub,offset:method==='Transcode'&&!hls?startTicks/1e7:0,startSec:startTicks/1e7,next:null,opts};
  openVideoUI();
  const vid=$('#vp video');
  if(hls&&!canNativeHls()){await loadHls();if(window.Hls?.isSupported()){hlsObj=new Hls({startPosition:-1});hlsObj.loadSource(url);hlsObj.attachMedia(vid)}else vid.src=url}
  else vid.src=url;
  addSubTrack(vid);
- vid.addEventListener('loadedmetadata',()=>{if(method!=='Transcode'&&V.startSec)vid.currentTime=V.startSec;vid.play().catch(()=>{})},{once:true});
+ vid.addEventListener('loadedmetadata',()=>{if((method!=='Transcode'||hls&&vid.duration>V.startSec)&&V.startSec)vid.currentTime=V.startSec;vid.play().catch(()=>{})},{once:true});
  api('/Sessions/Playing',{method:'POST',body:{ItemId:id,MediaSourceId:ms.Id,PlaySessionId:pb.PlaySessionId,PositionTicks:startTicks,PlayMethod:method,CanSeek:true,AudioStreamIndex:curAudio,SubtitleStreamIndex:curSub}}).catch(()=>{});
  // up next
  if(it.Type==='Episode')api(`/Shows/${it.SeriesId}/Episodes?${qs({userId:U(),StartItemId:it.Id,Limit:2,Fields:'Overview'})}`).then(r=>{if(V&&V.id===id)V.next=(r.Items||[]).find(x=>x.Id!==id)||null}).catch(()=>{});
@@ -998,18 +1016,20 @@ async function playVideo(id,startTicks,opts={}){
 function addSubTrack(vid){
  $$('track',vid).forEach(t=>t.remove());
  const s=V.subs.find(x=>x.Index===V.curSub);
- if(!s)return;
+ if(!s||V.burn)return;
  if(s.DeliveryMethod==='Encode'||!s.IsTextSubtitleStream&&!s.DeliveryUrl)return; // burned in by server
  const src=s.DeliveryUrl?base+s.DeliveryUrl.replace(/\.(srt|ass|ssa|subrip)\b/,'.vtt'):`${base}/Videos/${V.id}/${V.ms.Id}/Subtitles/${s.Index}/0/Stream.vtt?api_key=${auth.token}`;
  const tr=document.createElement('track');tr.kind='subtitles';tr.label=s.DisplayTitle||s.Language||'Subtitles';tr.srclang=(s.Language||'en').slice(0,2);tr.src=src;tr.default=true;
  vid.appendChild(tr);
- setTimeout(()=>{for(const t of vid.textTracks)t.mode='showing'},300);
+ tr.track.mode='showing';
+ tr.onload=()=>{if(tr.parentNode===vid)tr.track.mode='showing'};
+ tr.onerror=()=>{if(tr.parentNode===vid)toast('Subtitles failed to load. Try CC → Burn in for TV.')};
 }
 const vTime=vid=>(V?.method==='Transcode'&&!V.hls?V.offset:0)+(vid.currentTime||0);
 let idleT,vReportT=0;
 function openVideoUI(){
  vpOpen=true;
- let el=$('#vp');if(el){el.remove();if(hlsObj){hlsObj.destroy();hlsObj=null}}
+ let el=$('#vp');if(el){$('video',el)?.pause();el.remove();if(hlsObj){hlsObj.destroy();hlsObj=null}}
  el=document.createElement('div');el.id='vp';document.body.appendChild(el);
  if(!history.state?.vp)history.pushState({vp:1},'',location.hash);
  const it=V.it;
@@ -1045,12 +1065,19 @@ function openVideoUI(){
  function menu(){
   const ex=$('#vp .menu');if(ex){ex.remove();return}
   const m=document.createElement('div');m.className='menu';
-  m.innerHTML=`<h4>Subtitles</h4><button data-s="-1" class="${V.curSub===-1?'on':''}">Off</button>${V.subs.map(s=>`<button data-s="${s.Index}" class="${V.curSub===s.Index?'on':''}">${esc(s.DisplayTitle||s.Language||'Track '+s.Index)}</button>`).join('')}${V.auds.length>1?`<h4>Audio</h4>${V.auds.map(a=>`<button data-a="${a.Index}" class="${V.curAudio===a.Index?'on':''}">${esc(a.DisplayTitle||a.Language)}</button>`).join('')}`:''}<h4>Quality</h4>${[['140000000','Original'],['20000000','20 Mbps'],['8000000','8 Mbps'],['3000000','3 Mbps']].map(([v,l])=>`<button data-q="${v}" class="${S.get('vq','140000000')===v?'on':''}">${l}</button>`).join('')}`;
+  m.innerHTML=`<h4>Subtitles</h4>${V.curSub>=0?`<button data-burn class="${V.burn?'on':''}">${V.burn?'✓ TV subtitles · Switch back':'Burn in for TV'}</button>`:''}<button data-s="-1" class="${V.curSub===-1?'on':''}">Off</button>${V.subs.map(s=>`<button data-s="${s.Index}" class="${V.curSub===s.Index?'on':''}">${esc(s.DisplayTitle||s.Language||'Track '+s.Index)}</button>`).join('')}${V.auds.length>1?`<h4>Audio</h4>${V.auds.map(a=>`<button data-a="${a.Index}" class="${V.curAudio===a.Index?'on':''}">${esc(a.DisplayTitle||a.Language)}</button>`).join('')}`:''}<h4>Quality</h4>${[['140000000','Original'],['20000000','20 Mbps'],['8000000','8 Mbps'],['3000000','3 Mbps']].map(([v,l])=>`<button data-q="${v}" class="${S.get('vq','140000000')===v?'on':''}">${l}</button>`).join('')}`;
   el.appendChild(m);
   m.onclick=e=>{const b=e.target.closest('button');if(!b)return;const pos=Math.floor(vTime(vid)*1e7);
+   if(b.hasAttribute('data-burn')){
+    b.disabled=true;b.textContent='Switching…';
+    playVideo(V.id,pos,{...V.opts,burn:!V.burn,audio:V.curAudio,sub:V.curSub})
+     .catch(()=>toast('Could not switch subtitle mode.'))
+     .finally(()=>m.remove());
+    return;
+   }
    if(b.dataset.s!==undefined){const si=+b.dataset.s;const s=V.subs.find(x=>x.Index===si);
-    if(si===-1||s&&s.IsTextSubtitleStream&&s.DeliveryMethod!=='Encode'&&V.method!=='Transcode'){V.curSub=si;addSubTrack(vid);if(si===-1)for(const t of vid.textTracks)t.mode='disabled';m.remove()}
-    else playVideo(V.id,pos,{...V.opts,sub:si,audio:V.curAudio})}
+    if(!V.burn&&(si===-1||s&&s.IsTextSubtitleStream&&s.DeliveryMethod!=='Encode'&&V.method!=='Transcode')){V.curSub=si;V.opts.sub=si;addSubTrack(vid);if(si===-1)for(const t of vid.textTracks)t.mode='disabled';m.remove()}
+    else playVideo(V.id,pos,{...V.opts,burn:si>=0&&V.burn,sub:si,audio:V.curAudio})}
    else if(b.dataset.a!==undefined)playVideo(V.id,pos,{...V.opts,audio:+b.dataset.a,sub:V.curSub,forceTranscode:V.method==='Transcode'});
    else if(b.dataset.q){S.set('vq',b.dataset.q);playVideo(V.id,pos,{...V.opts,audio:V.curAudio,sub:V.curSub})}
   };
