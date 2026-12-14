@@ -159,6 +159,15 @@ select.chip{appearance:none;-webkit-appearance:none;padding-right:14px}
 #np .ctl .pp svg{width:34px;height:34px}
 #np .ctl .sm svg{width:22px;height:22px;opacity:.75}
 #np .ctl .sm.on svg{opacity:1;color:var(--acc)}
+#np-lyrics{font-weight:700;padding:9px 12px;border-radius:20px;background:#ffffff20;margin:0 10px}
+#np-lyrics[aria-pressed=true]{color:#111;background:white}
+#np .top>div{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#np:has(#verses) .in{min-height:0;gap:clamp(6px,2vh,16px);overflow:auto;justify-content:flex-start}
+#verses{position:relative;width:100%;flex:1 0 100px;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;padding:10px 0}
+#verses .verse{display:block;text-align:left;width:100%;font-size:clamp(21px,5vw,30px);font-weight:750;line-height:1.25;padding:10px 0;overflow-wrap:anywhere;white-space:pre-line}
+#verses button.verse{opacity:.5;transition:opacity .2s}
+#verses button.verse[aria-current=true]{opacity:1;color:white}
+#verses p{font-size:14px;line-height:1.5;margin:12px 0}
 #np .queue{width:100%;max-height:40vh;overflow:auto}
 input[type=range]{-webkit-appearance:none;appearance:none;height:5px;border-radius:5px;background:#ffffff30;outline:0}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff}
@@ -808,7 +817,85 @@ function renderMini(){
  $('#m-pp').onclick=toggleAudio;$('#m-next').onclick=()=>next();$('#m-prev').onclick=prev;
  $('#mini .info').onclick=$('#mini .art').onclick=()=>openNP();
 }
-let npOpen=false,npQueue=false;
+let npOpen=false,npQueue=false,npLyrics=false;
+let lyricTrack,lyricRequest;
+function syncLyrics(){
+ const box=document.getElementById('verses');
+ if(!box?.timed)return;
+ const rows=box.children;
+ let i=rows.length-1;
+ while(i>=0 && +rows[i].dataset.time>audio.currentTime)i--;
+ const line=rows[i];
+ if(box.current===line)return;
+ box.current?.removeAttribute('aria-current');
+ box.current=line;
+ if(!line){box.scrollTop=0;return}
+ line.setAttribute('aria-current','true');
+ box.scrollTo({top:line.offsetTop-(box.clientHeight-line.offsetHeight)/2,
+  behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+}
+audio.addEventListener('timeupdate',syncLyrics);
+audio.addEventListener('seeked',syncLyrics);
+function parseLrc(text){
+ const rows=[];
+ for(const line of (text||'').split(/\r?\n/)){
+  const stamps=/\[(\d+):(\d+(?:\.\d+)?)\]/g;
+  for(const m of line.matchAll(stamps))rows.push({Text:line.replace(stamps,'').trim(),Start:Math.round((60*m[1]+Number(m[2]))*1e7)});
+ }
+ return rows;
+}
+async function showLyrics(t,external=false){
+ const box=$('#verses');
+ if(lyricTrack!==t){
+  lyricTrack=t;
+  lyricRequest=t.yt?Promise.resolve(null):api('/Audio/'+t.Id+'/Lyrics').catch(e=>({error:!e.message.startsWith('404 ')}));
+ }
+ if(external){
+  box.textContent='Checking LRCLIB…';
+  const params=new URLSearchParams({track_name:t.Name,artist_name:t.Artists?.[0]||t.AlbumArtist||t.yt?.artists?.[0]||''});
+  if(t.Album)params.set('album_name',t.Album);
+  const duration=t.RunTimeTicks/1e7||audio.duration;
+  if(Number.isFinite(duration))params.set('duration',Math.round(duration));
+  const original=lyricRequest;
+  lyricRequest=fetch('https://lrclib.net/api/get?'+params,{credentials:'omit',referrerPolicy:'no-referrer'})
+   .then(async r=>{
+    if(!r.ok)throw Error();
+    const data=await r.json(),lines=parseLrc(data.syncedLyrics);
+    return {Lyrics:lines.length?lines:[{Text:data.plainLyrics}],external:true};
+   }).catch(async()=>({...await original,external:true,error:true}));
+ }
+ const data=await lyricRequest;
+ if(!box.isConnected)return;
+ const rows=(data?.Lyrics||[]).filter(r=>r.Text?.trim());
+ const timed=rows.length>0 && rows.every(r=>Number.isFinite(r.Start)) && rows.some(r=>r.Start>0);
+ box.replaceChildren();
+ box.timed=timed;
+ if(timed)rows.sort((a,b)=>a.Start-b.Start);
+ else{
+  const note=document.createElement('p');
+  note.textContent=rows.length?(data.error?'No synced match. Showing original lyrics.':'Lyrics without timing'):data?.error?'Could not load lyrics.':'No lyrics available for this song.';
+  box.append(note);
+  if(!data?.external){
+   const lookup=document.createElement('button');
+   lookup.className='btn';lookup.textContent='Find synced lyrics';
+   lookup.onclick=()=>showLyrics(t,true);
+   const info=document.createElement('p');
+   info.textContent='This sends the song title, artist, album and duration to LRCLIB.';
+   box.append(lookup,info);
+  }
+ }
+ for(const row of rows){
+  const el=document.createElement(timed?'button':'div');
+  el.className='verse';el.textContent=row.Text;
+  if(timed){
+   const time=Math.max(0,(row.Start+(Number(data.Metadata?.Offset)||0))/1e7);
+   el.dataset.time=time;
+   el.onclick=()=>{audio.currentTime=time;syncLyrics()};
+  }
+  box.append(el);
+ }
+ syncLyrics();
+}
 function openNP(){npOpen=true;renderNP();history.pushState({np:1},'',location.hash)}
 function closeNP(){npOpen=false;$('#np')?.remove()}
 window.addEventListener('popstate',()=>{if(npOpen){closeNP()}if(vpOpen){closeVideo()}});
@@ -817,14 +904,16 @@ function renderNP(){
  let el=$('#np');if(!el){el=document.createElement('div');el.id='np';document.body.appendChild(el)}
  el.classList.toggle('paused',audio.paused);
  const fav=t.UserData?.IsFavorite;
- el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-q">${ic('list','width=24 height=24')}</button></div>
- ${npQueue?`<div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true)).join('')}</div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
+ el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-lyrics" aria-pressed="${npLyrics}">Lyrics</button><button id="np-q">${ic('list','width=24 height=24')}</button></div>
+ ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true)).join('')}</div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
  <div style="width:100%;display:flex;align-items:center;gap:10px"><div class="tt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.Name)}</div>${routeButton('np-air')}${t.yt?`<button id="np-add" class="btn" style="padding:7px 12px;font-size:13px">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=24 height=24'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
  <div class="ta" id="np-artist">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div>
  <input type="range" id="np-seek" min="0" max="100" step="0.1" value="${audio.duration?audio.currentTime/audio.duration*100:0}"><div class="times"><span id="np-cur">${clock(audio.currentTime)}</span><span id="np-dur">${clock(audio.duration)}</span></div>
  <div class="ctl"><button class="sm ${Q.shuffle?'on':''}" id="np-sh">${ic('shuffle')}</button><button id="np-prev">${ic('prev')}</button><button class="pp" id="np-pp">${ic(audio.paused?'play':'pause')}</button><button id="np-next">${ic('next')}</button><button class="sm ${Q.repeat!=='off'?'on':''}" id="np-rep">${ic('repeat')}${Q.repeat==='one'?'<sup style="font-size:10px;color:var(--acc)">1</sup>':''}</button></div></div>`;
  $('#np-x').onclick=()=>history.back();
- $('#np-q').onclick=()=>{npQueue=!npQueue;renderNP();if(npQueue)$('#npql .playing')?.scrollIntoView({block:'center'})};
+ $('#np-lyrics').onclick=()=>{npQueue=false;if(!npLyrics)lyricTrack=null;npLyrics=!npLyrics;renderNP()};
+ if(npLyrics)showLyrics(t);
+ $('#np-q').onclick=()=>{npLyrics=false;npQueue=!npQueue;renderNP();if(npQueue)$('#npql .playing')?.scrollIntoView({block:'center'})};
  if(npQueue){$('#npql').onclick=e=>{const r=e.target.closest('.tr');if(r){Q.i=+r.dataset.i;startTrack()}}}
  refreshAudioOutput();
  $('#np-pp').onclick=toggleAudio;$('#np-next').onclick=()=>next();$('#np-prev').onclick=prev;
