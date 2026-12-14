@@ -677,13 +677,15 @@ function settingsPage(){
  <label>Home address (tried first)</label><input id="s1" value="${esc(auth.servers[0]||'')}">
  <label>Away address (used when the home one doesn't answer)</label><input id="s2" value="${esc(auth.servers[1]||'')}" placeholder="https://your-public-jellyfin-address">
  <label>Video quality</label><select id="q"><option value="140000000">Original (best)</option><option value="40000000">40 Mbps</option><option value="20000000">20 Mbps</option><option value="8000000">8 Mbps (mobile data)</option><option value="3000000">3 Mbps</option></select>
+ <label>Automatic lyrics lookup</label><select id="autoLyrics"><option value="0">Jellyfin and imported files only</option><option value="1">Also search LRCLIB using song details</option></select>
  <label>Music quality</label><select id="mq"><option value="0">Lossless / original</option><option value="320000">320 kbps</option><option value="192000">192 kbps</option><option value="128000">128 kbps (save data)</option></select>
  <label>Subtitles</label><select id="sub"><option value="auto">Only for foreign audio / forced</option><option value="always">Always on (English)</option><option value="off">Off</option></select>
  <label>Auto-play next episode</label><select id="ap"><option value="1">On</option><option value="0">Off</option></select>
  <div class="btns" style="margin-top:24px"><button class="btn pri" id="save">Save</button><button class="btn" id="out">Sign out</button></div>
  <p class="meta" style="margin-top:30px">Tip: on iPhone, tap Share → Add to Home Screen to use it like a normal app.</p></div>`;
+ $('#autoLyrics').value=S.get('autoLyrics',false)?'1':'0';
  $('#q').value=S.get('vq','140000000');$('#mq').value=S.get('mq','0');$('#sub').value=S.get('sub','auto');$('#ap').value=S.get('ap','1');
- $('#save').onclick=()=>{auth.servers=[$('#s1').value.trim().replace(/\/$/,''),$('#s2').value.trim().replace(/\/$/,'')].filter(Boolean);S.set('auth',auth);S.set('vq',$('#q').value);S.set('mq',$('#mq').value);S.set('sub',$('#sub').value);S.set('ap',$('#ap').value);toast('Saved')};
+ $('#save').onclick=()=>{S.set('autoLyrics',$('#autoLyrics').value==='1');lyricTrack=null;auth.servers=[$('#s1').value.trim().replace(/\/$/,''),$('#s2').value.trim().replace(/\/$/,'')].filter(Boolean);S.set('auth',auth);S.set('vq',$('#q').value);S.set('mq',$('#mq').value);S.set('sub',$('#sub').value);S.set('ap',$('#ap').value);toast('Saved')};
  $('#out').onclick=logout;
 }
 
@@ -822,7 +824,7 @@ let lyricTrack,lyricRequest;
 function syncLyrics(){
  const box=document.getElementById('verses');
  if(!box?.timed)return;
- const rows=box.children;
+ const rows=box.querySelectorAll(".verse");
  let i=rows.length-1;
  while(i>=0 && +rows[i].dataset.time>audio.currentTime)i--;
  const line=rows[i];
@@ -844,43 +846,66 @@ function parseLrc(text){
  }
  return rows;
 }
-async function showLyrics(t,external=false){
+function lyricKey(t){return 'lyrics:'+JSON.stringify([auth?.userId,t.Id])}
+function lyricRows(data){return (data?.Lyrics||[]).filter(r=>r.Text?.trim())}
+function isTimed(rows){return rows.every(r=>Number.isFinite(r.Start)) && rows.some(r=>r.Start>0)}
+function lyricFile(text){
+ const lines=parseLrc(text);
+ return {Lyrics:lines.length?lines:[{Text:text}]};
+}
+async function resolveLyrics(t){
+ const file=S.get(lyricKey(t));
+ if(file)return {...lyricFile(file),local:true};
+ const own=t.yt?null:await api('/Audio/'+t.Id+'/Lyrics').catch(e=>({error:!e.message.startsWith('404 ')}));
+ if(isTimed(lyricRows(own)) || !S.get('autoLyrics',false))return own;
+ const artist=t.Artists?.[0]||t.AlbumArtist||t.yt?.artists?.[0]||'';
+ const title=t.Name.replace(/\s*[(\[](?:official\s+)?(?:music video|video|audio|lyrics?|lyric video|visualizer|feat\.? [^)\]]+)[)\]]/gi,'').trim();
+ const duration=t.RunTimeTicks/1e7;
+ const norm=x=>String(x||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+ const params={track_name:title,artist_name:artist};
+ const exact={...params};
+ if(t.Album)exact.album_name=t.Album;
+ if(duration>0)exact.duration=Math.round(duration);
+ let best=own,failed=false;
+ for(const [path,args] of [['get',exact],['search',params]]){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
+  try{
+   const r=await fetch('https://lrclib.net/api/'+path+'?'+new URLSearchParams(args),{credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal});
+   if(r.status===404)continue;
+   if(!r.ok)throw Error();
+   const data=await r.json();
+   const matches=(Array.isArray(data)?data:[data]).filter(x=>
+    norm(x.trackName)===norm(title) && (!artist||norm(x.artistName)===norm(artist)) &&
+    (!duration||!x.duration||Math.abs(x.duration-duration)<=4));
+   const score=x=>(duration?Math.abs((x.duration||duration)-duration):0)+(t.Album&&norm(x.albumName)!==norm(t.Album)?2:0);
+   for(const x of matches.sort((a,b)=>score(a)-score(b))){
+    const lines=parseLrc(x.syncedLyrics);
+    if(isTimed(lyricRows({Lyrics:lines})))return {Lyrics:lines};
+    if(!lyricRows(best).length && (x.plainLyrics||lines.length))best={Lyrics:x.plainLyrics?[{Text:x.plainLyrics}]:lines};
+   }
+  }catch{failed=true}finally{clearTimeout(timer)}
+ }
+ return best||{error:failed};
+}
+async function showLyrics(t){
  const box=$('#verses');
- if(lyricTrack!==t){
-  lyricTrack=t;
-  lyricRequest=t.yt?Promise.resolve(null):api('/Audio/'+t.Id+'/Lyrics').catch(e=>({error:!e.message.startsWith('404 ')}));
- }
- if(external){
-  box.textContent='Checking LRCLIB…';
-  const params=new URLSearchParams({track_name:t.Name,artist_name:t.Artists?.[0]||t.AlbumArtist||t.yt?.artists?.[0]||''});
-  if(t.Album)params.set('album_name',t.Album);
-  const duration=t.RunTimeTicks/1e7||audio.duration;
-  if(Number.isFinite(duration))params.set('duration',Math.round(duration));
-  const original=lyricRequest;
-  lyricRequest=fetch('https://lrclib.net/api/get?'+params,{credentials:'omit',referrerPolicy:'no-referrer'})
-   .then(async r=>{
-    if(!r.ok)throw Error();
-    const data=await r.json(),lines=parseLrc(data.syncedLyrics);
-    return {Lyrics:lines.length?lines:[{Text:data.plainLyrics}],external:true};
-   }).catch(async()=>({...await original,external:true,error:true}));
- }
+ if(lyricTrack!==t){lyricTrack=t;lyricRequest=resolveLyrics(t)}
  const data=await lyricRequest;
  if(!box.isConnected)return;
- const rows=(data?.Lyrics||[]).filter(r=>r.Text?.trim());
- const timed=rows.length>0 && rows.every(r=>Number.isFinite(r.Start)) && rows.some(r=>r.Start>0);
+ const rows=lyricRows(data),timed=isTimed(rows);
  box.replaceChildren();
  box.timed=timed;
  if(timed)rows.sort((a,b)=>a.Start-b.Start);
  else{
   const note=document.createElement('p');
-  note.textContent=rows.length?(data.error?'No synced match. Showing original lyrics.':'Lyrics without timing'):data?.error?'Could not load lyrics.':'No lyrics available for this song.';
+  note.textContent=rows.length?'Lyrics without timing':data?.error?'Could not load lyrics.':'No matching lyrics found.';
   box.append(note);
-  if(!data?.external){
+  if(!data?.local&&!S.get('autoLyrics',false)){
    const lookup=document.createElement('button');
-   lookup.className='btn';lookup.textContent='Find synced lyrics';
-   lookup.onclick=()=>showLyrics(t,true);
+   lookup.className='btn';lookup.textContent='Find lyrics automatically';
+   lookup.onclick=()=>{S.set('autoLyrics',true);lyricTrack=null;renderNP()};
    const info=document.createElement('p');
-   info.textContent='This sends the song title, artist, album and duration to LRCLIB.';
+   info.textContent='For every song missing synced lyrics, share title, artist, album and duration with LRCLIB when Lyrics is open. Change this in Settings.';
    box.append(lookup,info);
   }
  }
@@ -894,6 +919,24 @@ async function showLyrics(t,external=false){
   }
   box.append(el);
  }
+ const action=document.createElement('button');
+ action.className='btn';action.textContent=data?.local?'Remove saved lyrics':'Import .lrc or .txt';
+ action.onclick=()=>{
+  const save=text=>{
+   try{S.set(lyricKey(t),text)}catch{toast('Could not save lyrics on this device.');return}
+   if(Q.list[Q.i]===t){lyricTrack=null;renderNP()}
+  };
+  if(data?.local){save(null);return}
+  const input=document.createElement('input');input.type='file';input.accept='.lrc,.txt';
+  input.onchange=async()=>{
+   const file=input.files[0];if(!file)return;
+   if(file.size>250000){toast('Choose a lyrics file under 250 KB.');return}
+   const text=await file.text();
+   if(text.trim())save(text);else toast('This file is empty.');
+  };
+  input.click();
+ };
+ box.append(action);
  syncLyrics();
 }
 function openNP(){npOpen=true;renderNP();history.pushState({np:1},'',location.hash)}
