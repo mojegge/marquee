@@ -241,11 +241,27 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 @media (max-width:820px){.wc{padding:70px 18px 50px;min-height:80vh}.wsplit{flex-direction:column;align-items:flex-start;gap:22px}.wsplit>.wart{width:62%}.walbs{grid-template-columns:repeat(2,1fr);gap:16px}.wposters{grid-template-columns:repeat(3,1fr)}.wbars div{grid-template-columns:96px 1fr 44px}}
 .settings label{display:block;margin:14px 0 6px;color:var(--dim);font-size:13px}
 .settings input,.settings select{width:100%;max-width:520px;padding:11px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}
+#outputs{margin:auto;width:min(390px,92vw);padding:22px;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:22px}
+#outputs::backdrop{background:#000a}
+#outputs p{margin:12px 0 18px;line-height:1.5;font-size:15px}
+#outputs .btn{justify-content:center;width:100%;margin-bottom:12px}
+#outputs .choose{background:var(--ink);color:#111}
+button.route{min-width:40px;min-height:40px;display:grid;place-items:center}
+button.route.active{color:var(--acc)!important}
 </style>
 </head>
 <body>
 <div id="app"></div>
-<audio id="audio" preload="auto"></audio>
+<dialog id="outputs" aria-labelledby="outTitle">
+<h2 id="outTitle">Playback devices</h2>
+<p role="status"></p>
+<button class="btn choose"></button>
+<h3>Screen Mirroring</h3>
+<p>Connect to the same Wi-Fi as your TV. On iPhone or iPad, swipe down from the top right to open Control Center. On Mac, click Control Center in the menu bar.</p>
+<p>Choose <b>Screen Mirroring</b> and select your TV or Mac. Everything on your screen will be visible. To finish, open Screen Mirroring again and choose Stop Mirroring or deselect the display.</p>
+<form method="dialog"><button class="btn">Done</button></form>
+</dialog>
+<audio x-webkit-airplay="allow" id="audio" preload="auto"></audio>
 <script src="config.js"></script>
 <script>
 "use strict";
@@ -626,6 +642,44 @@ function settingsPage(){
 
 /* ---------- music player ---------- */
 const audio=$('#audio');
+function routeButton(id){
+ return `<button class="route" id="${id}" aria-haspopup="dialog" aria-label="AirPlay and screen mirroring">${ic('air','width=22 height=22')}</button>`;
+}
+function watchOutput(media){
+ const sheet=$('#outputs'),choose=$('.choose',sheet),status=$('p',sheet);
+ const update=()=>{
+  const remote=media.remote;
+  const active=media.webkitCurrentPlaybackTargetIsWireless || remote?.state==='connected';
+  const native=typeof media.webkitShowPlaybackTargetPicker==='function';
+  const available=native || typeof remote?.prompt==='function';
+  for(const btn of $$(media===audio?'#m-air,#np-air':'#v-air')){
+   btn.classList.toggle('active',!!active);
+   btn.title=active?'Wireless playback active':'AirPlay and screen mirroring';
+   btn.setAttribute('aria-label',btn.title);
+   btn.onclick=()=>{sheet.player=media;update();sheet.showModal()};
+  }
+  if(sheet.player!==media)return;
+  status.textContent=active?'Wireless playback is active.':available?'Choose a speaker or TV for this player.':'For AirPlay, open the media controls in Control Center and tap the AirPlay icon.';
+  choose.hidden=!available;
+  choose.style.display=available?'':'none';
+  choose.textContent=active?'Change playback device':native?'Choose AirPlay device':'Choose wireless device';
+  choose.onclick=async()=>{
+   try{
+    if(native)media.webkitShowPlaybackTargetPicker();
+    else await remote.prompt();
+    if(sheet.player===media)sheet.close();
+   }catch(err){
+    if(sheet.player===media && err.name!=='NotAllowedError')status.textContent='No device available. Check Wi-Fi or use Control Center.';
+   }
+  };
+ };
+ media.addEventListener('webkitcurrentplaybacktargetiswirelesschanged',update);
+ for(const event of ['connect','disconnect'])media.remote?.addEventListener(event,update);
+ update();
+ return update;
+}
+$('#outputs').onclose=()=>{const sheet=$('#outputs');sheet.player=null;$('.choose',sheet).onclick=null};
+const refreshAudioOutput=watchOutput(audio);
 const Q={list:[],i:-1,shuffle:false,repeat:'off',orig:null};
 let sourceIndex=0,playAttempt=0;
 function audioUrl(t,attempt){
@@ -710,7 +764,8 @@ if('mediaSession' in navigator){
 function renderMini(){
  const w=$('#miniwrap');if(!w)return;const t=Q.list[Q.i];
  if(!t){w.innerHTML='';return}
- w.innerHTML=`<div id="mini"><div class="art" style="background-image:url('${img(t,'Primary',150)}')"></div><div class="info"><div class="tt">${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div></div><div class="ctl"><button class="hidem" id="m-prev">${ic('prev')}</button><button class="pp" id="m-pp">${ic(audio.paused?'play':'pause')}</button><button id="m-next">${ic('next')}</button></div><div class="pb"><i></i></div></div>`;
+ w.innerHTML=`<div id="mini"><div class="art" style="background-image:url('${img(t,'Primary',150)}')"></div><div class="info"><div class="tt">${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div></div><div class="ctl">${routeButton('m-air')}<button class="hidem" id="m-prev">${ic('prev')}</button><button class="pp" id="m-pp">${ic(audio.paused?'play':'pause')}</button><button id="m-next">${ic('next')}</button></div><div class="pb"><i></i></div></div>`;
+ refreshAudioOutput();
  $('#m-pp').onclick=toggleAudio;$('#m-next').onclick=()=>next();$('#m-prev').onclick=prev;
  $('#mini .info').onclick=$('#mini .art').onclick=()=>openNP();
 }
@@ -725,13 +780,14 @@ function renderNP(){
  const fav=t.UserData?.IsFavorite;
  el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-q">${ic('list','width=24 height=24')}</button></div>
  ${npQueue?`<div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true)).join('')}</div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
- <div style="width:100%;display:flex;align-items:center;gap:10px"><div class="tt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.Name)}</div><button id="np-fav" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=24 height=24'+(fav?' style="color:var(--acc)"':''))}</button></div>
+ <div style="width:100%;display:flex;align-items:center;gap:10px"><div class="tt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.Name)}</div>${routeButton('np-air')}<button id="np-fav" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=24 height=24'+(fav?' style="color:var(--acc)"':''))}</button></div>
  <div class="ta" id="np-artist">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div>
  <input type="range" id="np-seek" min="0" max="100" step="0.1" value="${audio.duration?audio.currentTime/audio.duration*100:0}"><div class="times"><span id="np-cur">${clock(audio.currentTime)}</span><span id="np-dur">${clock(audio.duration)}</span></div>
  <div class="ctl"><button class="sm ${Q.shuffle?'on':''}" id="np-sh">${ic('shuffle')}</button><button id="np-prev">${ic('prev')}</button><button class="pp" id="np-pp">${ic(audio.paused?'play':'pause')}</button><button id="np-next">${ic('next')}</button><button class="sm ${Q.repeat!=='off'?'on':''}" id="np-rep">${ic('repeat')}${Q.repeat==='one'?'<sup style="font-size:10px;color:var(--acc)">1</sup>':''}</button></div></div>`;
  $('#np-x').onclick=()=>history.back();
  $('#np-q').onclick=()=>{npQueue=!npQueue;renderNP();if(npQueue)$('#npql .playing')?.scrollIntoView({block:'center'})};
  if(npQueue){$('#npql').onclick=e=>{const r=e.target.closest('.tr');if(r){Q.i=+r.dataset.i;startTrack()}}}
+ refreshAudioOutput();
  $('#np-pp').onclick=toggleAudio;$('#np-next').onclick=()=>next();$('#np-prev').onclick=prev;
  $('#np-fav').onclick=async e=>{const b=e.currentTarget;await api(`/UserFavoriteItems/${t.Id}?${qs({userId:U()})}`,{method:fav?'DELETE':'POST'});t.UserData={...(t.UserData||{}),IsFavorite:!fav};renderNP();toast(fav?'Removed from favourites':'Added to favourites')};
  $('#np-sh').onclick=()=>{Q.shuffle=!Q.shuffle;const cur=Q.list[Q.i];if(Q.shuffle){Q.orig=Q.list.slice();const rest=Q.list.filter((_,k)=>k!==Q.i);Q.list=[cur,...shuffle(rest)];Q.i=0}else if(Q.orig){Q.list=Q.orig;Q.i=Q.list.findIndex(x=>x.Id===cur.Id);Q.orig=null}renderNP()};
@@ -809,7 +865,7 @@ function openVideoUI(){
  const title=it.Type==='Episode'?it.SeriesName:it.Name;const sub=it.Type==='Episode'?`S${it.ParentIndexNumber}:E${it.IndexNumber} · ${it.Name}`:[it.ProductionYear,T(it.RunTimeTicks)].filter(Boolean).join(' · ');
  const dur=(V.ms.RunTimeTicks||it.RunTimeTicks||0)/1e7;
  el.innerHTML=`<video playsinline webkit-playsinline x-webkit-airplay="allow" crossorigin="anonymous"></video><div class="center"><div class="spin" id="vspin"></div></div><div class="ov"><div class="top"><button id="v-x">${ic('back','width=28 height=28')}</button><div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div><div style="flex:1"></div><span style="font-size:12px;color:#fff8">${V.method==='Transcode'?'Converting on server':'Direct'}</span></div>
- <div class="bot"><input type="range" id="v-seek" min="0" max="${dur||100}" step="1" value="${V.startSec}" style="width:100%"><div class="row2"><button id="v-rw">${ic('rw')}</button><button id="v-pp">${ic('pause')}</button><button id="v-ff">${ic('ff')}</button><span class="tm" id="v-tm"></span><div class="sp"></div>${window.WebKitPlaybackTargetAvailabilityEvent?`<button id="v-air">${ic('air')}</button>`:''}${document.pictureInPictureEnabled?`<button id="v-pip">${ic('pip')}</button>`:''}<button id="v-cc">${ic('cc')}</button><button id="v-fs">${ic('full')}</button></div></div></div><div id="v-extra"></div>`;
+ <div class="bot"><input type="range" id="v-seek" min="0" max="${dur||100}" step="1" value="${V.startSec}" style="width:100%"><div class="row2"><button id="v-rw">${ic('rw')}</button><button id="v-pp">${ic('pause')}</button><button id="v-ff">${ic('ff')}</button><span class="tm" id="v-tm"></span><div class="sp"></div>${routeButton('v-air')}${document.pictureInPictureEnabled?`<button id="v-pip">${ic('pip')}</button>`:''}<button id="v-cc">${ic('cc')}</button><button id="v-fs">${ic('full')}</button></div></div></div><div id="v-extra"></div>`;
  const vid=$('video',el);
  const ui=()=>{el.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>{if(!vid.paused&&!$('#vp .menu'))el.classList.add('idle')},3200)};
  el.addEventListener('mousemove',ui);el.addEventListener('touchstart',ui,{passive:true});ui();
@@ -831,9 +887,9 @@ function openVideoUI(){
  const sk=$('#v-seek');sk.oninput=()=>{sk.dragging=true;$('#v-tm').textContent=`${clock(sk.value)} / ${clock(dur)}`};sk.onchange=()=>{sk.dragging=false;seekTo(+sk.value)};
  $('#v-fs').onclick=()=>{if(vid.webkitEnterFullscreen&&!document.fullscreenEnabled)vid.webkitEnterFullscreen();else if(document.fullscreenElement)document.exitFullscreen();else el.requestFullscreen?.()};
  $('#v-pip')?.addEventListener('click',()=>document.pictureInPictureElement?document.exitPictureInPicture():vid.requestPictureInPicture());
- $('#v-air')?.addEventListener('click',()=>vid.webkitShowPlaybackTargetPicker?.());
+ watchOutput(vid);
  $('#v-cc').onclick=()=>menu();
- document.onkeydown=e=>{if(!vpOpen)return;if(e.key===' '){e.preventDefault();vid.paused?vid.play():vid.pause()}else if(e.key==='ArrowLeft')seekTo(vTime(vid)-10);else if(e.key==='ArrowRight')seekTo(vTime(vid)+10);else if(e.key==='f')$('#v-fs').click();else if(e.key==='Escape'&&!document.fullscreenElement)history.back()};
+ document.onkeydown=e=>{if(!vpOpen||$('#outputs').open)return;if(e.key===' '){e.preventDefault();vid.paused?vid.play():vid.pause()}else if(e.key==='ArrowLeft')seekTo(vTime(vid)-10);else if(e.key==='ArrowRight')seekTo(vTime(vid)+10);else if(e.key==='f')$('#v-fs').click();else if(e.key==='Escape'&&!document.fullscreenElement)history.back()};
  function seekTo(s){s=Math.max(0,Math.min(dur||1e9,s));if(V.method==='Transcode'&&!V.hls){playVideo(V.id,Math.floor(s*1e7),V.opts)}else vid.currentTime=s}
  function menu(){
   const ex=$('#vp .menu');if(ex){ex.remove();return}
