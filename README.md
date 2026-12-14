@@ -18,3 +18,6 @@ A fast, good-looking web app for a Jellyfin server: movies, TV shows and music i
 
 ## Run
 Serve the folder with any static web server (e.g. nginx). The Jellyfin server must allow cross-origin requests (it does by default). If the app is served over https, the Jellyfin address must be https too.
+
+## Deploy
+Pushing to `main` deploys automatically: the server pulls the latest `main` every 2 minutes (see `AGENTS.md`). `version.txt` on the live site shows the deployed commit.
