@@ -1125,7 +1125,7 @@ async function prepareMovie(movie,urls,signal){
   try{
    r=await fetch('/api/movie',{method:'POST',signal,redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Emby-Token':auth.token},
-    body:JSON.stringify({source:candidates[i],film:movie.id,runtime:movie.runtime,strict:moviePreference('strict',true)})});
+    body:JSON.stringify({source:candidates[i],quality:moviePreference('quality','auto'),film:movie.id,runtime:movie.runtime,strict:moviePreference('strict',true)})});
   }catch{
    if(signal.aborted)throw signal.reason;
    if(!navigator.onLine)throw new PlaybackError(playbackErrors.offline);
@@ -1137,6 +1137,7 @@ async function prepareMovie(movie,urls,signal){
   const data=await r.json().catch(()=>null);
   if(r.ok&&typeof data?.ticket==='string'&&/^[\w-]{43}$/.test(data.ticket)){
    movie.converted=true;
+   movie.adaptive=data.adaptive===true;
    movie.selected=candidates[i];
    movie.remaining=candidates.slice(i+1);
    return [location.origin+'/api/movie/'+data.ticket+'/index.m3u8'];
@@ -1153,6 +1154,32 @@ async function prepareMovie(movie,urls,signal){
   if(candidates.length===1)candidates.push(candidates[i]);
  }
  throw new PlaybackError(message);
+}
+// Keep the same video element and ticket so a quality change can resume in place.
+function monitorMovieBuffer(vid,session,reduce){
+ let timer,started=false,lastStall=0,reduced=false;
+ const cancel=()=>{clearTimeout(timer);timer=null};
+ vid.addEventListener('playing',()=>{started=true;cancel()});
+ for(const event of ['pause','seeking','ended','error','emptied'])vid.addEventListener(event,cancel);
+ vid.addEventListener('waiting',()=>{
+  if(!started||timer||reduced||vid.paused||vid.seeking||vid.ended)return;
+  const position=vid.currentTime;
+  const repeated=lastStall&&Date.now()-lastStall<60000;
+  timer=setTimeout(()=>{
+   timer=null;
+   if(V!==session||session.failed||vid.paused||vid.seeking||vid.ended||
+      vid.readyState>=3||Math.abs(vid.currentTime-position)>.5)return;
+   if(repeated){reduced=true;reduce(vid.currentTime);return}
+   lastStall=Date.now();
+   timer=setTimeout(()=>{
+    timer=null;
+    if(V===session&&!session.failed&&!vid.paused&&!vid.seeking&&!vid.ended&&
+       vid.readyState<3&&Math.abs(vid.currentTime-position)<.5){
+     reduced=true;reduce(vid.currentTime);
+    }
+   },4000);
+  },2000);
+ });
 }
 function playDirect(movie,urls,index=0,position){
  audio.pause();
@@ -1256,16 +1283,30 @@ function playDirect(movie,urls,index=0,position){
    else if(e.name!=='AbortError')session.fail();
   });
  }
- if(/\.m3u8(?:[?#]|$)/i.test(url)&&!canNativeHls()){
-  loadHls().then(()=>{
-   if(V!==session)return;
-   if(!Hls.isSupported())return session.fail();
-   const h=hlsObj=new Hls(movie.torrentio?{audioPreference:{lang:'en'}}:{});
-   h.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal)session.fail()});
-   h.on(Hls.Events.MANIFEST_PARSED,start);
-   h.loadSource(url);h.attachMedia(vid);
-  }).catch(session.fail);
- }else{vid.src=url;start()}
+ function attach(src,position){
+  if(movie.converted&&position>0)src+='?start='+Math.floor(position);
+  if(/\.m3u8(?:[?#]|$)/i.test(src)&&!canNativeHls()){
+   loadHls().then(()=>{
+    if(V!==session)return;
+    if(!Hls.isSupported())return session.fail();
+    const h=hlsObj=new Hls({...(movie.torrentio?{audioPreference:{lang:'en'}}:{}),startPosition:position||-1});
+    h.on(Hls.Events.ERROR,(_,data)=>{if(h===hlsObj&&data.fatal)session.fail()});
+    h.on(Hls.Events.MANIFEST_PARSED,start);
+    h.loadSource(src);h.attachMedia(vid);
+   }).catch(session.fail);
+  }else{vid.src=src;start()}
+ }
+ if(movie.converted&&movie.adaptive){
+  monitorMovieBuffer(vid,session,position=>{
+   if(hlsObj){const old=hlsObj;hlsObj=null;old.destroy()}
+   session.startSec=position;
+   vid.addEventListener('loadedmetadata',()=>{
+    if(V===session&&position<vid.duration)vid.currentTime=position;
+   },{once:true});
+   attach(url.replace(/index[.]m3u8$/,'low-index.m3u8'),position);
+  });
+ }
+ attach(url,session.startSec);
 }
 function movieSearch(box,status,compact=false){
  const key='movieAddon:'+auth.userId;
@@ -1388,7 +1429,7 @@ function setupMovies(){
  <label><input type="checkbox" id="englishOnly"> Only streams labelled English</label>
  <p class="meta">Turn off to allow unlabelled streams when English is missing. Audio labels can be inaccurate.</p>
  <label>Quality <select id="movieQuality" class="chip"><option value="auto">Auto · Quality and speed</option><option value="quality">Highest quality</option><option value="fast">Fast start</option></select></label>
- <p class="meta">Auto prefers compatible 4K or 1080p and weighs file size and available network information. Only cached RD+ results are used. Slow starts switch to another stream after 7 seconds when available.</p>
+ <p class="meta">In compatibility mode, Auto starts at up to 1080p and switches to 720p if playback keeps buffering. Fast start uses up to 720p from the beginning. Highest quality keeps up to 1080p.</p>
  <h3>Connection</h3>
  <p class="meta">Paste your <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a> to generate a Torrentio link on this device, or paste an existing add-on link.</p>
  <p class="meta">While connected, your server caches movie matches from Cinemeta and remembers playback results for up to seven days. When you look up streams, Torrentio receives your token and the movie’s IMDb ID. This tab keeps the private link until disconnect, logout or close. Anyone with the link can use your token.</p>

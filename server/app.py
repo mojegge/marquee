@@ -399,6 +399,8 @@ _movie_sessions = {}
 _movie_slots = threading.BoundedSemaphore(2)
 _movie_lock = threading.Lock()
 _SEG = 4
+_AHEAD = 8
+_WINDOW = _AHEAD + 4
 
 class MovieError(Exception):
     """Only fixed public error codes may cross the playback API."""
@@ -507,30 +509,43 @@ from pathlib import Path
 _encoders = threading.BoundedSemaphore(2)
 
 class MovieWindow:
-    def __init__(self, media, identity=None):
+    def __init__(self, media, identity=None, quality="auto"):
         self.url, self.duration, self.audio, self.height, self.language = media
         self.identity = identity
+        self.quality = quality
+        self.closed = False
         self.lock = threading.Lock()
         self.worker = None
         self.chunks = {}
         self.last = 0
         self.requested = 0
 
+    def close(self):
+        with self.lock:
+            self.closed = True
+            if self.worker:
+                self.worker.set()
+            self.chunks.clear()
+
     def read(self, index):
         deadline = time.monotonic() + 48
         while time.monotonic() < deadline:
             with self.lock:
+                if self.closed:
+                    raise MovieError("closed")
                 self.last = time.monotonic()
-                self.requested = index
+                # Late requests for cached chunks must not move the encoder backwards.
+                if index not in self.chunks or index > self.requested:
+                    self.requested = index
                 if index in self.chunks:
                     return self.chunks[index]
-                if self.worker and (index < self.first or index > self.next_index + 4):
+                if self.worker and (index < self.first or index > self.next_index + _AHEAD):
                     self.worker.set()  # Seek outside the current window.
                 elif not self.worker:
-                    if not _encoders.acquire(blocking=False):
+                    if not _encoders.acquire(timeout=1):
                         raise MovieError("busy")
                     self.chunks.clear()
-                    self.first = self.next_index = index
+                    self.requested = self.first = self.next_index = index
                     self.worker = threading.Event()
                     threading.Thread(target=self.run, args=(index, self.worker), daemon=True).start()
                 worker = self.worker
@@ -541,13 +556,18 @@ class MovieWindow:
         raise MovieError("timeout")
 
     def run(self, index, stop):
+        width, height, rate, buffer, preset = {
+            "quality": (1920, 1080, "6M", "12M", "veryfast"),
+            "fast": (1280, 720, "1600k", "3200k", "veryfast"),
+            "auto": (1920, 1080, "4500k", "9M", "veryfast"),
+        }[self.quality]
         try:
             with tempfile.TemporaryDirectory(prefix="mq-hls-") as temp:
                 args = ["ffmpeg", "-nostdin", "-threads", "3", "-ss", str(index*_SEG),
-                        "-readrate", "1.5", "-i", "INPUT", "-map", "0:V:0", "-map", "0:"+str(self.audio),
-                        "-vf", "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-                        "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-                        "-profile:v", "main", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M",
+                        "-readrate", "3", "-i", "INPUT", "-map", "0:V:0", "-map", "0:"+str(self.audio),
+                        "-vf", f"scale=w='min({width},iw)':h='min({height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+                        "-c:v", "libx264", "-threads", "4", "-preset", preset, "-pix_fmt", "yuv420p",
+                        "-profile:v", "main", "-crf", "21", "-maxrate", rate, "-bufsize", buffer,
                         "-force_key_frames", "expr:gte(t,n_forced*%d)" % _SEG, "-flags", "+cgop",
                         "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k",
                         "-output_ts_offset", str(index*_SEG), "-f", "hls", "-hls_time", str(_SEG),
@@ -557,9 +577,9 @@ class MovieWindow:
                     with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
                         try:
                             paused = False
-                            while not stop.is_set() and time.monotonic()-self.last < 24:
+                            while not stop.is_set() and time.monotonic()-self.last < 50:
                                 # Bound read-ahead on a paused player and avoid outrunning playback.
-                                if self.next_index > self.requested + 4:
+                                if self.next_index > self.requested + _AHEAD:
                                     if not paused:
                                         proc.send_signal(signal.SIGSTOP)
                                         paused = True
@@ -578,9 +598,9 @@ class MovieWindow:
                                     with self.lock:
                                         self.chunks[self.next_index] = data
                                         self.next_index += 1
-                                        if len(self.chunks) > 8:
+                                        if len(self.chunks) > _WINDOW:
                                             del self.chunks[next(iter(self.chunks))]
-                                        self.first = max(index, self.next_index-8)
+                                        self.first = max(index, self.next_index-_WINDOW)
                                 elif done:
                                     break
                                 else:
@@ -599,7 +619,7 @@ class MovieWindow:
             while True:
                 time.sleep(30)
                 with self.lock:
-                    if self.worker:
+                    if self.worker or self.closed:
                         break
                     if time.monotonic()-self.last >= 30:
                         self.chunks.clear()
@@ -627,10 +647,7 @@ def movie_route(handler, method, path):
             if item and item[1] == handler.headers.get("X-Emby-Token"):
                 del _movie_sessions[stop[1]]
                 window = item[2]
-                with window.lock:
-                    if window.worker:
-                        window.worker.set()
-                    window.chunks.clear()
+                window.close()
         return handler.send_json({"ok": True})
     if path == "/movie" and method == "POST":
         token = handler.headers.get("X-Emby-Token")
@@ -664,26 +681,46 @@ def movie_route(handler, method, path):
         with _movie_lock:
             if len(_movie_sessions) >= 64:
                 return handler.send_json({"error":"Server busy"}, 503)
-            _movie_sessions[key] = (now+14400, token, MovieWindow(media, identity))
-        return handler.send_json({"ticket":key})
-    match = re.fullmatch(r"/movie/([\w-]{43})/(index\.m3u8|[0-9]{1,5}\.ts)", path)
+            quality = body.get("quality", "auto")
+            if quality not in ("fast", "quality", "auto"):
+                quality = "auto"
+            _movie_sessions[key] = (now+14400, token, MovieWindow(media, identity, quality))
+        return handler.send_json({"ticket":key, "adaptive":quality == "auto"})
+    match = re.fullmatch(r"/movie/([\w-]{43})/(low-)?(index\.m3u8|[0-9]{1,5}\.ts)", path)
     item = _movie_sessions.get(match[1]) if match else None
     # Opaque per-movie capability for native HLS, recheck the issuing login.
     if method not in ("GET", "HEAD") or not item or not check_token(item[1]):
         return handler.send_json({"error":"Expired playback"}, 403)
     window = item[2]
     duration = window.duration
-    if match[2] == "index.m3u8":
+    prefix = match[2] or ""
+    if match[3] == "index.m3u8":
         mime = "application/vnd.apple.mpegurl"
         lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-PLAYLIST-TYPE:VOD",
                  "#EXT-X-TARGETDURATION:"+str(_SEG), "#EXT-X-MEDIA-SEQUENCE:0"]
+        # Let native players request the correct segment on resume, before loadedmetadata.
+        start = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query).get("start", [""])[0]
+        if re.fullmatch(r"[0-9]{1,5}", start) and 0 < int(start) < duration:
+            lines.append("#EXT-X-START:TIME-OFFSET="+start+",PRECISE=YES")
         for i in range(math.ceil(duration/_SEG)):
-            lines.extend(["#EXTINF:%.3f," % min(_SEG,duration-i*_SEG), "%d.ts" % i])
+            lines.extend(["#EXTINF:%.3f," % min(_SEG,duration-i*_SEG), prefix+"%d.ts" % i])
         data = ("\n".join(lines)+"\n#EXT-X-ENDLIST\n").encode()
     else:
-        index = int(match[2][:-3])
+        index = int(match[3][:-3])
         if index*_SEG >= duration:
             return handler.send_json({"error":"Segment unavailable"}, 404)
+        # Reuse the resolved file and audio track. Only one encoder runs per ticket.
+        if prefix:
+            with _movie_lock:
+                active = _movie_sessions.get(match[1])
+                if not active:
+                    return handler.send_json({"error":"Expired playback"}, 403)
+                window = active[2]
+                if window.quality == "auto":
+                    window.close()
+                    media = (window.url, duration, window.audio, window.height, window.language)
+                    window = MovieWindow(media, window.identity, "fast")
+                    _movie_sessions[match[1]] = (*active[:2], window)
         mime = "video/mp2t"
         try:
             data = window.read(index)
@@ -748,7 +785,7 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send_json({"code":"conversion"}, 422)
         if path == "/health":
-            return self.send_json({"ok": True, "movieApi": 5, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieApi": 6, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:
