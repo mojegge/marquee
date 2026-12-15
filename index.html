@@ -295,6 +295,16 @@ button.route.active{color:var(--acc)!important}
 [data-download-status][hidden]{display:none!important}
 #dlProgress{position:fixed;top:calc(10px + var(--safe-t));right:14px;background:var(--panel2);z-index:50;box-shadow:0 3px 16px #0008}
 #np-device{flex:none}
+.demand form,.archivePlayer>div{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.demand form{margin:18px 0}
+.demand input.search{min-width:0;margin:0;flex:1}
+.demand .card{text-align:left;align-self:flex-start}
+.demand .im{display:grid;place-items:center;font-size:32px}
+.demand .im img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.archivePlayer{margin:auto;background:var(--panel);color:var(--ink);width:min(96vw,960px);max-height:95dvh;padding:14px;border:1px solid var(--line);border-radius:18px}
+.archivePlayer::backdrop{background:#000d}
+.archivePlayer iframe{width:100%;aspect-ratio:16/9;max-height:72dvh;border:0;display:block;margin:12px 0;background:black}
+.archivePlayer a,.demand>a{color:var(--dim);font-size:14px}
 </style>
 </head>
 <body>
@@ -473,13 +483,13 @@ async function playSeries(id){
 let libState={};
 async function libPage(kind,libId){
  setNav(kind);
- if(!libId){const l=libs[kind];if(!l?.length){main().innerHTML=`<div class="page"><h1>${kind[0].toUpperCase()+kind.slice(1)}</h1><div class="empty">No ${kind} library found.</div></div>`;return}libId=l[0].Id}
+ if(!libId){const l=libs[kind];if(!l?.length){main().innerHTML=`<div class="page"><h1>${kind[0].toUpperCase()+kind.slice(1)}</h1>${kind==='movies'?'<a class="chip" href="#/demand">Movies on demand</a>':''}<div class="empty">No ${kind} library found.</div></div>`;return}libId=l[0].Id}
  const v=views.find(x=>x.Id===libId);if(!v)return;
  if(v.CollectionType==='music')return musicPage(libId);
  const type=v.CollectionType==='tvshows'?'Series':v.CollectionType==='movies'?'Movie':'';
  const st=libState[libId]||(libState[libId]={sort:'DateCreated,SortName',order:'Descending',filter:'all',genre:''});
  const siblings=views.filter(x=>x.CollectionType===v.CollectionType);
- main().innerHTML=`<div class="page"><h1>${esc(v.Name)}</h1><div class="bar">${siblings.length>1?siblings.map(s=>`<a class="chip ${s.Id===libId?'on':''}" href="#/lib/${s.Id}">${esc(s.Name)}</a>`).join(''):''}
+ main().innerHTML=`<div class="page"><h1>${esc(v.Name)}</h1><div class="bar">${type==='Movie'?'<a class="chip" href="#/demand">On demand</a>':''}${siblings.length>1?siblings.map(s=>`<a class="chip ${s.Id===libId?'on':''}" href="#/lib/${s.Id}">${esc(s.Name)}</a>`).join(''):''}
  <select class="chip" id="sort"><option value="DateCreated,SortName|Descending">Recently added</option><option value="SortName|Ascending">A–Z</option><option value="PremiereDate,SortName|Descending">Release date</option><option value="CommunityRating,SortName|Descending">Rating</option><option value="Random|Ascending">Shuffle</option>${type==='Series'?'<option value="DatePlayed,SortName|Descending">Recently watched</option>':''}</select>
  <button class="chip ${st.filter==='all'?'on':''}" data-f="all">All</button><button class="chip ${st.filter==='unplayed'?'on':''}" data-f="unplayed">Unwatched</button><button class="chip ${st.filter==='fav'?'on':''}" data-f="fav">Favourites</button>
  <select class="chip" id="genre"><option value="">All genres</option></select></div><div class="grid" id="grid"></div><div id="more"></div></div>`;
@@ -966,18 +976,97 @@ async function pollJobs(){clearTimeout(pollT);try{const r=await mapi('/jobs');le
 function refreshAddUi(){$$('[data-add]').forEach(b=>{const r=b.closest('.tr');const list=r?.parentElement?.trackList||Q.list;const t=list[+r?.dataset.i];if(t?.yt?.videoId===b.dataset.add)b.outerHTML=addBtn(t)});if(npOpen)renderNP()}
 
 /* search */
+// On-demand movie searches are isolated from authenticated Jellyfin calls.
+async function movieFeed(url,signal){
+ const r=await fetch(url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
+ if(!r.ok)throw Error('Catalog unavailable');
+ return r.json();
+}
+function archivePlayer(id,title){
+ const player=document.createElement('dialog');
+ player.className='archivePlayer';
+ player.innerHTML=`<div><strong>${esc(title)}</strong><button class="chip">Close</button></div>
+ <iframe title="${esc(title)}" src="https://archive.org/embed/${id}" referrerpolicy="no-referrer" allow="fullscreen; picture-in-picture" allowfullscreen></iframe>
+ <a href="https://archive.org/details/${id}" target="_blank" rel="noopener noreferrer">Open on Internet Archive ↗</a>`;
+ document.body.append(player);
+ player.querySelector('button').onclick=()=>player.close();
+ player.onclose=()=>player.remove();
+ audio.pause();
+ player.showModal();
+}
+function movieResults(box,items,free){
+ const row=document.createElement('div');row.className='row';
+ for(const x of items){
+  const id=free?x.identifier:x.imdb_id||x.id;
+  if(!(free?/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,150}$/:/^tt\d+$/).test(id))continue;
+  const title=String(free?x.title:x.name),year=String((free?x.year:x.releaseInfo)||'').slice(0,4);
+  const card=document.createElement(free?'button':'a');
+  card.className='card';
+  if(free)card.onclick=()=>archivePlayer(id,title);
+  else{
+   const market=navigator.language.split('-').pop().toLowerCase();
+   const region=['us','ca','au','de','fr','es','it','in','nz','ie','nl','br','mx','za','se','no','dk','fi','pl','jp'].includes(market)?market:'uk';
+   card.href='https://www.justwatch.com/'+region+'/search?'+new URLSearchParams({q:title});
+   card.target='_blank';card.rel='noopener noreferrer';
+  }
+  const src=free?'https://archive.org/services/img/'+id:'https://images.metahub.space/poster/small/'+id+'/img';
+  card.innerHTML=`<div class="im"><img alt="" loading="lazy" referrerpolicy="no-referrer" src="${src}"></div><div class="t">${esc(title)}</div><div class="s">${esc(year)}${year?' · ':''}${free?'▶ Watch free':'Where to watch ↗'}</div>`;
+  card.querySelector('img').onerror=e=>{e.target.parentNode.textContent=title.slice(0,1)};
+  row.append(card);
+ }
+ if(row.children.length)box.replaceChildren(row);
+ else box.textContent=free?'No free matches on Internet Archive.':'No matches in the movie catalog.';
+}
+function onDemandPage(){
+ setNav('movies');
+ const page=main();
+ page.innerHTML=`<div class="page demand"><a href="#/movies">‹ Movies</a><h1>Movies on demand</h1>
+ <form><input type="search" class="search" aria-label="Movie title" placeholder="Search for a movie" maxlength="120" required><button class="btn acc">Search</button></form>
+ <p class="meta">Search your library, Cinemeta and Internet Archive. Watch free titles here or check streaming options on JustWatch.</p>
+ <div id="ownedFilms"></div><h2>Free to watch</h2><div id="archiveFilms"></div>
+ <h2>Where to watch</h2><div id="otherFilms"></div></div>`;
+ const form=$('.demand form'),input=$('input',form);
+ let current;
+ function searchFilms(){
+  const q=input.value.trim();
+  if(!q)return;
+  current?.abort();
+  const controller=current=new AbortController(),signal=controller.signal;
+  const timer=setTimeout(()=>controller.abort(),12000);
+  const local=$('#ownedFilms'),free=$('#archiveFilms'),other=$('#otherFilms');
+  for(const el of [local,free,other])el.textContent='Searching…';
+  const words=q.match(/[\p{L}\p{N}]+/gu)||[];
+  const query='collection:feature_films AND mediatype:movies AND licenseurl:*publicdomain* AND format:"MPEG4" AND title:('+words.map(w=>'"'+w+'"').join(' AND ')+')';
+  const params=new URLSearchParams({q:query,'fl[]':'identifier,title,year','sort[]':'downloads desc',rows:'18',output:'json'});
+  const update=(el,request,render)=>request.then(data=>{
+   if(current===controller&&el.isConnected)render(data);
+  }).catch(()=>{if(current===controller)el.textContent='Could not reach this source. Try searching again.'});
+  Promise.all([
+   update(local,api('/Items?'+qs({userId:U(),searchTerm:q,Recursive:true,IncludeItemTypes:'Movie',Fields:'ProductionYear',Limit:18}),{signal}),data=>local.innerHTML=rowHtml('In your library',data.Items)),
+   update(free,words.length?movieFeed('https://archive.org/advancedsearch.php?'+params,signal):Promise.resolve({response:{docs:[]}}),data=>movieResults(free,data.response.docs,true)),
+   update(other,movieFeed('https://v3-cinemeta.strem.io/catalog/movie/top/search='+encodeURIComponent(q)+'.json',signal),data=>movieResults(other,data.metas.slice(0,24),false))
+  ]).finally(()=>clearTimeout(timer));
+ }
+ form.onsubmit=e=>{e.preventDefault();input.blur();searchFilms()};
+ const initial=new URLSearchParams(location.hash.split('?')[1]).get('q');
+ if(initial){input.value=initial.slice(0,120);searchFilms()}
+ else{input.value='';$('#archiveFilms').textContent='Try “Night of the Living Dead” or “Nosferatu”.';$('#otherFilms').textContent='Search by title for streaming and rental options.';input.focus()}
+}
+
 async function searchPage(){
  setNav('search');
- main().innerHTML=`<div class="page"><h1>Search</h1><input class="search" id="q" placeholder="Movies, shows, songs, artists… (Enter plays the top song)" autocomplete="off" value="${esc(S.get('lastq',''))}"><div id="res"></div><div id="ytres"></div></div>`;
+ main().innerHTML=`<div class="page"><h1>Search</h1><input class="search" id="q" placeholder="Movies, shows, songs, artists… (Enter plays the top song)" autocomplete="off" value="${esc(S.get('lastq',''))}"><button class="chip" id="findMovies">Movies on demand ↗</button><div id="res"></div><div id="ytres"></div></div>`;
  const q=$('#q');let t;
+ $('#findMovies').onclick=()=>location.hash='#/demand?'+new URLSearchParams({q:q.value.trim()});
  const run=async()=>{
+  if(!q.isConnected)return;
   const v=q.value.trim();S.set('lastq',v);const res=$('#res');
   if(v.length<2){const sug=await api(`/Items?${qs({userId:U(),IncludeItemTypes:'Movie,Series',Recursive:true,SortBy:'Random',Limit:18,Fields:'ProductionYear',Filters:'IsUnplayed'})}`).catch(()=>({Items:[]}));res.innerHTML=rowHtml('Something you haven\'t watched',sug.Items);return}
   const base={userId:U(),searchTerm:v,Recursive:true,Limit:24,Fields:'ProductionYear',ImageTypeLimit:1,EnableImageTypes:'Primary,Thumb,Backdrop'};
   const [mv,sh,ep,al,ar,so]=await Promise.all([
    api(`/Items?${qs({...base,IncludeItemTypes:'Movie'})}`),api(`/Items?${qs({...base,IncludeItemTypes:'Series'})}`),api(`/Items?${qs({...base,IncludeItemTypes:'Episode',Limit:12})}`),
    api(`/Items?${qs({...base,IncludeItemTypes:'MusicAlbum'})}`),api(`/Artists?${qs({userId:U(),searchTerm:v,Limit:16})}`),api(`/Items?${qs({...base,IncludeItemTypes:'Audio',Limit:12})}`)]);
-  if(q.value.trim()!==v)return;
+  if(!q.isConnected||q.value.trim()!==v)return;
   let h=rowHtml('Movies',mv.Items)+rowHtml('Shows',sh.Items)+rowHtml('Episodes',ep.Items,'wide')+rowHtml('Artists',ar.Items,'sq')+rowHtml('Albums',al.Items,'sq');
   if(so.Items?.length)h+=`<h2>Songs</h2><div class="tracks withart" id="st">${so.Items.map((x,i)=>trackRow(x,i,true)).join('')}</div>`;
   lastLocalSongs=so.Items||[];
@@ -1891,6 +1980,7 @@ async function route(){
   else if(p==='lib')await libPage(null,a);
   else if(p==='item')await itemPage(a);
   else if(p==='catalog')await catalogPage(a,b);
+  else if(p?.split('?')[0]==='demand')onDemandPage();
   else if(p==='search')await searchPage();
   else if(p==='settings')settingsPage();
   else if(p==='wrapped')await wrappedPage();
