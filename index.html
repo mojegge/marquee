@@ -797,10 +797,15 @@ function settingsPage(){
 /* ---------- music player ---------- */
 const audio=$('#audio');
 // Safari sometimes reports a wrong (e.g. doubled) length for streamed AAC; trust the known length when they disagree.
+function doubledStreamLength(){
+ const t=Q.list[Q.i],seconds=t?.RunTimeTicks/1e7;
+ return t?.yt && seconds>=30 && Math.abs(audio.duration-2*seconds)<=Math.max(3,seconds*.05);
+}
 function aDur(){
  const d=audio.duration,k=Q.list[Q.i]?.RunTimeTicks/1e7;
  const valid=Number.isFinite(d)&&d>0;
- // Prefer catalog timing for inflated AAC estimates until playback disproves it.
+ // Safari can expose a second copy of the timeline for streamed AAC.
+ if(doubledStreamLength())return k;
  if(k>0 && audio.currentTime<=k && (!valid||Math.abs(d-k)>Math.max(3,k*.05)))return k;
  return valid?d:0;
 }
@@ -891,14 +896,29 @@ function next(auto){
  startTrack();
 }
 function prev(){if(audio.currentTime>4){audio.currentTime=0;return}report(true);if(Q.i>0)Q.i--;startTrack()}
-audio.addEventListener('ended',()=>next(true));
+function updateLockScreen(){
+ const ms=navigator.mediaSession;
+ if(!ms||vpOpen||!Q.list[Q.i])return;
+ const duration=aDur();
+ try{
+  ms.playbackState=audio.paused?'paused':'playing';
+  if(duration)ms.setPositionState({duration,position:Math.min(audio.currentTime,duration),playbackRate:audio.playbackRate||1});
+  else ms.setPositionState();
+ }catch{}
+}
+for(const event of ['loadedmetadata','durationchange','playing','pause','seeked','ratechange'])audio.addEventListener(event,updateLockScreen);
+audio.addEventListener('ended',()=>{if(audio.ended)next(true)});
 audio.addEventListener('play',()=>{renderMini();renderNP()});audio.addEventListener('pause',()=>{renderMini();renderNP();report()});
 audio.addEventListener('timeupdate',()=>{
+ if(!audio.paused&&!audio.seeking&&!audio.ended&&doubledStreamLength()&&audio.currentTime>=aDur()+0.5){
+  next(true);
+  return;
+ }
  const p=audioProgress();
  const pb=$('#mini .pb i');if(pb)pb.style.width=p+'%';
  const sk=$('#np-seek');if(sk)sk.disabled=!aDur();if(sk&&!sk.dragging){sk.value=p;$('#np-cur').textContent=audioElapsed();$('#np-dur').textContent=audioTotal()}
  if(Date.now()-reportT>10000){reportT=Date.now();report()}
- if('mediaSession' in navigator&&aDur()){try{navigator.mediaSession.setPositionState({duration:aDur(),position:Math.min(audio.currentTime,aDur()),playbackRate:1})}catch{}}
+ updateLockScreen();
 });
 function loadAudio(t){
  audio.src=audioUrl(t,sourceIndex);
@@ -915,7 +935,7 @@ function playAudio(){
 }
 function toggleAudio(){
  if(!audio.paused){audio.pause();return}
- if(audio.error)startTrack();else playAudio();
+ if(audio.error||doubledStreamLength()&&audio.currentTime>=aDur())startTrack();else playAudio();
 }
 audio.addEventListener('error',()=>{
  const t=Q.list[Q.i];
@@ -927,9 +947,15 @@ audio.addEventListener('error',()=>{
 });
 if('mediaSession' in navigator){
  const ms=navigator.mediaSession;
- ms.setActionHandler('play',()=>{if(audio.paused)toggleAudio()});ms.setActionHandler('pause',()=>audio.pause());
- ms.setActionHandler('nexttrack',()=>next());ms.setActionHandler('previoustrack',()=>prev());
- try{ms.setActionHandler('seekto',d=>{audio.currentTime=d.seekTime})}catch{}
+ const actions={
+  play:()=>{if(audio.paused)toggleAudio()},pause:()=>audio.pause(),
+  seekbackward:null,seekforward:null,
+  nexttrack:()=>next(),previoustrack:()=>prev(),
+  seekto:({seekTime})=>{if(Number.isFinite(seekTime)&&aDur())audio.currentTime=Math.max(0,Math.min(seekTime,aDur()))}
+ };
+ for(const [name,handler] of Object.entries(actions)){
+  try{ms.setActionHandler(name,handler)}catch{}
+ }
 }
 function renderMini(){
  const w=$('#miniwrap');if(!w)return;const t=Q.list[Q.i];
