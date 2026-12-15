@@ -1025,7 +1025,21 @@ function streamScore(stream,mode){
  }
  return score;
 }
-async function addonStreams(manifest,id,signal){
+async function addonStreams(manifest,id,signal,movie){
+ const converting=movie?.torrentio&&movieConversionEnabled();
+ const title=norm(movie?.title);
+ function score(stream){
+  let value=streamScore(stream,mode);
+  if(converting){
+   const text=[stream.title,stream.behaviorHints?.filename].join(' ');
+   // The converter reads MKV, so matching the actual film matters more than its container.
+   if(title&&norm(text).includes(title))value+=120;
+   if(/1080p/i.test(text))value+=25;
+   if(/2160p|remux/i.test(text))value-=45;
+   if(/\b(?:disc|cd)[ ._-]*[12]\b/i.test(text))value-=100;
+  }
+  return value;
+ }
  const endpoint=directURL(manifest);
  if(!endpoint||!endpoint.pathname.endsWith('/manifest.json'))return [];
  endpoint.pathname=endpoint.pathname.replace(/manifest\.json$/,'stream/movie/'+id+'.json');
@@ -1036,7 +1050,7 @@ async function addonStreams(manifest,id,signal){
   .filter(s=>!torrentio||/\[RD\+\]/i.test(s.name))
   .filter(s=>!torrentio||![s.behaviorHints?.filename,s.title,s.url.split(/[?#]/)[0]].some(value=>/\.(?:rar|r\d\d|zip|7z)(?:\s|$)/i.test(value)))
   .filter(s=>!torrentio||englishStream(s)>=(strict?1:0))
-  .sort((a,b)=>(torrentio?englishStream(b)-englishStream(a):0)||streamScore(b,mode)-streamScore(a,mode))
+  .sort((a,b)=>(torrentio?englishStream(b)-englishStream(a):0)||score(b)-score(a))
   .map(s=>directURL(s.url)?.href).filter(Boolean);
 }
 function movieConversionEnabled(){
@@ -1054,6 +1068,7 @@ const playbackErrors={
  link:'Unsupported playback link.',
  audio:'No matching audio track found.',
  connection:'The server could not reach the video service.',
+ runtime:'The available files do not match the movie length.',
  conversion:'The server could not read the video.',
  busy:'The server is busy. Try again shortly.',
  login:'Sign in to Marquee again.',
@@ -1078,7 +1093,7 @@ async function prepareMovie(movie,urls,signal){
   try{
    r=await fetch('/api/movie',{method:'POST',signal,redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Emby-Token':auth.token},
-    body:JSON.stringify({source:candidates[i],strict:moviePreference('strict',true)})});
+    body:JSON.stringify({source:candidates[i],runtime:movie.runtime,strict:moviePreference('strict',true)})});
   }catch{
    if(signal.aborted)throw signal.reason;
    if(!navigator.onLine)throw new PlaybackError(playbackErrors.offline);
@@ -1140,7 +1155,7 @@ function playDirect(movie,urls,index=0,position){
   const request=new AbortController();
   const timeout=setTimeout(()=>request.abort(),movie.converted?60000:12000);
   try{
-   const fresh=[...new Set(await addonStreams(manifest,movie.id,request.signal))];
+   const fresh=[...new Set(await addonStreams(manifest,movie.id,request.signal,movie))];
    if(V!==session)return;
    if(!fresh.length){session.reason='No matching video';return}
    const tried=new Set(urls.slice(0,index+1));
@@ -1270,7 +1285,16 @@ function movieSearch(box,status,compact=false){
    if(owned){clearTimeout(timer);status.textContent='';return await playVideo(owned.Id)}
    const manifest=sessionStorage.getItem(key);
    movie.torrentio=directURL(manifest)?.hostname==='torrentio.strem.fun';
-   const urls=manifest?await addonStreams(manifest,movie.id,signal):[];
+   let runtimeLookup;
+   if(movie.torrentio&&movieConversionEnabled()&&!movie.runtime){
+    const lookup=new AbortController();
+    const stop=setTimeout(()=>lookup.abort(),2000);
+    signal.addEventListener('abort',()=>lookup.abort(),{once:true});
+    runtimeLookup=movieFeed('https://v3-cinemeta.strem.io/meta/movie/'+movie.id+'.json',lookup.signal)
+     .then(({meta})=>{movie.runtime=Number(/^(\d+)\s*min/i.exec(meta?.runtime)?.[1])||undefined})
+     .catch(()=>{}).finally(()=>clearTimeout(stop));
+   }
+   const [urls]=await Promise.all([manifest?addonStreams(manifest,movie.id,signal,movie):[],runtimeLookup]);
    if(!active())return;
    if(urls.length){
     if(movie.torrentio&&movieConversionEnabled())status.textContent='Preparing video…';

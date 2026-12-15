@@ -452,6 +452,10 @@ def movie_route(handler, method, path):
             return handler.send_json({"error":"Server busy"}, 503)
         try:
             media = movie_probe(body["source"], body.get("strict", True))
+            minutes = body.get("runtime")
+            if isinstance(minutes, int) and 1 <= minutes <= 720:
+                if abs(media[1] - minutes*60) > max(600, minutes*12):
+                    raise MovieError("runtime")
         finally:
             _movie_slots.release()
         key = secrets.token_urlsafe(32)
@@ -541,7 +545,7 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send_json({"code":"conversion"}, 422)
         if path == "/health":
-            return self.send_json({"ok": True, "movieApi": 2, "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieApi": 3, "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:
