@@ -18,7 +18,7 @@ import numpy as np
 SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
-VERSION = 4
+VERSION = 5
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -79,34 +79,39 @@ def _ac_at(ac, lag):
     return float(ac[i - 2:i + 3].max())
 
 
-def pick_tempo(t0, env):
+def pick_tempo(t0, envs):
     """Fix tracker tempo errors from busy hi-hats (trap triplet rolls give 4/3x or 2/3x the real tempo).
 
-    Scores the tracker's tempo and its 3:4 / 2:3 relatives by how strongly the kick/snare onsets
-    repeat at 1, 2 and 4 beats. Hats are left out of env, so the real beat and bar stand out.
+    Scores the tracker's tempo and its 3:4 / 2:3 relatives by how strongly the onsets repeat at
+    1, 2 and 4 beats, summed over a kick/snare envelope (< 2.5 kHz) and a kick/808-only envelope
+    (< 200 Hz). Hats are left out of both, so the real beat and bar stand out.
     Octave (half/double) is left to the tracker; the planner already allows half/double time.
     """
     import librosa
 
-    ac = librosa.autocorrelate(env - env.mean(), max_size=int(10 * SR / HOP))
-    ac = ac / (ac[0] + 1e-9)
     fps = SR / HOP
+    acs = []
+    for env in envs:
+        ac = librosa.autocorrelate(env - env.mean(), max_size=int(10 * SR / HOP))
+        acs.append(ac / (ac[0] + 1e-9))
 
     def score(t):
         b = 60.0 / t * fps
         # the beat itself counts half: trap kicks are sparse, but 2-beat and bar repeats are strong
-        return 0.5 * _ac_at(ac, b) + _ac_at(ac, 2 * b) + _ac_at(ac, 4 * b)
+        return sum(0.5 * _ac_at(ac, b) + _ac_at(ac, 2 * b) + _ac_at(ac, 4 * b) for ac in acs)
 
     base = score(t0)
     best = (base, t0)
+    cands = {round(t0, 1): round(base, 3)}
     for m in (0.75, 4 / 3, 2 / 3, 1.5):
         t = t0 * m
         if not 55 <= t <= 200:
             continue
         s = score(t)
-        if s > best[0] * 1.15 and s > base + 0.1:
+        cands[round(t, 1)] = round(s, 3)
+        if s > best[0] * 1.1 and s > base + 0.15:
             best = (s, t)
-    return best[1], round(base, 3), round(best[0], 3)
+    return best[1], cands
 
 
 def analyze_audio(y):
@@ -122,7 +127,9 @@ def analyze_audio(y):
     oenv_lm = librosa.onset.onset_strength(S=S[lm], sr=SR, hop_length=HOP)
     tempo0, _ = librosa.beat.beat_track(onset_envelope=oenv, sr=SR, hop_length=HOP, tightness=120, units="frames")
     tempo0 = float(np.atleast_1d(tempo0)[0])
-    tempo, sc0, sc1 = pick_tempo(tempo0, oenv_lm)
+    lo = freqs < 200
+    oenv_lo = librosa.onset.onset_strength(S=S[lo], sr=SR, hop_length=HOP)
+    tempo, cands = pick_tempo(tempo0, (oenv_lm, oenv_lo))
     # Track beats on the kick/snare envelope at the chosen tempo
     _, beats = librosa.beat.beat_track(onset_envelope=oenv_lm, sr=SR, hop_length=HOP, bpm=tempo, tightness=400, units="frames")
     bt = librosa.frames_to_time(beats, sr=SR, hop_length=HOP)
@@ -202,7 +209,7 @@ def analyze_audio(y):
                 for i, b in enumerate(bars)]
     return {
         "v": VERSION, "duration": round(dur, 3), "bpm": round(tempo, 2), "bpmRaw": round(tempo0, 2),
-        "tempoScore": [sc0, sc1], "beat": True,
+        "tempoCands": cands, "beat": True,
         "beats": [round(float(x), 3) for x in bt], "phase": phase,
         "bars": out_bars, "phrases": phrases, "jumps": jumps,
         "first": first, "last": last, "key": key,
