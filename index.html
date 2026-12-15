@@ -312,6 +312,21 @@ button.route.active{color:var(--acc)!important}
 .movieSources a{padding:16px 4px;border-top:1px solid var(--line)}
 .movieSources small{color:var(--dim)}
 .movieSources a:focus-visible,.movieSources a:hover{color:var(--acc)}
+.insideMovie{margin:0;padding:0;border:none;background:black;color:white;width:100%;height:100%;max-width:none;max-height:none}
+.insideMovie[open]{display:flex;flex-direction:column}
+.insideMovie::backdrop{background:black}
+.insideMovie header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(var(--safe-t) + 10px) 16px 10px}
+.insideMovie strong{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.insideMovie button{flex:none;color:white}
+.insideMovie iframe,.insideMovie video{width:100%;flex:1;min-height:0;border:none;margin-bottom:var(--safe-b)}
+.insideMovie [role=status]:not(:empty){text-align:center;padding:12px}
+.movieSources{max-height:85dvh;overflow:auto}
+.movieSources small{float:right}
+.movieSources summary{cursor:pointer;padding:14px 0;color:var(--ink)}
+.movieSources .addon input{width:100%;background:var(--panel);border:1px solid var(--line);padding:12px;border-radius:10px;color:white;font-size:16px}
+.movieSources .direct{overflow-wrap:anywhere}
+.movieSources .direct button{color:var(--acc)}
+.movieSources [hidden]{display:none}
 </style>
 </head>
 <body>
@@ -1001,45 +1016,122 @@ function archivePlayer(id,title){
  audio.pause();
  player.showModal();
 }
+function insideMovie(title,url,frame=false){
+ const panel=document.createElement('dialog');
+ panel.className='insideMovie';
+ panel.innerHTML=`<header><strong>${esc(title)}</strong><button class="chip">Back to sources</button></header><div role="status"></div>`;
+ const media=document.createElement(frame?'iframe':'video');
+ const status=$('[role=status]',panel);
+ let hls;
+ if(frame){
+  media.title=title;
+  media.referrerPolicy='no-referrer';
+  media.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms allow-presentation allow-storage-access-by-user-activation');
+  media.allow='fullscreen; autoplay; picture-in-picture; encrypted-media';
+  media.allowFullscreen=true;
+ }else{
+  media.controls=true;media.playsInline=true;
+  media.setAttribute('x-webkit-airplay','allow');
+  media.onplaying=()=>status.textContent='';
+  media.onerror=()=>status.textContent='This stream cannot play here. Try another source.';
+ }
+ panel.append(media);
+ document.body.append(panel);
+ const back=()=>{if(panel.open)panel.close()};
+ $('button',panel).onclick=back;
+ window.addEventListener('hashchange',back);
+ panel.onclose=()=>{
+  window.removeEventListener('hashchange',back);
+  hls?.destroy();
+  if(!frame){media.pause();media.removeAttribute('src');media.load()}
+  panel.remove();
+ };
+ audio.pause();panel.showModal();
+ if(frame){media.src=url;return}
+ const play=()=>media.play().catch(()=>{if(!media.error)status.textContent='Tap Play to start.'});
+ if(/\.m3u8(?:[?#]|$)/i.test(url)&&!canNativeHls()){
+  loadHls().then(()=>{
+   if(!panel.open)return;
+   if(!window.Hls?.isSupported())throw Error();
+   hls=new Hls();
+   hls.on(Hls.Events.ERROR,(_,e)=>{if(e.fatal)status.textContent='Stream unavailable. Try another source.'});
+   hls.on(Hls.Events.MANIFEST_PARSED,play);
+   hls.loadSource(url);hls.attachMedia(media);
+  }).catch(()=>status.textContent='HLS playback is unavailable in this browser.');
+ }else{media.src=url;play()}
+}
 function movieSources(title,year,id){
  const sheet=document.createElement('dialog');
  sheet.className='queueMenu movieSources';
- sheet.innerHTML=`<div class="sourceHead"><h3>${esc(title)} ${esc(year)}</h3><form method="dialog"><button aria-label="Close">✕</button></form></div><p class="meta">Choose an app or website. Availability depends on the provider.</p>`;
- const query=encodeURIComponent(title);
- const market=navigator.language.split('-').pop().toLowerCase();
- const region=['us','ca','au','de','fr','es','it','in','nz','ie','nl','br','mx','za','se','no','dk','fi','pl','jp'].includes(market)?market:'uk';
- function add(name,url){
-  const link=document.createElement('a');
-  link.target='_blank';link.rel='noopener noreferrer';link.href=url;
-  link.innerHTML=`<b>${name}</b><small>Search ↗</small>`;
-  sheet.append(link);
-  return link;
- }
- const detail=/^tt[0-9]+$/.test(id||'')?'detail/movie/'+id:null;
- if(detail){
-  const appLink=add('Stremio','stremio:///'+detail);
-  appLink.removeAttribute('target');
-  appLink.querySelector('small').textContent='Open app ↗';
- }
- const webLink=add('Stremio Web','https://web.stremio.com/#/'+(detail||'search?search='+query));
- if(detail)webLink.querySelector('small').textContent='Movie details ↗';
- add('ApexMovies','https://apexmovies.net/?s='+query);
- const binge=add('Bingeflix','https://bingeflix.tv/search?q='+query);
- add('Cinejoy','https://cinejoy.pk/search/'+query);
- const wave=add('CineWave','https://watch.cinewave.qzz.io/search?q='+query);
- add('JustWatch','https://www.justwatch.com/'+region+'/search?q='+query);
+ const detail=/^tt[0-9]+$/.test(id||'');
+ sheet.innerHTML=`<div class="sourceHead"><h3>${esc(title)} ${esc(year)}</h3><form method="dialog"><button aria-label="Close">✕</button></form></div>
+ <p class="meta">Watch in Marquee</p><div class="direct"></div>
+ ${detail?`<details><summary>Stremio · Connect add-on</summary>
+ <p class="meta">Use a trusted HTTPS manifest link for direct video streams. Saved in this tab only. The add-on receives the movie ID.</p>
+ <form class="addon"><input type="password" autocomplete="off" placeholder="https://…/manifest.json" aria-label="Add-on manifest URL" required><button>Connect</button></form>
+ <button class="forget">Disconnect</button></details>`:''}
+ <button class="wave">CineWave <small>Browse here</small></button>
+ <button class="stremio">Stremio Web <small>Try in app</small></button>
+ <p class="meta">If your browser blocks Stremio Web storage, ${detail?'connect an add-on above or try CineWave.':'try CineWave.'}</p>`;
  document.body.append(sheet);
  const controller=new AbortController();
  sheet.onclose=()=>{controller.abort();sheet.remove()};
  sheet.showModal();
- if(!id)return;
+ const query=encodeURIComponent(title);
+ const web='https://web.stremio.com/#/'+(detail?'detail/movie/'+id:'search?search='+query);
+ let wave='https://watch.cinewave.qzz.io/search?q='+query;
+ $('.stremio',sheet).onclick=()=>insideMovie(title,web,true);
+ $('.wave',sheet).onclick=()=>insideMovie(title,wave,true);
+ if(!detail)return;
  movieFeed('https://v3-cinemeta.strem.io/meta/movie/'+id+'.json',controller.signal).then(({meta})=>{
   const tmdb=Number(meta?.moviedb_id);
-  if(!Number.isSafeInteger(tmdb)||tmdb<1||!sheet.open)return;
-  binge.href='https://bingeflix.tv/movie/'+tmdb+'/details';
-  wave.href='https://watch.cinewave.qzz.io/details/movie/'+tmdb;
-  for(const link of [binge,wave])link.querySelector('small').textContent='Movie details ↗';
- }).catch(()=>{/* The title searches remain available. */});
+  if(Number.isSafeInteger(tmdb)&&tmdb>0)wave='https://watch.cinewave.qzz.io/details/movie/'+tmdb;
+ }).catch(()=>{});
+ const slot=$('.direct',sheet),form=$('.addon',sheet),forget=$('.forget',sheet);
+ const key='movieAddon:'+auth.userId;
+ let pending;
+ async function streams(manifest){
+  pending?.abort();
+  const request=pending=new AbortController();
+  controller.signal.addEventListener('abort',()=>request.abort(),{once:true});
+  slot.textContent='Looking for streams…';
+  const timer=setTimeout(()=>request.abort(),12000);
+  try{
+   const endpoint=new URL(manifest);
+   endpoint.pathname=endpoint.pathname.replace(/manifest\.json$/,'stream/movie/'+id+'.json');
+   const data=await movieFeed(endpoint.href,request.signal);
+   if(request!==pending)return;
+   slot.replaceChildren();
+   for(const stream of data.streams||[]){
+    if(!stream?.url||stream.behaviorHints?.proxyHeaders)continue;
+    let url;
+    try{url=new URL(stream.url)}catch{continue}
+    if(url.protocol!=='https:'||url.username||url.password)continue;
+    const button=document.createElement('button');
+    button.textContent='▶ '+(stream.name||stream.title||'Play stream').slice(0,95);
+    button.onclick=()=>insideMovie(title,url.href);
+    slot.append(button);
+   }
+   if(!slot.childElementCount)slot.textContent='No direct video streams for this title.';
+  }catch{if(request===pending)slot.textContent='Add-on unavailable. Check the link or browser access.'}
+  finally{clearTimeout(timer)}
+ }
+ const saved=sessionStorage.getItem(key);
+ forget.hidden=!saved;
+ if(saved){
+  $('summary',sheet).textContent='Stremio · Manage add-on';
+  streams(saved);
+ }
+ form.onsubmit=e=>{
+  e.preventDefault();
+  try{
+   const url=new URL(form.elements[0].value.trim().replace(/^stremio:\/\//i,'https://'));
+   if(url.protocol!=='https:'||url.username||url.password||!url.pathname.endsWith('/manifest.json'))throw Error();
+   sessionStorage.setItem(key,url.href);form.reset();forget.hidden=false;$('summary',sheet).textContent='Stremio · Manage add-on';
+   $('details',sheet).open=false;streams(url.href);
+  }catch{slot.textContent='Enter a valid HTTPS manifest.json link.'}
+ };
+ forget.onclick=()=>{pending?.abort();pending=null;sessionStorage.removeItem(key);forget.hidden=true;$('summary',sheet).textContent='Stremio · Connect add-on';slot.replaceChildren()};
 }
 function movieResults(box,items,free){
  const row=document.createElement('div');row.className='row';
@@ -1063,8 +1155,8 @@ function onDemandPage(){
  const page=main();
  page.innerHTML=`<div class="page demand"><a href="#/movies">‹ Movies</a><h1>Movies on demand</h1>
  <form><input type="search" class="search" aria-label="Movie title" placeholder="Search for a movie" maxlength="120" required><button class="btn acc">Search</button></form>
- <p class="meta">Search your library, Cinemeta and Internet Archive. Watch free titles here or choose an external site.</p>
- <button class="chip" id="sourceSearch" hidden>Search external sites ↗</button><div id="ownedFilms"></div><h2>Free to watch</h2><div id="archiveFilms"></div>
+ <p class="meta">Search your library, Cinemeta and Internet Archive. Choose a movie to watch inside Marquee. Availability varies by source.</p>
+ <button class="chip" id="sourceSearch" hidden>Search in player</button><div id="ownedFilms"></div><h2>Free to watch</h2><div id="archiveFilms"></div>
  <h2>Where to watch</h2><div id="otherFilms"></div></div>`;
  const form=$('.demand form'),input=$('input',form);
  let current;
@@ -2010,7 +2102,7 @@ function loginPage(msg){
    const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',$('#usr').value);start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
-function logout(){releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
+function logout(){sessionStorage.removeItem('movieAddon:'+auth?.userId);releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
 
 /* ---------- router ---------- */
 async function route(){
