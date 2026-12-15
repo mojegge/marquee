@@ -1452,7 +1452,7 @@ async function analyzeSong(t,url,signal){
  if(beatMaps.has(key))return beatMaps.get(key);
  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
  if(!Offline||t.RunTimeTicks>600e7)return null;
- const res=await fetch(url,{signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+ const res=await fetch(url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
  const limit=12*1024*1024,size=Number(res.headers.get('Content-Length'));
  if(!res.ok||size>limit||(!size&&!res.body?.getReader)){res.body?.cancel();return null}
  let bytes;
