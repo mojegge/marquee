@@ -1039,10 +1039,35 @@ async function addonStreams(manifest,id,signal){
   .sort((a,b)=>(torrentio?englishStream(b)-englishStream(a):0)||streamScore(b,mode)-streamScore(a,mode))
   .map(s=>directURL(s.url)?.href).filter(Boolean);
 }
+function movieConversionEnabled(){
+ return sessionStorage.getItem('movieConvert:'+auth.userId)==='yes';
+}
+async function prepareMovie(movie,urls,signal){
+ const unique=[...new Set(urls)];
+ if(!movie.torrentio||!movieConversionEnabled()||!unique.length)return unique;
+ if(location.protocol!=='https:')throw Error('Secure connection required');
+ // Resolve and play from one IP. Only send private links to our own authenticated endpoint.
+ for(const source of unique.slice(0,4)){
+  if(signal.aborted)break;
+  try{
+   const r=await fetch('/api/movie',{method:'POST',signal,redirect:'error',cache:'no-store',
+    headers:{'Content-Type':'application/json','X-Emby-Token':auth.token},
+    body:JSON.stringify({source,strict:moviePreference('strict',true)})});
+   if(r.status===502)continue;
+   if(!r.ok)break;
+   const {ticket}=await r.json();
+   if(/^[\w-]{43}$/.test(ticket)){
+    movie.converted=true;
+    return [location.origin+'/api/movie/'+ticket+'/index.m3u8'];
+   }
+  }catch{break}
+ }
+ throw Error('Conversion failed');
+}
 function playDirect(movie,urls,index=0,position){
  audio.pause();
  const key='movieTime:'+auth.userId+':'+movie.id;
- const session=V={external:true,key,it:{Type:'Movie',Name:movie.title,ProductionYear:movie.year},
+ const session=V={external:true,converted:movie.converted,key,it:{Type:'Movie',Name:movie.title,ProductionYear:movie.year},
   method:'DirectPlay',ms:{},startSec:position??S.get(key,0)};
  openVideoUI();
  const vid=$('#vp video');
@@ -1072,14 +1097,15 @@ function playDirect(movie,urls,index=0,position){
   const manifest=sessionStorage.getItem('movieAddon:'+auth.userId);
   if(!manifest){session.reason='Reconnect in Movies settings';return}
   const request=new AbortController();
-  const timeout=setTimeout(()=>request.abort(),12000);
+  const timeout=setTimeout(()=>request.abort(),movie.converted?60000:12000);
   try{
    const fresh=[...new Set(await addonStreams(manifest,movie.id,request.signal))];
    if(V!==session)return;
    if(!fresh.length){session.reason='No matching video';return}
    const tried=new Set(urls.slice(0,index+1));
    fresh.sort((a,b)=>Number(tried.has(a))-Number(tried.has(b)));
-   playDirect(movie,fresh,0,position);
+   const prepared=await prepareMovie(movie,fresh,request.signal);
+   if(V===session)playDirect(movie,prepared,0,position);
   }catch{session.reason='Could not refresh playback'}
   finally{clearTimeout(timeout)}
  };
@@ -1192,7 +1218,7 @@ function movieSearch(box,status,compact=false){
   const job=pending=new AbortController(),signal=job.signal;
   const active=()=>pending===job&&status.isConnected&&!signal.aborted;
   status.textContent='Opening '+movie.title+'…';
-  const timer=setTimeout(()=>{if(active()){job.abort();status.textContent='';toast('That took too long. Tap to retry.')}},20000);
+  const timer=setTimeout(()=>{if(active()){job.abort();status.textContent='';toast('That took too long. Tap to retry.')}},movieConversionEnabled()?60000:20000);
   try{
    let owned=movie.owned;
    if(!owned){
@@ -1205,7 +1231,12 @@ function movieSearch(box,status,compact=false){
    movie.torrentio=directURL(manifest)?.hostname==='torrentio.strem.fun';
    const urls=manifest?await addonStreams(manifest,movie.id,signal):[];
    if(!active())return;
-   if(urls.length){status.textContent='';playDirect(movie,[...new Set(urls)])}
+   if(urls.length){
+    if(movie.torrentio&&movieConversionEnabled())status.textContent='Preparing video…';
+    const prepared=await prepareMovie(movie,urls,signal);
+    if(!active())return;
+    status.textContent='';playDirect(movie,prepared);
+   }
    else toast('This movie is unavailable right now.');
    status.textContent='';
   }catch{if(active()){status.textContent='';toast('Could not play this movie. Tap to retry.')}}
@@ -1222,7 +1253,9 @@ function setupMovies(){
  const page=$('#movieFinder');page.className='demand';
  page.innerHTML=`<form><input type="search" class="search" aria-label="Movie title" placeholder="Search movies" maxlength="120"><button class="btn acc">Search</button></form>
  <details id="streamSettings"><summary>Playback settings</summary>
- <h3>Torrentio playback</h3>
+ <h3>Playback</h3>
+ <label><input type="checkbox" id="movieConvert"> iPhone compatibility mode</label>
+ <p class="meta">For this tab, send private Torrentio video links (which can include your token) to your Marquee server for conversion to H.264 and AAC up to 1080p. Use only on a trusted server. Playback uses the server’s internet connection.</p>
  <label><input type="checkbox" id="englishOnly"> Only streams labelled English</label>
  <p class="meta">Turn off to allow unlabelled streams when English is missing. Audio labels can be inaccurate.</p>
  <label>Quality <select id="movieQuality" class="chip"><option value="auto">Auto · Quality and speed</option><option value="quality">Highest quality</option><option value="fast">Fast start</option></select></label>
@@ -1235,6 +1268,9 @@ function setupMovies(){
  const form=$('.demand form'),input=$('input',form);
  const key='movieAddon:'+auth.userId,settings=$('#streamSettings'),status=$('#movieStatus');
  const quality=$('#movieQuality'),english=$('#englishOnly');
+ const convert=$('#movieConvert');
+ convert.checked=movieConversionEnabled();
+ convert.onchange=()=>sessionStorage.setItem('movieConvert:'+auth.userId,convert.checked?'yes':'no');
  quality.value=moviePreference('quality','auto');
  english.checked=moviePreference('strict',true);
  quality.onchange=()=>S.set('moviePref:'+auth.userId+':quality',quality.value);
@@ -1265,6 +1301,7 @@ function setupMovies(){
  };
  $('#disconnect').onclick=()=>{
   $('.addon input').value='';
+  sessionStorage.removeItem('movieConvert:'+auth.userId);convert.checked=false;
   sessionStorage.removeItem(key);label();run();
  };
  let debounce;
@@ -2026,7 +2063,7 @@ function openVideoUI(){
  function waitForStream(){
   if(timer||recovery.style.display==='block')return;
   $('#vspin',el).classList.remove('hidden');
-  timer=setTimeout(()=>vid.showRecovery(),15000);
+  timer=setTimeout(()=>vid.showRecovery(),session.converted?45000:15000);
  }
  waitForStream();
  vid.addEventListener('waiting',waitForStream);
@@ -2207,7 +2244,7 @@ function loginPage(msg){
    const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',$('#usr').value);start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
-function logout(){sessionStorage.removeItem('movieAddon:'+auth?.userId);releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
+function logout(){sessionStorage.removeItem('movieConvert:'+auth?.userId);sessionStorage.removeItem('movieAddon:'+auth?.userId);releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
 
 /* ---------- router ---------- */
 async function route(){

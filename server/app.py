@@ -325,6 +325,150 @@ def run_add(job, token):
         job.update(state="error", message=str(e)[:300])
 
 # ---------- http ----------
+# Movie compatibility mode. Only the loopback reader sees upstream URLs.
+import math, secrets, subprocess, shutil
+_movie_sessions = {}
+_movie_slots = threading.BoundedSemaphore(2)
+_movie_lock = threading.Lock()
+_SEG = 8
+
+class MovieRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        dest = urllib.parse.urlsplit(newurl)
+        if dest.scheme != "https" or not re.fullmatch(r"(?:[a-zA-Z0-9-]+\.)*real-debrid\.com", dest.netloc):
+            raise ValueError("Unsupported movie redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+def movie_open(url, headers):
+    req = urllib.request.Request(url, headers=headers)
+    return urllib.request.build_opener(MovieRedirect()).open(req, timeout=12)
+
+class MovieReader(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path != self.server.secret:
+            return self.send_error(404)
+        try:
+            headers = {"Range": self.headers.get("Range", "bytes=0-")}
+            with movie_open(self.server.media, headers) as response:
+                if response.status not in (200, 206):
+                    return self.send_error(502)
+                self.send_response(response.status)
+                for name in ("Content-Length", "Content-Range", "Accept-Ranges"):
+                    if response.headers.get(name):
+                        self.send_header(name, response.headers[name])
+                self.end_headers()
+                shutil.copyfileobj(response, self.wfile, 65536)
+        except Exception:
+            self.close_connection = True
+
+def movie_process(url, args, timeout):
+    # Keep private links out of process arguments, stderr and access logs.
+    with ThreadingHTTPServer(("127.0.0.1", 0), MovieReader) as reader:
+        reader.secret = "/" + secrets.token_hex(24)
+        reader.media = url
+        threading.Thread(target=reader.serve_forever, args=(0.05,), daemon=True).start()
+        try:
+            cmd = [args[0], "-v", "error", "-protocol_whitelist", "http,tcp",
+                   "-format_whitelist", "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts"]
+            local = "http://127.0.0.1:%d%s" % (reader.server_port, reader.secret)
+            cmd.extend(local if arg == "INPUT" else arg for arg in args[1:])
+            return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  timeout=timeout, check=True).stdout
+        finally:
+            reader.shutdown()
+
+def movie_probe(source, strict):
+    if not re.fullmatch(r"https://torrentio\.strem\.fun/resolve/realdebrid/[^\s#]+", source):
+        raise ValueError()
+    with movie_open(source, {"Range": "bytes=0-1"}) as r:
+        url = r.geturl()
+        if url == source or not urllib.parse.urlsplit(url).hostname.endswith(".real-debrid.com"):
+            raise ValueError()
+    probe = json.loads(movie_process(url, ["ffprobe", "-show_entries",
+        "format=duration:stream=index,codec_type:stream_tags=language", "-of", "json", "INPUT"], 18))
+    duration = float(probe["format"]["duration"])
+    if not 60 < duration < 43200:
+        raise ValueError()
+    audio = [s for s in probe["streams"] if s["codec_type"] == "audio"]
+    def language(s):
+        return s.get("tags", {}).get("language", "und").lower()
+    tracks = [s for s in audio if language(s) in ("eng", "en")]
+    if not tracks:
+        tracks = [s for s in audio if language(s) == "und"] if strict else audio
+    return url, duration, tracks[0]["index"]
+
+def movie_segment(url, audio, start):
+    return movie_process(url, ["ffmpeg", "-nostdin", "-threads", "3", "-ss", str(start),
+        "-i", "INPUT", "-t", str(_SEG), "-map", "0:V:0", "-map", "0:"+str(audio),
+        "-vf", "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+        "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+        "-crf", "21", "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac", "-ac", "2",
+        "-b:a", "160k", "-output_ts_offset", str(start), "-muxdelay", "0", "-f", "mpegts", "pipe:1"], 40)
+
+def movie_route(handler, method, path):
+    now = time.monotonic()
+    with _movie_lock:
+        for k in list(_movie_sessions):
+            if _movie_sessions[k][0] < now:
+                del _movie_sessions[k]
+    if path == "/movie" and method == "POST":
+        token = handler.headers.get("X-Emby-Token")
+        if not check_token(token):
+            handler.close_connection = True
+            return handler.send_json({"error":"Sign in again"}, 401)
+        size = int(handler.headers.get("Content-Length", 0))
+        if not 0 < size <= 16384:
+            handler.close_connection = True
+            return handler.send_json({"error":"Invalid request"}, 400)
+        body = json.loads(handler.rfile.read(size))
+        if not _movie_slots.acquire(timeout=2):
+            return handler.send_json({"error":"Server busy"}, 503)
+        try:
+            media = movie_probe(body["source"], body.get("strict", True))
+        finally:
+            _movie_slots.release()
+        key = secrets.token_urlsafe(32)
+        with _movie_lock:
+            if len(_movie_sessions) >= 64:
+                return handler.send_json({"error":"Server busy"}, 503)
+            _movie_sessions[key] = (now+14400, token, media)
+        return handler.send_json({"ticket":key})
+    match = re.fullmatch(r"/movie/([\w-]{43})/(index\.m3u8|[0-9]{1,5}\.ts)", path)
+    item = _movie_sessions.get(match[1]) if match else None
+    # Opaque per-movie capability for native HLS, recheck the issuing login.
+    if method not in ("GET", "HEAD") or not item or not check_token(item[1]):
+        return handler.send_json({"error":"Expired playback"}, 403)
+    url, duration, audio = item[2]
+    if match[2] == "index.m3u8":
+        mime = "application/vnd.apple.mpegurl"
+        lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-PLAYLIST-TYPE:VOD",
+                 "#EXT-X-TARGETDURATION:"+str(_SEG), "#EXT-X-MEDIA-SEQUENCE:0"]
+        for i in range(math.ceil(duration/_SEG)):
+            lines.extend(["#EXTINF:%.3f," % min(_SEG,duration-i*_SEG), "%d.ts" % i])
+        data = ("\n".join(lines)+"\n#EXT-X-ENDLIST\n").encode()
+    else:
+        start = int(match[2][:-3])*_SEG
+        if start >= duration or not _movie_slots.acquire(timeout=5):
+            return handler.send_json({"error":"Segment unavailable"}, 503)
+        try:
+            mime = "video/mp2t"
+            data = movie_segment(url, audio, start)
+            if not data:
+                raise ValueError()
+        finally:
+            _movie_slots.release()
+    handler.send_response(200)
+    handler.send_header("Content-Type", mime)
+    handler.send_header("Content-Length", str(len(data)))
+    handler.send_header("Cache-Control", "private, no-store")
+    handler.end_headers()
+    if method == "GET":
+        handler.wfile.write(data)
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -364,8 +508,14 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         path = re.sub(r"^/api", "", u.path)
         qs = urllib.parse.parse_qs(u.query)
+        if path == "/movie" or path.startswith("/movie/"):
+            try:
+                return movie_route(self, method, path)
+            except Exception:
+                self.close_connection = True
+                return self.send_json({"error":"Video conversion unavailable"}, 502)
         if path == "/health":
-            return self.send_json({"ok": True, "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:
