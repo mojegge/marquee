@@ -1004,7 +1004,7 @@ function archivePlayer(id,title){
 function movieSources(title,year,id){
  const sheet=document.createElement('dialog');
  sheet.className='queueMenu movieSources';
- sheet.innerHTML=`<div class="sourceHead"><h3>${esc(title)} ${esc(year)}</h3><form method="dialog"><button aria-label="Close">✕</button></form></div><p class="meta">External sites open in a new tab. Availability varies.</p>`;
+ sheet.innerHTML=`<div class="sourceHead"><h3>${esc(title)} ${esc(year)}</h3><form method="dialog"><button aria-label="Close">✕</button></form></div><p class="meta">Choose an app or website. Availability depends on the provider.</p>`;
  const query=encodeURIComponent(title);
  const market=navigator.language.split('-').pop().toLowerCase();
  const region=['us','ca','au','de','fr','es','it','in','nz','ie','nl','br','mx','za','se','no','dk','fi','pl','jp'].includes(market)?market:'uk';
@@ -1015,6 +1015,14 @@ function movieSources(title,year,id){
   sheet.append(link);
   return link;
  }
+ const detail=/^tt[0-9]+$/.test(id||'')?'detail/movie/'+id:null;
+ if(detail){
+  const appLink=add('Stremio','stremio:///'+detail);
+  appLink.removeAttribute('target');
+  appLink.querySelector('small').textContent='Open app ↗';
+ }
+ const webLink=add('Stremio Web','https://web.stremio.com/#/'+(detail||'search?search='+query));
+ if(detail)webLink.querySelector('small').textContent='Movie details ↗';
  add('ApexMovies','https://apexmovies.net/?s='+query);
  const binge=add('Bingeflix','https://bingeflix.tv/search?q='+query);
  add('Cinejoy','https://cinejoy.pk/search/'+query);
