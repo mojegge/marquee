@@ -1519,6 +1519,18 @@ function cancelMix(){
   level(audio,1);audio.playbackRate=1;
  }
 }
+// iPhone Safari only lets a media element start by itself later if it was first started from a tap.
+// Start the idle deck once, silently, during the tap that starts playback, so Auto Mix can bring it in later (also when locked).
+const SILENCE='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+let decksUnlocked=false;
+function unlockDecks(){
+ if(decksUnlocked||!mixSeconds)return;
+ for(const d of decks){
+  if(d===audio||d.src)continue;
+  try{d.muted=true;d.src=SILENCE;const p=d.play();decksUnlocked=true;
+   Promise.resolve(p).catch(()=>{decksUnlocked=false}).finally(()=>{if(d.src===SILENCE){d.pause();d.removeAttribute('src');d.load()}d.muted=false})}catch{}
+ }
+}
 function setMix(seconds){
  cancelMix();autoMix=seconds==='auto';mixSeconds=autoMix?3:Number(seconds);
  S.set('mixMode',autoMix?'auto':'fixed');S.set('crossfade',mixSeconds);
@@ -1797,6 +1809,7 @@ function startTrack(){
  cancelMix();
  armMixer();resumeMixer();
  if(needsGain&&ctx&&(mixSeconds||gains.has(audio)))audio.crossOrigin='anonymous';
+ unlockDecks();
  stopVideoIfAny();
  sourceIndex=+S.get('mq','0')?1:0;
  loadAudio(t);
