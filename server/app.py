@@ -22,6 +22,8 @@ LIDARR_KEY = os.environ.get("LIDARR_API_KEY", "")
 UID, GID = int(os.environ.get("MUSIC_UID", "568")), int(os.environ.get("MUSIC_GID", "568"))
 PORT = int(os.environ.get("PORT", "8080"))
 CODE_MTIME = os.path.getmtime(__file__)
+MIXER_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mixer.py")
+MIXER_MTIME = os.path.getmtime(MIXER_FILE)
 WRAPPED_DIR = os.environ.get("WRAPPED_DIR", "/app/data/wrapped")
 
 ytm = YTMusic()
@@ -198,6 +200,24 @@ def _safe_resolve(vid):
         log("prepare failed", vid, e)
     finally:
         _resolving.discard(vid)
+
+# ---------- auto mix analysis ----------
+import mixer
+_analysis_slots = threading.Semaphore(2)
+
+def analyze_src(src, token):
+    if src.startswith("yt:"):
+        vid = src[3:]
+        url_fn = lambda: resolve(vid)[1]
+        headers = {"User-Agent": "Mozilla/5.0"}
+    else:
+        url_fn = lambda: f"{JF}/Audio/{src}/stream?static=true&api_key={urllib.parse.quote(token)}"
+        headers = None
+    with _analysis_slots:
+        return mixer.analyze(src, url_fn, headers)
+
+def summary(d):
+    return {k: d.get(k) for k in ("bpm", "key", "duration", "beat", "took")}
 
 # ---------- add to NAS ----------
 def safe(s):
@@ -669,6 +689,17 @@ class H(BaseHTTPRequestHandler):
             if path == "/search" and method == "GET":
                 q = (qs.get("q") or [""])[0].strip()
                 return self.send_json({"results": search(q) if len(q) > 1 else []})
+            m = re.fullmatch(r"/analyze/((?:yt:)?[\w-]+)", path)
+            if m and method == "GET":
+                return self.send_json(analyze_src(m.group(1), tok))
+            if path == "/clip" and method == "GET":
+                return self.clip(qs, tok)
+            if path == "/mixplan" and method == "GET":
+                a, b = (qs.get("from") or [""])[0], (qs.get("to") or [""])[0]
+                if not (re.fullmatch(r"(?:yt:)?[\w-]+", a) and re.fullmatch(r"(?:yt:)?[\w-]+", b)):
+                    return self.send_json({"error": "bad ids"}, 400)
+                A, B = analyze_src(a, tok), analyze_src(b, tok)
+                return self.send_json({"plan": mixer.plan(A, B), "a": summary(A), "b": summary(B)})
             m = re.fullmatch(r"/wrapped/(\d{4})", path)
             if m:
                 return self.wrapped(m.group(1), method, user)
@@ -701,6 +732,33 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             traceback.print_exc()
             self.send_json({"error": str(e)[:300]}, 500)
+
+    def clip(self, qs, tok):
+        """A short WAV cut of a song (used to loop a bar during a DJ transition)."""
+        src = (qs.get("src") or [""])[0]
+        try:
+            start = max(0.0, float((qs.get("start") or ["0"])[0]))
+            dur = min(16.0, max(0.1, float((qs.get("dur") or ["4"])[0])))
+        except ValueError:
+            return self.send_json({"error": "bad times"}, 400)
+        if not re.fullmatch(r"(?:yt:)?[\w-]+", src):
+            return self.send_json({"error": "bad src"}, 400)
+        if src.startswith("yt:"):
+            url = resolve(src[3:])[1]
+        else:
+            url = f"{JF}/Audio/{src}/stream?static=true&api_key={urllib.parse.quote(tok)}"
+        import subprocess
+        out = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-i", url, "-t", f"{dur:.3f}",
+                              "-ac", "2", "-ar", "44100", "-f", "wav", "-"], capture_output=True, timeout=60)
+        if out.returncode != 0 or not out.stdout:
+            return self.send_json({"error": "clip failed"}, 502)
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(len(out.stdout)))
+        self.send_header("Cache-Control", "private, max-age=3600")
+        self.cors()
+        self.end_headers()
+        self.wfile.write(out.stdout)
 
     def wrapped(self, year, method, user):
         """A person's Wrapped is saved the first time it's made and never changes after."""
@@ -781,7 +839,7 @@ def watchdog():
     while True:
         time.sleep(30)
         try:
-            if os.path.getmtime(__file__) != CODE_MTIME:
+            if os.path.getmtime(__file__) != CODE_MTIME or os.path.getmtime(MIXER_FILE) != MIXER_MTIME:
                 log("code changed, restarting"); os._exit(3)
         except FileNotFoundError:
             pass

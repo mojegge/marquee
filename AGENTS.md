@@ -36,3 +36,17 @@ with a blank line and a co-author trailer naming yourself, for example:
 
 (Claude uses `Co-Authored-By: Claude <noreply@anthropic.com>`.) Keep the trailer
 on squash merges too.
+
+## Auto Mix (DJ transitions)
+- `server/mixer.py` analyses each song once with librosa (tempo, beats, bars,
+  phrases, energy, rough vocal presence, key) into `/app/data/analysis/`, and
+  `plan(A, B)` picks the handover: `blend` (beat-matched, bass swap, high-pass),
+  `loop` (repeat A's last bar while B comes in), `echo` (echo-out when tempos are
+  too far apart) or `fade`, plus `slowA` (ease A's tempo toward B) and a glide of
+  B back to normal speed. Endpoints: `GET /api/mixplan?from=<id>&to=<id>`,
+  `GET /api/analyze/<id>`, `GET /api/clip?src=&start=&dur=` (WAV, for loops).
+  Ids are Jellyfin item ids or `yt:<videoId>`.
+- The player side is the "DJ-style Auto Mix" block in `index.html` (djFetchPlan,
+  djCheck, djStart). Every deck runs through a Web Audio chain
+  (mute → low-shelf → high-pass → gain, plus an echo send) when Auto Mix is on.
+  The older simple crossfade remains the fallback when no plan is available.

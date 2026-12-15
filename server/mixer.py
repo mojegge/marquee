@@ -1,0 +1,302 @@
+"""DJ-style Auto Mix for Marquee: song analysis and transition planning.
+
+analyze(src) reads a song once (tempo, beats, bars, phrases, energy, vocals, key)
+and caches the result. plan(a, b) decides how song A should hand over to song B:
+where A leaves, where B comes in, how tempos meet, and which technique sounds best:
+
+  blend  beat-matched crossfade over a few bars with a bass swap
+  loop   A's last bar(s) repeat (lyrics included) while B comes in on top
+  echo   A echoes out on a downbeat, B drops on the next one (tempos too far apart)
+  cut    clean switch on a downbeat (very different songs, or no clear beat)
+
+All times are seconds in each song's own timeline at normal speed.
+"""
+import json, math, os, subprocess, threading, time
+
+import numpy as np
+
+SR = 22050
+HOP = 512
+CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
+VERSION = 3
+
+_locks = {}
+_locks_guard = threading.Lock()
+
+
+def _lock_for(key):
+    with _locks_guard:
+        return _locks.setdefault(key, threading.Lock())
+
+
+def decode(url, headers=None, limit_s=900):
+    """Decode any audio URL/file to mono float32 at SR with ffmpeg."""
+    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+    if headers:
+        cmd += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
+    cmd += ["-i", url, "-t", str(limit_s), "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
+    out = subprocess.run(cmd, capture_output=True, timeout=180)
+    if out.returncode != 0 or not out.stdout:
+        raise RuntimeError("decode failed: " + out.stderr.decode(errors="ignore")[-300:])
+    return np.frombuffer(out.stdout, dtype=np.float32).copy()
+
+
+# ---------- analysis ----------
+MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+# Camelot wheel numbers for major / minor keys by pitch class
+CAM_MAJ = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1]
+CAM_MIN = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10]
+
+
+def _key(chroma):
+    c = chroma.mean(axis=1)
+    if c.sum() <= 0:
+        return None
+    best = (-2, None)
+    for i in range(12):
+        for prof, mode in ((MAJOR, "maj"), (MINOR, "min")):
+            r = np.corrcoef(c, np.roll(prof, i))[0, 1]
+            if r > best[0]:
+                best = (r, (i, mode))
+    i, mode = best[1]
+    cam = (CAM_MAJ[i], "B") if mode == "maj" else (CAM_MIN[i], "A")
+    return {"name": NAMES[i] + ("" if mode == "maj" else "m"), "camelot": f"{cam[0]}{cam[1]}", "conf": round(float(best[0]), 2)}
+
+
+def _norm(x):
+    x = np.asarray(x, dtype=float)
+    hi = np.percentile(x, 95) if len(x) else 1
+    return np.clip(x / (hi or 1), 0, 1.5)
+
+
+def analyze_audio(y):
+    import librosa
+
+    dur = len(y) / SR
+    S = np.abs(librosa.stft(y, n_fft=2048, hop_length=HOP))
+    freqs = librosa.fft_frequencies(sr=SR, n_fft=2048)
+    oenv = librosa.onset.onset_strength(S=librosa.amplitude_to_db(S, ref=np.max), sr=SR, hop_length=HOP)
+    tempo, beats = librosa.beat.beat_track(onset_envelope=oenv, sr=SR, hop_length=HOP, tightness=120, units="frames")
+    tempo = float(np.atleast_1d(tempo)[0])
+    bt = librosa.frames_to_time(beats, sr=SR, hop_length=HOP)
+    nfr = S.shape[1]
+
+    # Beat strength from the low end (kick/808) and from everything
+    low = S[freqs < 150].sum(axis=0)
+    low_on = np.maximum(0, np.diff(low, prepend=low[:1]))
+    rms = librosa.feature.rms(S=S, frame_length=2048)[0]
+
+    # Rough vocal presence: harmonic energy in the voice band, relative to the rest
+    H, P = librosa.decompose.hpss(S, margin=2.0)
+    band = (freqs > 250) & (freqs < 3500)
+    voc = H[band].sum(axis=0) / (S.sum(axis=0) + 1e-9)
+    flat = librosa.feature.spectral_flatness(S=H)[0]
+    voc = voc * (1 - np.clip(flat * 4, 0, 1))
+
+    chroma = librosa.feature.chroma_stft(S=S ** 2, sr=SR, hop_length=HOP)
+    key = _key(chroma)
+
+    if len(bt) < 16:
+        return {"v": VERSION, "duration": dur, "bpm": tempo, "beats": [], "downbeats": [], "bars": [], "key": key,
+                "start": 0.0, "end": dur, "beat": False}
+
+    # Downbeat phase: the beat position (of 4) with the strongest low-end hits
+    def at(arr, i):
+        f = beats[i]
+        return float(arr[max(0, f - 2):min(nfr, f + 3)].max())
+    lo = np.array([at(low_on, i) for i in range(len(beats))])
+    al = np.array([at(oenv, i) for i in range(len(beats))])
+    score = [lo[k::4].mean() * 2 + al[k::4].mean() for k in range(4)]
+    phase = int(np.argmax(score))
+    downs = bt[phase::4]
+
+    # Per-bar features
+    bars = []
+    for j in range(len(downs)):
+        t0 = downs[j]
+        t1 = downs[j + 1] if j + 1 < len(downs) else min(dur, t0 + 4 * 60 / tempo)
+        f0, f1 = int(t0 * SR / HOP), max(int(t0 * SR / HOP) + 1, int(t1 * SR / HOP))
+        bars.append([float(t0), float(rms[f0:f1].mean()), float(voc[f0:f1].mean()), float(low[f0:f1].mean())])
+    e = _norm([b[1] for b in bars])
+    v = np.array([b[2] for b in bars])
+    vthr = max(np.percentile(v, 35), 1e-6)
+    vn = np.clip((v - vthr * 0.8) / (np.percentile(v, 90) - vthr * 0.8 + 1e-9), 0, 1)
+    bass = _norm([b[3] for b in bars])
+
+    # Song body: first and last bars with real energy (skips silence / long fades)
+    med = float(np.median(e))
+    loud = [i for i, x in enumerate(e) if x > 0.45 * med]
+    first = loud[0] if loud else 0
+    last = loud[-1] if loud else len(bars) - 1
+
+    # Phrases: every 8 bars counted from the first full-energy bar, nudged to big energy changes
+    phrases = []
+    ref = first
+    for i in range(len(bars)):
+        if (i - ref) % 8 == 0 and i >= ref:
+            phrases.append(i)
+    # Section changes (energy jumps) restart the phrase grid
+    jumps = [i for i in range(2, len(bars) - 1) if abs(e[i] - e[i - 1]) > 0.35]
+
+    out_bars = [{"t": round(b[0], 3), "e": round(float(e[i]), 3), "v": round(float(vn[i]), 3), "b": round(float(bass[i]), 3)}
+                for i, b in enumerate(bars)]
+    return {
+        "v": VERSION, "duration": round(dur, 3), "bpm": round(tempo, 2), "beat": True,
+        "beats": [round(float(x), 3) for x in bt], "phase": phase,
+        "bars": out_bars, "phrases": phrases, "jumps": jumps,
+        "first": first, "last": last, "key": key,
+    }
+
+
+def analyze(src, url_fn, headers=None):
+    """src: stable id for caching. url_fn: callable returning a decodable URL."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    path = os.path.join(CACHE_DIR, "".join(c for c in src if c.isalnum() or c in "-_:") .replace(":", "_") + ".json")
+    if os.path.exists(path):
+        with open(path) as f:
+            d = json.load(f)
+        if d.get("v") == VERSION:
+            return d
+    with _lock_for(src):
+        if os.path.exists(path):
+            with open(path) as f:
+                d = json.load(f)
+            if d.get("v") == VERSION:
+                return d
+        t = time.time()
+        y = decode(url_fn(), headers)
+        d = analyze_audio(y)
+        d["src"] = src
+        d["took"] = round(time.time() - t, 2)
+        with open(path + ".tmp", "w") as f:
+            json.dump(d, f)
+        os.replace(path + ".tmp", path)
+        return d
+
+
+# ---------- planning ----------
+def _camelot_ok(a, b):
+    try:
+        na, la = int(a[:-1]), a[-1]
+        nb, lb = int(b[:-1]), b[-1]
+    except Exception:
+        return False
+    if a == b:
+        return True
+    if la == lb and (abs(na - nb) in (1, 11)):
+        return True
+    return na == nb  # relative major/minor
+
+
+def _tempo_ratio(a, b):
+    """Rate to play B at so its beat matches A (allowing half/double time)."""
+    best = None
+    for m in (0.5, 1, 2):
+        r = a / (b * m)
+        if best is None or abs(r - 1) < abs(best[0] - 1):
+            best = (r, m)
+    return best
+
+
+def plan(A, B):
+    """Return a transition plan from analysed song A to analysed song B."""
+    durA, durB = A["duration"], B["duration"]
+    if not A.get("beat") or not B.get("beat") or len(A["bars"]) < 24 or len(B["bars"]) < 16:
+        # No usable beat grid: short smooth fade near the end
+        endA = durA - 0.5
+        return {"type": "fade", "aStart": max(0, endA - 4), "aEnd": endA, "bStart": 0.0, "rateB": 1, "glide": 0}
+
+    barsA, barsB = A["bars"], B["bars"]
+    spbA = 60 / A["bpm"]
+    barA = 4 * spbA
+    ratio, mult = _tempo_ratio(A["bpm"], B["bpm"])
+    dev = abs(ratio - 1)
+    key_ok = bool(A.get("key") and B.get("key") and _camelot_ok(A["key"]["camelot"], B["key"]["camelot"]))
+
+    # ---- where B comes in: first downbeat with real energy, at a phrase start if close
+    bi = B["first"]
+    # if B has a long quiet intro, skip into it so B's energy arrives as A leaves
+    bStartBar = bi
+    # ---- where A leaves: a phrase boundary late in the song, preferring low vocals after it
+    lastA = A["last"]
+    endBody = barsA[lastA]["t"] + barA
+    # Only consider leaving in the last ~45 s of the song's body, at phrase starts or section changes
+    near = lambda i: endBody - barsA[i]["t"] <= 45 and i <= lastA - 1
+    cand = [p for p in A["phrases"] if near(p)] + [j for j in A.get("jumps", []) if near(j)]
+    # every 4 bars as a fallback grid
+    cand += [i for i in range(A["first"], lastA) if (i - A["first"]) % 4 == 0 and near(i)]
+    cand = sorted(set(cand)) or [max(0, lastA - 4)]
+
+    def vocals(i, n):
+        seg = barsA[i:i + n]
+        return sum(b["v"] for b in seg) / max(1, len(seg))
+
+    def energy(bars, i, n):
+        seg = bars[i:i + n]
+        return sum(b["e"] for b in seg) / max(1, len(seg))
+
+    beatmatch = dev <= 0.08
+    # How many bars to overlap
+    # Overlap length in bars, aiming for ~8-16 s like a DJ blend (longer when keys and tempos agree)
+    target = 16.0 if (beatmatch and key_ok and dev <= 0.03) else 11.0
+    nbars = max(2, min(16, 2 ** round(math.log2(max(1, target / barA)))))
+    if not beatmatch:
+        nbars = 1
+    # Score exit candidates: late is good, vocals over the overlap are bad, an energy dip (outro) is good
+    best = None
+    for i in cand:
+        n = min(nbars, lastA + 1 - i)
+        if n < 2:
+            continue
+        left = endBody - barsA[i]["t"]
+        s = -left / 30.0 - vocals(i, n) * 0.8 + (1 - energy(barsA, i, n)) * 0.5
+        if i in A["phrases"]:
+            s += 0.25
+        if i + n > lastA - 1:
+            s += 0.3  # uses the natural ending
+        if best is None or s > best[0]:
+            best = (s, i, n)
+    _, exitBar, n = best
+    nbars = n
+    voxOut = vocals(exitBar, nbars)
+
+    aStart = barsA[exitBar]["t"]
+    bStart = barsB[bStartBar]["t"]
+    out = {"bpmA": A["bpm"], "bpmB": B["bpm"], "keyA": A.get("key"), "keyB": B.get("key"), "keyOk": key_ok,
+           "barA": round(barA, 4), "bars": nbars, "exitBar": exitBar, "entryBar": bStartBar}
+
+    if not beatmatch:
+        # Echo out A on a downbeat, B drops on the next downbeat at its own tempo
+        out.update(type="echo", aStart=aStart, aEnd=aStart + barA, bStart=bStart, bAt=aStart + barA, rateB=1, glide=0)
+        return out
+
+    rateB = ratio  # B plays at A's tempo during the overlap
+    # "Beat slows": if B is a bit slower, ease A down to B's tempo before the mix instead
+    slowA = None
+    if 0.03 < (1 - 1 / ratio) <= 0.12 and ratio > 1:
+        pass
+    if ratio < 1 and dev > 0.02:
+        # B is faster than A: play B slowed to A's tempo, then glide B back up after the mix
+        pass
+    if ratio > 1 and dev > 0.02:
+        # B is slower than A: ease A down to B's tempo over 4 bars before the overlap
+        g = max(1, round(6.0 / barA))
+        slowA = {"from": round(max(0, aStart - g * barA), 3), "to": aStart, "rate": round(1 / ratio, 4)}
+        rateB = 1.0
+    aEnd = aStart + nbars * barA * (1 if not slowA else ratio)
+    kind = "blend"
+    loop = None
+    if voxOut > 0.45:
+        # A still has vocals over the overlap: loop A's bar at the exit (1 bar, or 2 for slow songs)
+        lb = 2 if spbA > 0.55 else 1
+        loopStart = barsA[max(0, exitBar - lb)]["t"]
+        loop = {"start": loopStart, "len": round(lb * barA, 4), "count": max(2, nbars // lb)}
+        kind = "loop"
+    if A["bars"][exitBar]["e"] < 0.25 and not loop:
+        nbars = min(nbars, 4)
+    out.update(type=kind, aStart=round(aStart, 3), aEnd=round(aEnd, 3), bStart=round(bStart, 3),
+               rateB=round(rateB, 4), glideBars=4, slowA=slowA, loop=loop,
+               bassSwap=round(aStart + (nbars / 2) * barA * (1 if not slowA else ratio), 3))
+    return out

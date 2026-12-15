@@ -1480,7 +1480,7 @@ const probe=new Audio();
 probe.volume=.5;
 const needsGain=probe.volume!==.5;
 function armMixer(){
- if(!needsGain||!mixSeconds||ctx)return;
+ if((!needsGain&&!autoMix)||!mixSeconds||ctx)return;
  try{
   const Context=window.AudioContext||window.webkitAudioContext;
   ctx=new Context();
@@ -1492,11 +1492,18 @@ function resumeMixer(){
 }
 document.addEventListener('click',resumeMixer,true);
 function connectDeck(deck){
- if(!needsGain||!ctx||gains.has(deck))return;
- const gain=ctx.createGain();
+ if((!needsGain&&!autoMix)||!ctx||gains.has(deck))return;
+ // deck -> mute -> bass shelf -> high-pass -> volume -> speakers, plus an echo send for DJ transitions
  const source=ctx.createMediaElementSource(deck);
- source.connect(gain);gain.connect(ctx.destination);
+ const mute=ctx.createGain(),ls=ctx.createBiquadFilter(),hp=ctx.createBiquadFilter(),gain=ctx.createGain();
+ ls.type='lowshelf';ls.frequency.value=220;ls.gain.value=0;
+ hp.type='highpass';hp.frequency.value=10;hp.Q.value=.7;
+ const echo=ctx.createGain(),delay=ctx.createDelay(2),fb=ctx.createGain();
+ echo.gain.value=0;fb.gain.value=.5;
+ source.connect(mute);mute.connect(ls);ls.connect(hp);hp.connect(gain);gain.connect(ctx.destination);
+ hp.connect(echo);echo.connect(delay);delay.connect(fb);fb.connect(delay);delay.connect(ctx.destination);
  gains.set(deck,gain.gain);
+ fx.set(deck,{mute,ls,hp,gain,echo,delay,fb});
 }
 function level(deck,value,seconds=0){
  const param=gains.get(deck);
@@ -1512,6 +1519,8 @@ function releaseDeck(deck){
  deck.pause();deck.playbackRate=1;deck.removeAttribute('src');deck.load();level(deck,1);
 }
 function cancelMix(){
+ djAbort();
+ if(fade?.cleanup)try{fade.cleanup()}catch{}
  if(mix){const pending=mix;mix=null;pending.abort.abort();clearTimeout(pending.timer);releaseDeck(pending.deck)}
  if(fade){
   clearInterval(fade.timer);
@@ -1655,8 +1664,179 @@ async function planMix(job,duration){
   }
  }catch{/* An unreadable stream still plays through the normal decks. */}
 }
+
+/* ---------- DJ-style Auto Mix ----------
+ The NAS analyses each song once (tempo, bars, phrases, vocals, key) and plans every
+ handover (/api/mixplan). The player then runs it: beat-matched blends with a bass swap
+ and filter sweeps, a looped last bar when vocals would clash, an echo-out when tempos
+ are too far apart, and tempo glides so the beat eases from one song into the next. */
+const fx=new Map();
+let djPlan=null,djJob=null;
+function fxChain(deck){
+ if(!ctx)return null;
+ if(fx.has(deck))return fx.get(deck);
+ connectDeck(deck);
+ return fx.get(deck)||null;
+}
+function djKey(a,b){return (a?.Id||'')+'>'+(b?.Id||'')}
+function djFetchPlan(){
+ if(!autoMix||!MUSIC_API||!navigator.onLine||localMode||navigator.connection?.saveData)return;
+ const a=Q.list[Q.i],b=Q.list[mixIndex()];
+ if(!a||!b)return;
+ const key=djKey(a,b);
+ if(djPlan&&djPlan.key===key)return;
+ const job={key,plan:null};djPlan=job;
+ mapi(`/mixplan?from=${encodeURIComponent(a.Id)}&to=${encodeURIComponent(b.Id)}`).then(r=>{if(djPlan===job)job.plan=r.plan}).catch(()=>{if(djPlan===job)job.failed=true});
+}
+function djReady(){
+ const a=Q.list[Q.i],b=Q.list[mixIndex()];
+ return autoMix&&ctx&&djPlan&&djPlan.plan&&djPlan.key===djKey(a,b);
+}
+function ramp(param,from,to,start,dur,curve){
+ // start/dur are AudioContext seconds
+ param.cancelScheduledValues(start);
+ param.setValueAtTime(from,start);
+ if(curve==='exp'&&from>0&&to>0)param.exponentialRampToValueAtTime(to,start+dur);
+ else param.linearRampToValueAtTime(to,start+dur);
+}
+function eqPower(param,up,start,dur){
+ const n=24,v=new Float32Array(n);
+ for(let i=0;i<n;i++){const x=i/(n-1);v[i]=up?Math.sin(x*Math.PI/2):Math.cos(x*Math.PI/2)}
+ param.cancelScheduledValues(start);
+ try{param.setValueCurveAtTime(v,start,Math.max(.05,dur))}catch{param.setValueAtTime(up?1:0,start+dur)}
+}
+function resetFx(deck){
+ const f=fx.get(deck);if(!f||!ctx)return;
+ const now=ctx.currentTime;
+ for(const p of [f.ls.gain,f.hp.frequency,f.gain.gain,f.echo.gain])p.cancelScheduledValues(now);
+ f.ls.gain.setValueAtTime(0,now);f.hp.frequency.setValueAtTime(10,now);f.gain.gain.setValueAtTime(1,now);f.echo.gain.setValueAtTime(0,now);
+}
+async function djClip(src,start,dur){
+ const r=await fetch(`${MUSIC_API}/clip?${qs({src,start:start.toFixed(3),dur:dur.toFixed(3)})}`,{headers:{'X-Emby-Token':auth.token}});
+ if(!r.ok)throw new Error('clip '+r.status);
+ return ctx.decodeAudioData(await r.arrayBuffer());
+}
+function djCheck(){
+ const plan=djPlan.plan,index=mixIndex(),track=Q.list[index];
+ if(fade||audio.paused||audio.seeking||audio.ended||!track||wireless())return;
+ if(needsGain&&(!ctx||ctx.state!=='running'))return;
+ const A=audio,t=A.currentTime;
+ // "Beat slows": ease the outgoing song's tempo toward the next one before the mix
+ if(plan.slowA&&t>=plan.slowA.from&&t<plan.slowA.to+.5){
+  const x=Math.min(1,(t-plan.slowA.from)/Math.max(.1,plan.slowA.to-plan.slowA.from));
+  const rate=1+(plan.slowA.rate-1)*x;
+  A.preservesPitch=true;if(Math.abs(A.playbackRate-rate)>.002)A.playbackRate=rate;
+ }
+ const at=plan.type==='echo'?plan.bAt:plan.aStart;
+ const lead=Math.max(2,plan.type==='loop'?plan.loop.len*2:0);
+ if(t<at-40)return;
+ // Preload B (and the loop clip) well ahead
+ if(!djJob||djJob.key!==djPlan.key){
+  if(djJob)djAbort();
+  const deck=decks.find(d=>d!==A);
+  deck.crossOrigin='anonymous';
+  const source=+S.get('mq','0')?1:0;
+  djJob={key:djPlan.key,deck,index,track,source,plan};
+  deck.src=playbackUrl(track,source);deck.preload='auto';deck.load();
+  deck.addEventListener('loadedmetadata',()=>{try{deck.currentTime=plan.bStart}catch{}},{once:true});
+  if(plan.type==='loop')djClip(Q.list[Q.i].Id,plan.loop.start,plan.loop.len).then(b=>{if(djJob&&djJob.plan===plan)djJob.loopBuf=b}).catch(()=>{});
+ }
+ const job=djJob;
+ if(job.started||job.deck.readyState<3)return;
+ if(plan.type==='loop'&&!job.loopBuf&&t<at-.5)return;
+ const delay=(at-t)/(A.playbackRate||1);
+ if(delay>.6)return;
+ if(!job.timer)job.timer=setTimeout(()=>{job.timer=null;djStart(job)},Math.max(0,delay*1000-15));
+}
+function djAbort(){
+ if(!djJob)return;
+ clearTimeout(djJob.timer);
+ if(!djJob.started){const d=djJob.deck;if(d!==audio){d.pause();d.removeAttribute('src');d.load()}}
+ djJob=null;
+}
+function djStart(job){
+ if(djJob!==job||job.started||audio.paused)return;
+ const plan=job.plan,A=audio,B=job.deck;
+ if(Q.list[mixIndex()]!==job.track){djAbort();return}
+ const fa=fxChain(A),fb=fxChain(B);
+ if(!fa||!fb){djAbort();return}
+ job.started=true;
+ const rateA=A.playbackRate||1;
+ const bar=plan.barA/rateA;                       // real seconds per bar of A right now
+ const now=ctx.currentTime+.02;
+ B.preservesPitch=true;
+ B.playbackRate=plan.type==='echo'?1:(plan.rateB||1);
+ // Correct B's start position for the few ms we are late
+ const late=Math.max(0,(A.currentTime-(plan.type==='echo'?plan.bAt:plan.aStart))/rateA);
+ try{B.currentTime=plan.bStart+late*B.playbackRate}catch{}
+ resetFx(B);
+ let loopSrc=null;
+ const overlap=plan.type==='echo'?bar*1:plan.type==='fade'?Math.max(2,(plan.aEnd-plan.aStart)/rateA):Math.max(bar*2,(plan.aEnd-plan.aStart)/rateA);
+ if(plan.type==='echo'){
+  // A rings out through the echo and a rising high-pass, B drops in full on the downbeat
+  fb.gain.gain.setValueAtTime(1,now);
+  fa.delay.delayTime.setValueAtTime(Math.min(1.5,(plan.barA/4)*.75/rateA),now);
+  // feed the last beat into the echo, then close it and let the repeats ring out
+  ramp(fa.echo.gain,0,.8,now-.01,.03);
+  ramp(fa.echo.gain,.8,0,now+bar/4,.05);
+  ramp(fa.gain.gain,1,0,now+bar/4,.08);
+  ramp(fa.hp.frequency,150,1800,now,bar/4,'exp');
+ }else{
+  if(plan.type==='loop'&&job.loopBuf){
+   // Repeat A's last bar (vocals and all) while B comes in on top
+   loopSrc=ctx.createBufferSource();loopSrc.buffer=job.loopBuf;loopSrc.loop=true;
+   loopSrc.playbackRate.value=rateA;loopSrc.connect(fa.ls);
+   loopSrc.start(now);
+   fa.mute.gain.setValueAtTime(0,now); // silence A's own stream under the loop
+   job.loopSrc=loopSrc;
+  }
+  // B: fades in with its bass cut, A: fades out; bass swaps halfway on a downbeat
+  ramp(fb.ls.gain,-30,-30,now,.01);
+  eqPower(fb.gain.gain,true,now,overlap*.55);
+  const swap=now+Math.round(overlap/bar/2)*bar;
+  ramp(fb.ls.gain,-30,0,swap,Math.min(.3,bar/8));
+  ramp(fa.ls.gain,0,-30,swap,Math.min(.3,bar/8));
+  ramp(fa.hp.frequency,20,700,now+overlap*.5,overlap*.5,'exp');
+  fa.gain.gain.setValueAtTime(1,now+overlap*.45);
+  eqPower(fa.gain.gain,false,now+overlap*.45,overlap*.55);
+ }
+ B.play().then(()=>{
+  if(djJob!==job)return;
+  report(true);
+  const tail=A,index=job.index;
+  djJob=null;djPlan=null;mix=null;
+  audio=B;Q.i=index;sourceIndex=job.source;playAttempt++;
+  const run=fade={tail,start:ctx.currentTime,entry:B.currentTime,dj:true,cleanup(){
+   try{loopSrc?.stop()}catch{}
+   const f=fx.get(tail);if(f)f.mute.gain.setValueAtTime(1,ctx.currentTime);
+   resetFx(tail);resetFx(audio);
+  }};
+  const glideFrom=B.playbackRate,glideLen=(plan.glideBars||4)*plan.barA;
+  run.timer=setInterval(()=>{
+   if(fade!==run)return;
+   const el=ctx.currentTime-run.start;
+   if(el>=overlap+(plan.type==='echo'?bar*3:0)){
+    // Glide B's tempo back to normal over a few bars, then finish
+    const g=Math.min(1,(el-overlap)/glideLen);
+    const r=glideFrom+(1-glideFrom)*g;
+    if(Math.abs(audio.playbackRate-r)>.002)audio.playbackRate=r;
+    if(tail.src){tail.pause();tail.removeAttribute('src');tail.load()}
+    try{loopSrc?.stop()}catch{}loopSrc=null;
+    if(g>=1){clearInterval(run.timer);audio.playbackRate=1;fade=null;resetFx(audio)}
+   }
+  },50);
+  announceTrack(job.track);updateLockScreen();djFetchPlan();
+ }).catch(()=>{job.started=false;resetFx(B)});
+}
+
 function checkMix(){
  if(fade||!mixSeconds||audio.paused||audio.seeking||audio.ended)return;
+ if(autoMix){
+  djFetchPlan();
+  if(djReady()){if(mix&&!mix.pending){const m=mix;mix=null;m.abort.abort();clearTimeout(m.timer);if(m.deck!==audio)releaseDeck(m.deck)}djCheck();return}
+  // give the NAS a moment to plan the mix before falling back to the simple one
+  if(djPlan&&!djPlan.plan&&!djPlan.failed&&aDur()-audio.currentTime>12)return;
+ }
  const index=mixIndex(),track=Q.list[index];
  const duration=aDur(),left=duration-audio.currentTime;
  if(mix&&(mix.track!==track||mix.index!==index||wireless()))cancelMix();
@@ -1665,7 +1845,7 @@ function checkMix(){
  if(!mix){
   const deck=decks.find(d=>d!==audio);
   const source=+S.get('mq','0')?1:0;
-  if(needsGain)deck.crossOrigin='anonymous';
+  if(ctx)deck.crossOrigin='anonymous';
   mix={deck,index,track,source,abort:new AbortController()};
   deck.src=playbackUrl(track,source);
   deck.load();
@@ -1808,7 +1988,7 @@ function startTrack(){
  const t=Q.list[Q.i];if(!t)return;
  cancelMix();
  armMixer();resumeMixer();
- if(needsGain&&ctx&&(mixSeconds||gains.has(audio)))audio.crossOrigin='anonymous';
+ if(ctx&&(mixSeconds||gains.has(audio)))audio.crossOrigin='anonymous';
  unlockDecks();
  stopVideoIfAny();
  sourceIndex=+S.get('mq','0')?1:0;
@@ -1822,6 +2002,7 @@ function announceTrack(t){
  if('mediaSession' in navigator){
   navigator.mediaSession.metadata=new MediaMetadata({title:t.Name,artist:(t.Artists||[]).join(', ')||t.AlbumArtist||'',album:t.Album||'',artwork:[{src:img(t,'Primary',512),sizes:'512x512',type:'image/jpeg'}]});
  }
+ djFetchPlan();
  // prefetch next art
  const n=Q.list[Q.i+1];if(n?.yt&&!savedSongs.has(n.Id)&&navigator.onLine)prepareYt(n.yt.videoId);if(n){const im=new Image();im.src=img(n,'Primary',600)}
 }

@@ -4,5 +4,5 @@
 set -e
 if ! command -v ffmpeg >/dev/null; then apt-get update -qq && apt-get install -y -qq ffmpeg >/dev/null; fi
 [ -x /app/.venv/bin/python ] || python -m venv /app/.venv
-/app/.venv/bin/pip install -q -U "yt-dlp[default]" ytmusicapi deno
+/app/.venv/bin/pip install -q -U "yt-dlp[default]" ytmusicapi deno librosa
 exec /app/.venv/bin/python -u /app/app.py
