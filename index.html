@@ -994,12 +994,31 @@ async function archiveStreams(id,signal){
   .sort((a,b)=>Number(b.size)-Number(a.size))
   .map(f=>'https://archive.org/download/'+id+'/'+encodeURIComponent(f.name));
 }
-function streamScore(stream){
- const text=[stream.name,stream.title,stream.behaviorHints?.filename,stream.url.split('?')[0]].join(' ');
- let score=/1080p/i.test(text)?6:/720p/i.test(text)?4:/2160p|4k/i.test(text)?2:0;
+function moviePreference(name,fallback){
+ return S.get('moviePref:'+auth.userId+':'+name,fallback);
+}
+function englishStream(stream){
+ const text=[stream.name,stream.title,stream.description,stream.behaviorHints?.filename].join(' ').replaceAll('_',' ');
+ const audio=text.replace(/\b(?:eng|english)[ .-]*(?:sub(?:s|titles?)?|cc)\b|\b(?:subs?|subtitles?)[: .-]+(?:english|eng)\b/ig,'');
+ if(/🇬🇧|🇺🇸|\b(?:english|eng)\b/i.test(audio))return 1;
+ if(/[🇦-🇿]{2}|\b(?:french|spanish|hindi|german|italian|russian|japanese|korean|portuguese|tamil|telugu|chinese|turkish|arabic|latino|castellano|ita|rus|fra|fre|ger|spa|hin)\b/iu.test(audio))return -1;
+ return 0;
+}
+function streamScore(stream,mode){
+ const text=[stream.name,stream.title,stream.description,stream.behaviorHints?.filename,stream.url.split('?')[0]].join(' ');
+ const size=text.match(/(\d+(?:\.\d+)?)\s*(GB|MB)\b/i);
+ const gb=Number(stream.behaviorHints?.videoSize)/1e9||(size?Number(size[1])*(/^m/i.test(size[2]) ? 0.001 : 1):0);
+ const uhd=/2160p|4k|uhd/i.test(text);
+ let score=uhd?48:/1080p/i.test(text)?36:/720p/i.test(text)?20:0;
+ if(mode==='fast')score-= (uhd?25:0)+Math.min(30,gb*3);
+ if(mode==='auto'){
+  const net=navigator.connection;
+  if(uhd&&(net?.saveData||net?.downlink<8||gb>10))score-=20;
+  score-=Math.min(12,gb*.65);
+ }
  if(/\.mp4\b|\.m3u8\b/i.test(text))score+=20;
- if(/[hx][. ]?264|avc\b/i.test(text))score+=10;
- if(/\.mkv\b|\.avi\b|truehd|\bdts\b|av1\b/i.test(text))score-=30;
+ if(/[hx][. ]?264|avc\b/i.test(text))score+=5;
+ if(/\.mkv\b|\.avi\b|truehd|\bdts\b|av1\b/i.test(text))score-=50;
  if(stream.behaviorHints?.notWebReady)score-=5;
  return score;
 }
@@ -1009,9 +1028,11 @@ async function addonStreams(manifest,id,signal){
  endpoint.pathname=endpoint.pathname.replace(/manifest\.json$/,'stream/movie/'+id+'.json');
  const {streams}=await movieFeed(endpoint.href,signal);
  const torrentio=endpoint.hostname==='torrentio.strem.fun';
+ const mode=moviePreference('quality','auto'),strict=moviePreference('strict',true);
  return streams.filter(s=>typeof s?.url==='string'&&!s.behaviorHints?.proxyHeaders&&!s.externalUrl&&!s.infoHash)
   .filter(s=>!torrentio||/\[RD\+\]/i.test(s.name))
-  .sort((a,b)=>streamScore(b)-streamScore(a))
+  .filter(s=>!torrentio||englishStream(s)>=(strict?1:0))
+  .sort((a,b)=>(torrentio?englishStream(b)-englishStream(a):0)||streamScore(b,mode)-streamScore(a,mode))
   .map(s=>directURL(s.url)?.href).filter(Boolean);
 }
 function playDirect(movie,urls,index=0,position){
@@ -1024,21 +1045,34 @@ function playDirect(movie,urls,index=0,position){
  vid.removeAttribute('crossorigin');
  $('#v-cc').style.display='none';
  const url=urls[index];
- let failed=false;
+ let failed=false,deadline;
+ if(movie.torrentio&&index+1<urls.length){
+  deadline=setTimeout(()=>{if(V===session&&!document.hidden)session.fail()},7000);
+  vid.addEventListener('playing',()=>clearTimeout(deadline),{once:true});
+ }
  session.retry=()=>playDirect(movie,urls,(index+1)%urls.length,vid.currentTime||session.startSec);
  session.fail=()=>{
   if(V!==session||failed)return;
-  failed=true;
+  failed=true;clearTimeout(deadline);
   if(index+1<urls.length)session.retry();
   else vid.showRecovery();
  };
  vid.addEventListener('loadedmetadata',()=>{
+  if(V!==session)return;
+  if(movie.torrentio&&vid.audioTracks){
+   const tracks=Array.from(vid.audioTracks);
+   const english=tracks.find(t=>/^en(g)?(-|$)/i.test(t.language)||/english/i.test(t.label));
+   if(english)for(const t of tracks)t.enabled=t===english;
+   else if(tracks.length&&tracks.every(t=>t.language&&t.language!=='und')){
+    vid.pause();vid.removeAttribute('src');vid.load();return session.fail();
+   }
+  }
   if(V===session&&session.startSec>0&&session.startSec<vid.duration)vid.currentTime=session.startSec;
  },{once:true});
  function start(){
   if(V!==session)return;
   vid.play().catch(e=>{
-   if(e.name==='NotAllowedError')vid.showRecovery(true);
+   if(e.name==='NotAllowedError'){clearTimeout(deadline);vid.showRecovery(true)}
    else if(e.name!=='AbortError')session.fail();
   });
  }
@@ -1046,7 +1080,7 @@ function playDirect(movie,urls,index=0,position){
   loadHls().then(()=>{
    if(V!==session)return;
    if(!Hls.isSupported())return session.fail();
-   const h=hlsObj=new Hls();
+   const h=hlsObj=new Hls(movie.torrentio?{audioPreference:{lang:'en'}}:{});
    h.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal)session.fail()});
    h.on(Hls.Events.MANIFEST_PARSED,start);
    h.loadSource(url);h.attachMedia(vid);
@@ -1077,6 +1111,12 @@ function onDemandPage(){
  <form><input type="search" class="search" aria-label="Movie title" placeholder="Search for a movie" maxlength="120" required><button class="btn acc">Search</button></form>
  <p class="meta">Search your library, Cinemeta and Internet Archive. Choose a movie to watch inside Marquee. Availability varies by source.</p>
  <details id="streamSettings"><summary>Streaming settings</summary>
+ <h3>Torrentio playback</h3>
+ <label><input type="checkbox" id="englishOnly"> Only streams labelled English</label>
+ <p class="meta">Turn off to allow unlabelled streams when English is missing. Audio labels can be inaccurate.</p>
+ <label>Quality <select id="movieQuality" class="chip"><option value="auto">Auto · Quality and speed</option><option value="quality">Highest quality</option><option value="fast">Fast start</option></select></label>
+ <p class="meta">Auto prefers compatible 4K or 1080p and weighs file size and available network information. Only cached RD+ results are used. Slow starts switch to another stream after 7 seconds when available.</p>
+ <h3>Connection</h3>
  <p class="meta">Paste your <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a> to generate a Torrentio link on this device, or paste an existing add-on link.</p>
  <p class="meta">When you look up streams, Torrentio receives your token and the movie’s IMDb ID. This tab keeps the private link until disconnect, logout or close. Anyone with the link can use your token.</p>
  <form class="addon"><input class="search" type="password" autocomplete="off" placeholder="Real-Debrid token or Install link" autocapitalize="none" spellcheck="false" aria-label="Real-Debrid token or add-on link" required><button class="btn">Connect</button><button class="chip" type="button" id="copyManifest">Copy private link</button><button class="chip" type="button" id="disconnect">Disconnect</button></form></details>
@@ -1084,6 +1124,11 @@ function onDemandPage(){
  <h2>Movie catalog</h2><div id="otherFilms"></div></div>`;
  const form=$('.demand form'),input=$('input',form);
  const key='movieAddon:'+auth.userId,settings=$('#streamSettings'),status=$('#movieStatus');
+ const quality=$('#movieQuality'),english=$('#englishOnly');
+ quality.value=moviePreference('quality','auto');
+ english.checked=moviePreference('strict',true);
+ quality.onchange=()=>S.set('moviePref:'+auth.userId+':quality',quality.value);
+ english.onchange=()=>S.set('moviePref:'+auth.userId+':strict',english.checked);
  const label=()=>{
   const saved=sessionStorage.getItem(key);
   const provider=directURL(saved)?.hostname==='torrentio.strem.fun'?'Torrentio':'Add-on';
@@ -1137,11 +1182,12 @@ function onDemandPage(){
    }
    if(owned){clearTimeout(timer);status.textContent='';return await playVideo(owned.Id)}
    const manifest=sessionStorage.getItem(key);
+   movie.torrentio=!movie.free&&directURL(manifest)?.hostname==='torrentio.strem.fun';
    let urls=[],error=false;
    if(!movie.free&&manifest){
     try{urls=await addonStreams(manifest,movie.id,signal)}catch{error=true}
    }
-   if(!urls.length&&active()){
+   if(!urls.length&&active()&&!(movie.torrentio&&english.checked)){
     const id=movie.free?movie.id:(await archive).find(x=>matches(x.title,x.year))?.identifier;
     if(id&&/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,150}$/.test(id))urls=await archiveStreams(id,signal);
    }
@@ -1149,7 +1195,7 @@ function onDemandPage(){
    if(urls.length){status.textContent='';playDirect(movie,[...new Set(urls)].slice(0,5))}
    else{
     if(!error&&!movie.free&&manifest&&directURL(manifest)?.hostname==='torrentio.strem.fun'){
-     status.textContent='No cached Real-Debrid stream found for '+movie.title+'. Check your Torrentio configuration if this keeps happening.';
+     status.textContent=english.checked?'No cached stream labelled English found for '+movie.title+'.':'No cached Real-Debrid stream found for '+movie.title+'. Check your Torrentio configuration if this keeps happening.';
     }else status.textContent=error?'Could not reach your streaming add-on.':'No playable stream for '+movie.title+'.'+(!manifest&&!movie.free?' Connect a direct-stream add-on in Streaming settings.':'');
     status.scrollIntoView({block:'nearest'});
    }
