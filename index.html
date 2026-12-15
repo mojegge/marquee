@@ -1057,34 +1057,53 @@ const playbackErrors={
  conversion:'The server could not read the video.',
  busy:'The server is busy. Try again shortly.',
  login:'Sign in to Marquee again.',
- network:'Could not reach the conversion server.'
+ network:'The playback request was interrupted.',
+ offline:'Your device is offline.',
+ response:'The conversion server returned an unreadable response.',
+ gateway:'The playback gateway failed.',
+ blocked:'The playback request was blocked.',
+ route:'The conversion endpoint was not found.',
+ timeout:'The playback gateway timed out.'
 };
 async function prepareMovie(movie,urls,signal){
  const unique=[...new Set(urls)];
  if(!movie.torrentio||!movieConversionEnabled()||!unique.length)return unique;
  if(location.protocol!=='https:')throw Error('Secure connection required');
  // Resolve and play from one IP. Only send private links to our own authenticated endpoint.
- let reason='network';
- for(const source of unique.slice(0,8)){
-  if(signal.aborted)break;
+ const candidates=unique.slice(0,8);
+ let message=playbackErrors.network,transient=0;
+ for(let i=0;i<candidates.length;i++){
+  if(signal.aborted)throw signal.reason;
+  let r;
   try{
-   const r=await fetch('/api/movie',{method:'POST',signal,redirect:'error',cache:'no-store',
+   r=await fetch('/api/movie',{method:'POST',signal,redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Emby-Token':auth.token},
-    body:JSON.stringify({source,strict:moviePreference('strict',true)})});
-   if(!r.ok){
-    const {code}=await r.json().catch(()=>({}));
-    reason=Object.hasOwn(playbackErrors,code)?code:({401:'login',503:'busy'}[r.status]||'network');
-    if(r.status===502&&!['account','limit','denied','network'].includes(reason))continue;
-    break;
-   }
-   const {ticket}=await r.json();
-   if(/^[\w-]{43}$/.test(ticket)){
-    movie.converted=true;
-    return [location.origin+'/api/movie/'+ticket+'/index.m3u8'];
-   }
-  }catch{break}
+    body:JSON.stringify({source:candidates[i],strict:moviePreference('strict',true)})});
+  }catch{
+   if(signal.aborted)throw signal.reason;
+   if(!navigator.onLine)throw new PlaybackError(playbackErrors.offline);
+   message=playbackErrors.network;
+   if(++transient>=2)break;
+   if(candidates.length===1)candidates.push(candidates[i]);
+   continue;
+  }
+  const data=await r.json().catch(()=>null);
+  if(r.ok&&typeof data?.ticket==='string'&&/^[\w-]{43}$/.test(data.ticket)){
+   movie.converted=true;
+   return [location.origin+'/api/movie/'+data.ticket+'/index.m3u8'];
+  }
+  // Older servers used 502 for file failures. Some gateways replace that JSON with HTML.
+  if([422,502].includes(r.status)&&typeof data?.code==='string'&&Object.hasOwn(playbackErrors,data.code)){
+   message=playbackErrors[data.code];
+   if(['account','limit','denied'].includes(data.code))break;
+   continue;
+  }
+  const kind={401:'login',403:'blocked',404:'route',429:'limit',502:'gateway',503:'busy',504:'timeout',524:'timeout'}[r.status]||'response';
+  message=playbackErrors[kind]+' (HTTP '+r.status+')';
+  if(!['gateway','timeout','response'].includes(kind)||++transient>=3)break;
+  if(candidates.length===1)candidates.push(candidates[i]);
  }
- throw new PlaybackError(playbackErrors[reason]);
+ throw new PlaybackError(message);
 }
 function playDirect(movie,urls,index=0,position){
  audio.pause();

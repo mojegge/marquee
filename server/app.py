@@ -347,7 +347,7 @@ class MovieRedirect(urllib.request.HTTPRedirectHandler):
                 if message.startswith(prefix):
                     raise MovieError(code)
             raise MovieError("unavailable")
-        if dest.scheme != "https" or not re.fullmatch(r"(?:[a-zA-Z0-9-]+\.)*real-debrid\.com", dest.netloc):
+        if dest.scheme != "https" or not re.fullmatch(r"(?:[a-zA-Z0-9-]+\.)*real-debrid\.com(?::443)?", dest.netloc):
             raise MovieError("redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -536,12 +536,12 @@ class H(BaseHTTPRequestHandler):
             try:
                 return movie_route(self, method, path)
             except MovieError as err:
-                return self.send_json({"code":str(err)}, 502)
+                return self.send_json({"code":str(err)}, 422)
             except Exception:
                 self.close_connection = True
-                return self.send_json({"code":"conversion"}, 502)
+                return self.send_json({"code":"conversion"}, 422)
         if path == "/health":
-            return self.send_json({"ok": True, "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieApi": 2, "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:
