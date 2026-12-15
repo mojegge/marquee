@@ -1029,6 +1029,7 @@ async function addonStreams(manifest,id,signal){
  const mode=moviePreference('quality','auto'),strict=moviePreference('strict',true);
  return streams.filter(s=>typeof s?.url==='string'&&!s.behaviorHints?.proxyHeaders&&!s.externalUrl&&!s.infoHash)
   .filter(s=>!torrentio||/\[RD\+\]/i.test(s.name))
+  .filter(s=>!torrentio||![s.behaviorHints?.filename,s.title,s.url.split(/[?#]/)[0]].some(value=>/\.(?:rar|r\d\d|zip|7z)(?:\s|$)/i.test(value)))
   .filter(s=>!torrentio||englishStream(s)>=(strict?1:0))
   .sort((a,b)=>(torrentio?englishStream(b)-englishStream(a):0)||streamScore(b,mode)-streamScore(a,mode))
   .map(s=>directURL(s.url)?.href).filter(Boolean);
@@ -1043,26 +1044,41 @@ function playDirect(movie,urls,index=0,position){
  vid.removeAttribute('crossorigin');
  $('#v-cc').style.display='none';
  const url=urls[index];
- let failed=false,deadline;
+ let deadline;
+ // Some failed resolutions return a playable 30-second error video with HTTP 200.
+ if(movie.torrentio){
+  vid.style.opacity='0';
+  const checkDuration=()=>{
+   if(V!==session||session.failed||!(vid.duration>0))return;
+   if(Math.abs(vid.duration-30)<=1)return session.fail();
+   vid.style.opacity='';
+  };
+  vid.addEventListener('durationchange',checkDuration);
+  vid.addEventListener('loadedmetadata',checkDuration);
+ }
  if(movie.torrentio&&index+1<urls.length){
   deadline=setTimeout(()=>{if(V===session&&!document.hidden)session.fail()},7000);
   vid.addEventListener('playing',()=>clearTimeout(deadline),{once:true});
  }
- session.retry=()=>playDirect(movie,urls,(index+1)%urls.length,vid.currentTime||session.startSec);
+ session.retry=()=>playDirect(movie,urls,(index+1)%urls.length,session.retryTime??(vid.currentTime||session.startSec));
  session.fail=()=>{
-  if(V!==session||failed)return;
-  failed=true;clearTimeout(deadline);
+  if(V!==session||session.failed)return;
+  session.failed=true;clearTimeout(deadline);
+  session.retryTime=vid.currentTime||session.startSec;
+  vid.pause();
+  if(hlsObj){hlsObj.destroy();hlsObj=null}
+  vid.removeAttribute('src');vid.load();
   if(index+1<urls.length)session.retry();
   else vid.showRecovery();
  };
  vid.addEventListener('loadedmetadata',()=>{
-  if(V!==session)return;
+  if(V!==session||session.failed)return;
   if(movie.torrentio&&vid.audioTracks){
    const tracks=Array.from(vid.audioTracks);
    const english=tracks.find(t=>/^en(g)?(-|$)/i.test(t.language)||/english/i.test(t.label));
    if(english)for(const t of tracks)t.enabled=t===english;
    else if(tracks.length&&tracks.every(t=>t.language&&t.language!=='und')){
-    vid.pause();vid.removeAttribute('src');vid.load();return session.fail();
+    return session.fail();
    }
   }
   if(V===session&&session.startSec>0&&session.startSec<vid.duration)vid.currentTime=session.startSec;
@@ -1944,7 +1960,7 @@ function openVideoUI(){
  const it=V.it;
  const title=it.Type==='Episode'?it.SeriesName:it.Name;const sub=it.Type==='Episode'?`S${it.ParentIndexNumber}:E${it.IndexNumber} · ${it.Name}`:[it.ProductionYear,T(it.RunTimeTicks)].filter(Boolean).join(' · ');
  let dur=(V.ms.RunTimeTicks||it.RunTimeTicks||0)/1e7;
- el.innerHTML=`<video playsinline webkit-playsinline x-webkit-airplay="allow" crossorigin="anonymous"></video><div class="center"><div class="spin" id="vspin"></div></div><div class="ov"><div class="top"><button id="v-x">${ic('back','width=28 height=28')}</button><div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div><div style="flex:1"></div><span style="font-size:12px;color:#fff8">${V.method==='Transcode'?'Converting on server':'Direct'}</span></div>
+ el.innerHTML=`<video playsinline webkit-playsinline x-webkit-airplay="allow" crossorigin="anonymous"></video><div class="center"><div class="spin" id="vspin"></div></div><div class="ov"><div class="top"><button id="v-x">${ic('back','width=28 height=28')}</button><div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div><div style="flex:1"></div><span style="font-size:12px;color:#fff8">${V.external?'':V.method==='Transcode'?'Converting on server':'Direct'}</span></div>
  <div class="bot"><input type="range" id="v-seek" min="0" max="${dur||100}" step="1" value="${V.startSec}" style="width:100%"><div class="row2"><button id="v-rw">${ic('rw')}</button><button id="v-pp">${ic('pause')}</button><button id="v-ff">${ic('ff')}</button><span class="tm" id="v-tm"></span><div class="sp"></div>${routeButton('v-air')}${document.pictureInPictureEnabled?`<button id="v-pip">${ic('pip')}</button>`:''}<button id="v-cc">${ic('cc')}</button><button id="v-fs">${ic('full')}</button></div></div></div><div id="v-extra"></div>`;
  const vid=$('video',el);
  const ui=()=>{el.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>{if(!vid.paused&&!$('#vp .menu'))el.classList.add('idle')},3200)};
@@ -1966,7 +1982,7 @@ function openVideoUI(){
  vid.showRecovery=(blocked=false)=>{
   if(V!==session||!el.isConnected)return;
   clearWait();ui();
-  recovery.textContent=blocked?'Tap to play':session.external?'Stream unavailable · Retry':'Playback stalled · Retry at up to 4 Mbps';
+  recovery.textContent=blocked?'Tap to play':session.external?'Movie unavailable · Retry':'Playback stalled · Retry at up to 4 Mbps';
   recovery.style.display='block';
   recovery.onclick=async()=>{
    if(blocked){try{await vid.play()}catch{vid.showRecovery()}return}
@@ -1986,7 +2002,7 @@ function openVideoUI(){
  waitForStream();
  vid.addEventListener('waiting',waitForStream);
  vid.addEventListener('playing',clearWait);
- vid.addEventListener('pause',()=>{if(vid.readyState>=2)clearWait()});
+ vid.addEventListener('pause',()=>{if(!session.failed&&vid.readyState>=2)clearWait()});
  vid.addEventListener('play',()=>{if(V!==session)return;$('#v-pp').innerHTML=ic('pause');ui()});vid.addEventListener('pause',()=>{if(V!==session)return;$('#v-pp').innerHTML=ic('play');el.classList.remove('idle');vReport()});
  vid.addEventListener('error',()=>{if(V!==session)return;if(session.external)return session.fail();if(V&&!V.opts.forceTranscode&&V.method!=='Transcode'){toast('Switching to server conversion…');playVideo(V.id,Math.floor(vTime(vid)*1e7),{...V.opts,forceTranscode:true})}else vid.showRecovery()});
  vid.addEventListener('timeupdate',()=>{
@@ -2047,7 +2063,7 @@ function extras(t,dur){
  // up next card in last 30s (or credits)
  if(V.next&&dur&&dur-t<35&&!box.dataset.shown){box.dataset.shown=1;box.innerHTML=`<div class="upnext"><div class="im" style="background-image:url('${epThumb(V.next)}')"></div><div class="b"><div style="color:var(--dim);font-size:12px">Up next</div><div style="font-weight:700">${esc(V.next.Name)}</div><div class="btns" style="margin-top:8px"><button class="btn pri" id="un-go">${ic('play')}Play now</button></div></div></div>`;$('#un-go').onclick=()=>playVideo(V.next.Id,0)}
 }
-function vReport(stopped){const vid=$('#vp video');if(!V||!vid)return;if(V.external){if(vid.readyState)S.set(V.key,vid.ended?0:vid.currentTime);return}api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:V.id,MediaSourceId:V.ms.Id,PlaySessionId:V.pb.PlaySessionId,PositionTicks:Math.floor(vTime(vid)*1e7),IsPaused:vid.paused,PlayMethod:V.method,AudioStreamIndex:V.curAudio,SubtitleStreamIndex:V.curSub}}).catch(()=>{})}
+function vReport(stopped){const vid=$('#vp video');if(!V||!vid)return;if(V.external){if(!V.failed&&vid.readyState)S.set(V.key,vid.ended?0:vid.currentTime);return}api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:V.id,MediaSourceId:V.ms.Id,PlaySessionId:V.pb.PlaySessionId,PositionTicks:Math.floor(vTime(vid)*1e7),IsPaused:vid.paused,PlayMethod:V.method,AudioStreamIndex:V.curAudio,SubtitleStreamIndex:V.curSub}}).catch(()=>{})}
 function closeVideo(silent){
  vReport(true);
  if(V?.method==='Transcode')api(`/Videos/ActiveEncodings?${qs({DeviceId:devId,PlaySessionId:V.pb.PlaySessionId})}`,{method:'DELETE'}).catch(()=>{});
