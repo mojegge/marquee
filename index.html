@@ -1042,19 +1042,41 @@ async function addonStreams(manifest,id,signal){
 function movieConversionEnabled(){
  return sessionStorage.getItem('movieConvert:'+auth.userId)==='yes';
 }
+class PlaybackError extends Error {}
+const playbackErrors={
+ account:'Playback account rejected. Check your connection in Movies settings.',
+ denied:'The video service refused access.',
+ limit:'Playback limit reached. Try again later.',
+ archive:'Only archived files were returned.',
+ pending:'The video is still being prepared. Try again shortly.',
+ unavailable:'No playable file was returned.',
+ redirect:'Unsupported video host.',
+ link:'Unsupported playback link.',
+ audio:'No matching audio track found.',
+ connection:'The server could not reach the video service.',
+ conversion:'The server could not read the video.',
+ busy:'The server is busy. Try again shortly.',
+ login:'Sign in to Marquee again.',
+ network:'Could not reach the conversion server.'
+};
 async function prepareMovie(movie,urls,signal){
  const unique=[...new Set(urls)];
  if(!movie.torrentio||!movieConversionEnabled()||!unique.length)return unique;
  if(location.protocol!=='https:')throw Error('Secure connection required');
  // Resolve and play from one IP. Only send private links to our own authenticated endpoint.
- for(const source of unique.slice(0,4)){
+ let reason='network';
+ for(const source of unique.slice(0,8)){
   if(signal.aborted)break;
   try{
    const r=await fetch('/api/movie',{method:'POST',signal,redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Emby-Token':auth.token},
     body:JSON.stringify({source,strict:moviePreference('strict',true)})});
-   if(r.status===502)continue;
-   if(!r.ok)break;
+   if(!r.ok){
+    const {code}=await r.json().catch(()=>({}));
+    reason=Object.hasOwn(playbackErrors,code)?code:({401:'login',503:'busy'}[r.status]||'network');
+    if(r.status===502&&!['account','limit','denied','network'].includes(reason))continue;
+    break;
+   }
    const {ticket}=await r.json();
    if(/^[\w-]{43}$/.test(ticket)){
     movie.converted=true;
@@ -1062,7 +1084,7 @@ async function prepareMovie(movie,urls,signal){
    }
   }catch{break}
  }
- throw Error('Conversion failed');
+ throw new PlaybackError(playbackErrors[reason]);
 }
 function playDirect(movie,urls,index=0,position){
  audio.pause();
@@ -1106,7 +1128,7 @@ function playDirect(movie,urls,index=0,position){
    fresh.sort((a,b)=>Number(tried.has(a))-Number(tried.has(b)));
    const prepared=await prepareMovie(movie,fresh,request.signal);
    if(V===session)playDirect(movie,prepared,0,position);
-  }catch{session.reason='Could not refresh playback'}
+  }catch(err){session.reason=err instanceof PlaybackError?err.message:'Could not refresh playback'}
   finally{clearTimeout(timeout)}
  };
  session.fail=(reason)=>{
@@ -1239,7 +1261,12 @@ function movieSearch(box,status,compact=false){
    }
    else toast('This movie is unavailable right now.');
    status.textContent='';
-  }catch{if(active()){status.textContent='';toast('Could not play this movie. Tap to retry.')}}
+  }catch(err){
+   if(active()){
+    status.textContent=err instanceof PlaybackError?err.message:'Could not load playback options. Tap the movie to retry.';
+    status.scrollIntoView({block:'nearest'});
+   }
+  }
   finally{clearTimeout(timer)}
  }
  return {cancel,search};

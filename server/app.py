@@ -332,16 +332,38 @@ _movie_slots = threading.BoundedSemaphore(2)
 _movie_lock = threading.Lock()
 _SEG = 8
 
+class MovieError(Exception):
+    """Only fixed public error codes may cross the playback API."""
+    pass
+
 class MovieRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         dest = urllib.parse.urlsplit(newurl)
+        if dest.hostname == "torrentio.strem.fun" and dest.path.startswith("/videos/"):
+            message = dest.path.split("/")[-1]
+            for prefix, code in (("failed_access", "account"), ("blocked_access", "account"),
+                                 ("limits_exceeded", "limit"), ("failed_rar", "archive"),
+                                 ("downloading", "pending")):
+                if message.startswith(prefix):
+                    raise MovieError(code)
+            raise MovieError("unavailable")
         if dest.scheme != "https" or not re.fullmatch(r"(?:[a-zA-Z0-9-]+\.)*real-debrid\.com", dest.netloc):
-            raise ValueError("Unsupported movie redirect")
+            raise MovieError("redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 def movie_open(url, headers):
-    req = urllib.request.Request(url, headers=headers)
-    return urllib.request.build_opener(MovieRedirect()).open(req, timeout=12)
+    req = urllib.request.Request(url, headers={**headers, "User-Agent": "Marquee/1.0 (movie playback)"})
+    try:
+        return urllib.request.build_opener(MovieRedirect()).open(req, timeout=18)
+    except urllib.error.HTTPError as err:
+        err.close()
+        if err.code == 429:
+            raise MovieError("limit") from None
+        if err.code in (401, 403):
+            raise MovieError("denied") from None
+        raise MovieError("unavailable") from None
+    except (urllib.error.URLError, TimeoutError):
+        raise MovieError("connection") from None
 
 class MovieReader(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -382,8 +404,8 @@ def movie_process(url, args, timeout):
 
 def movie_probe(source, strict):
     if not re.fullmatch(r"https://torrentio\.strem\.fun/resolve/realdebrid/[^\s#]+", source):
-        raise ValueError()
-    with movie_open(source, {"Range": "bytes=0-1"}) as r:
+        raise MovieError("link")
+    with movie_open(source, {"Range": "bytes=0-"}) as r:
         url = r.geturl()
         if url == source or not urllib.parse.urlsplit(url).hostname.endswith(".real-debrid.com"):
             raise ValueError()
@@ -398,6 +420,8 @@ def movie_probe(source, strict):
     tracks = [s for s in audio if language(s) in ("eng", "en")]
     if not tracks:
         tracks = [s for s in audio if language(s) == "und"] if strict else audio
+    if not tracks:
+        raise MovieError("audio")
     return url, duration, tracks[0]["index"]
 
 def movie_segment(url, audio, start):
@@ -511,9 +535,11 @@ class H(BaseHTTPRequestHandler):
         if path == "/movie" or path.startswith("/movie/"):
             try:
                 return movie_route(self, method, path)
+            except MovieError as err:
+                return self.send_json({"code":str(err)}, 502)
             except Exception:
                 self.close_connection = True
-                return self.send_json({"error":"Video conversion unavailable"}, 502)
+                return self.send_json({"code":"conversion"}, 502)
         if path == "/health":
             return self.send_json({"ok": True, "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
