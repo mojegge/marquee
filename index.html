@@ -991,6 +991,28 @@ function refreshAddUi(){$$('[data-add]').forEach(b=>{const r=b.closest('.tr');co
 
 /* search */
 // On-demand movie searches are isolated from authenticated Jellyfin calls.
+async function indexedMovies(params,signal,fallback){
+ try{
+  const r=await fetch('/api/movie-index?'+new URLSearchParams(params),{
+   headers:{'X-Emby-Token':auth.token},signal,redirect:'error',cache:'no-store'});
+  if(r.ok){
+   const data=await r.json();
+   if(data.meta||Array.isArray(data.metas))return data;
+  }
+ }catch{}
+ return movieFeed(fallback,signal);
+}
+async function rankKnownFiles(movie,urls){
+ if(!movie.history||!Object.keys(movie.history).length||!crypto.subtle)return urls;
+ const ranked=await Promise.all(urls.map(async url=>{
+  const path=new URL(url).pathname.split('/').slice(4).join('/');
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(path));
+  const key=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+  const state=movie.history[key];
+  return {url,score:state==='played'?1:state==='failed'?-1:0};
+ }));
+ return ranked.sort((a,b)=>b.score-a.score).map(x=>x.url);
+}
 async function movieFeed(url,signal){
  const r=await fetch(url,{signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
  if(!r.ok)throw Error('Catalog unavailable');
@@ -1103,7 +1125,7 @@ async function prepareMovie(movie,urls,signal){
   try{
    r=await fetch('/api/movie',{method:'POST',signal,redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Emby-Token':auth.token},
-    body:JSON.stringify({source:candidates[i],runtime:movie.runtime,strict:moviePreference('strict',true)})});
+    body:JSON.stringify({source:candidates[i],film:movie.id,runtime:movie.runtime,strict:moviePreference('strict',true)})});
   }catch{
    if(signal.aborted)throw signal.reason;
    if(!navigator.onLine)throw new PlaybackError(playbackErrors.offline);
@@ -1143,10 +1165,13 @@ function playDirect(movie,urls,index=0,position){
  $('#v-cc').style.display='none';
  const url=urls[index];
  if(movie.converted){
+  const reportFile=state=>fetch(url.replace(/index[.]m3u8$/,state),{
+   method:'POST',keepalive:true,redirect:'error',headers:{'X-Emby-Token':auth.token}}).catch(()=>{});
+  vid.addEventListener('playing',()=>{if(V===session&&!session.failed)reportFile('played')},{once:true});
   session.release=()=>{
    session.release=null;
-   fetch(url.replace(/index[.]m3u8$/,'stop'),{method:'POST',keepalive:true,redirect:'error',
-    headers:{'X-Emby-Token':auth.token}}).catch(()=>{});
+   if(session.failed)reportFile('failed').finally(()=>reportFile('stop'));
+   else reportFile('stop');
   };
  }
  if(!index)movie.batchStart=Date.now();
@@ -1269,7 +1294,7 @@ function movieSearch(box,status,compact=false){
     if(!/^tt[0-9]+$/.test(id)||!item.name||seen.has(id))continue;
     const key=titleKey(item.name,year);
     if(key&&titles.has(key)&&local.some(x=>!x.ProviderIds?.Imdb&&titleKey(x.Name,x.ProductionYear)===key))continue;
-    seen.add(id);films.push({id,title:item.name,year});
+    seen.add(id);films.push({id,title:item.name,year,runtime:Number(/^(\d+)\s*min/i.exec(item.runtime)?.[1])||undefined});
    }
    if(!films.length){
     if(finished===2&&!compact)box.textContent=errors?'Search unavailable. Try again.':'No movies found.';
@@ -1301,7 +1326,7 @@ function movieSearch(box,status,compact=false){
   }
   update(api('/Items?'+qs({userId:U(),searchTerm:q,Recursive:true,IncludeItemTypes:'Movie',Fields:'ProductionYear,ProviderIds',Limit:100}),{signal}),data=>local=data.Items||[]);
   const online=sessionStorage.getItem(key)&&navigator.onLine;
-  update(online?movieFeed('https://v3-cinemeta.strem.io/catalog/movie/top/search='+encodeURIComponent(q)+'.json',signal):Promise.resolve({metas:[]}),data=>remote=data.metas.slice(0,36));
+  update(online?indexedMovies({q},signal,'https://v3-cinemeta.strem.io/catalog/movie/top/search='+encodeURIComponent(q)+'.json'):Promise.resolve({metas:[]}),data=>remote=data.metas.slice(0,36));
  }
  async function watch(movie){
   pending?.abort();
@@ -1320,19 +1345,19 @@ function movieSearch(box,status,compact=false){
    const manifest=sessionStorage.getItem(key);
    movie.torrentio=directURL(manifest)?.hostname==='torrentio.strem.fun';
    let runtimeLookup;
-   if(movie.torrentio&&movieConversionEnabled()&&!movie.runtime){
+   if(movie.torrentio&&movieConversionEnabled()){
     const lookup=new AbortController();
     const stop=setTimeout(()=>lookup.abort(),2000);
     signal.addEventListener('abort',()=>lookup.abort(),{once:true});
-    runtimeLookup=movieFeed('https://v3-cinemeta.strem.io/meta/movie/'+movie.id+'.json',lookup.signal)
-     .then(({meta})=>{movie.runtime=Number(/^(\d+)\s*min/i.exec(meta?.runtime)?.[1])||undefined})
+    runtimeLookup=indexedMovies({id:movie.id,strict:moviePreference('strict',true)?'1':'0'},lookup.signal,'https://v3-cinemeta.strem.io/meta/movie/'+movie.id+'.json')
+     .then(({meta,history})=>{movie.history=history;movie.runtime=Number(/^(\d+)\s*min/i.exec(meta?.runtime)?.[1])||movie.runtime})
      .catch(()=>{}).finally(()=>clearTimeout(stop));
    }
    const [urls]=await Promise.all([manifest?addonStreams(manifest,movie.id,signal,movie):[],runtimeLookup]);
    if(!active())return;
    if(urls.length){
     if(movie.torrentio&&movieConversionEnabled())status.textContent='Preparing video…';
-    const prepared=await prepareMovie(movie,urls,signal);
+    const prepared=await prepareMovie(movie,await rankKnownFiles(movie,urls),signal);
     if(!active())return;
     status.textContent='';playDirect(movie,prepared);
    }
@@ -1366,7 +1391,7 @@ function setupMovies(){
  <p class="meta">Auto prefers compatible 4K or 1080p and weighs file size and available network information. Only cached RD+ results are used. Slow starts switch to another stream after 7 seconds when available.</p>
  <h3>Connection</h3>
  <p class="meta">Paste your <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a> to generate a Torrentio link on this device, or paste an existing add-on link.</p>
- <p class="meta">While connected, Movies and Search send search terms to Cinemeta for movie matches. When you look up streams, Torrentio receives your token and the movie’s IMDb ID. This tab keeps the private link until disconnect, logout or close. Anyone with the link can use your token.</p>
+ <p class="meta">While connected, your server caches movie matches from Cinemeta and remembers playback results for up to seven days. When you look up streams, Torrentio receives your token and the movie’s IMDb ID. This tab keeps the private link until disconnect, logout or close. Anyone with the link can use your token.</p>
  <form class="addon"><input class="search" type="password" autocomplete="off" placeholder="Real-Debrid token or Install link" autocapitalize="none" spellcheck="false" aria-label="Real-Debrid token or add-on link" required><button class="btn">Connect</button><button class="chip" type="button" id="copyManifest">Copy private link</button><button class="chip" type="button" id="disconnect">Disconnect</button></form></details>
  <div id="movieStatus" role="status"></div><div id="films"></div>`;
  const form=$('.demand form'),input=$('input',form);

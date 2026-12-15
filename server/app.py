@@ -214,6 +214,7 @@ def _safe_resolve(vid):
 
 # ---------- auto mix analysis ----------
 import mixer
+import movie_index
 _analysis_slots = threading.Semaphore(1)  # ~450 MB peak each; the music service has 1 GiB
 
 def analyze_src(src, token):
@@ -471,15 +472,18 @@ def movie_process(url, args, timeout, pump=None):
         finally:
             reader.shutdown()
 
-def movie_probe(source, strict):
+def movie_probe(source, strict, key=None):
     if not re.fullmatch(r"https://torrentio\.strem\.fun/resolve/realdebrid/[^\s#]+", source):
         raise MovieError("link")
     with movie_open(source, {"Range": "bytes=0-"}) as r:
         url = r.geturl()
         if url == source or not urllib.parse.urlsplit(url).hostname.endswith(".real-debrid.com"):
             raise ValueError()
+    cached = movie_index.cached_probe(key)
+    if cached:
+        return (url, *cached)
     probe = json.loads(movie_process(url, ["ffprobe", "-show_entries",
-        "format=duration:stream=index,codec_type:stream_tags=language", "-of", "json", "INPUT"], 18))
+        "format=duration:stream=index,codec_type,height:stream_tags=language", "-of", "json", "INPUT"], 18))
     duration = float(probe["format"]["duration"])
     if not 60 < duration < 43200:
         raise ValueError()
@@ -491,7 +495,9 @@ def movie_probe(source, strict):
         tracks = [s for s in audio if language(s) == "und"] if strict else audio
     if not tracks:
         raise MovieError("audio")
-    return url, duration, tracks[0]["index"]
+    height = max((s.get("height", 0) for s in probe["streams"] if s["codec_type"] == "video"), default=0)
+    lang = language(tracks[0])
+    return url, duration, tracks[0]["index"], height, lang if re.fullmatch("[a-z]{2,3}", lang) else "und"
 
 # One encoder per active playback. Publish complete segments atomically and
 # keep a small sliding window so duplicate requests do not restart FFmpeg.
@@ -501,8 +507,9 @@ from pathlib import Path
 _encoders = threading.BoundedSemaphore(2)
 
 class MovieWindow:
-    def __init__(self, media):
-        self.url, self.duration, self.audio = media
+    def __init__(self, media, identity=None):
+        self.url, self.duration, self.audio, self.height, self.language = media
+        self.identity = identity
         self.lock = threading.Lock()
         self.worker = None
         self.chunks = {}
@@ -604,6 +611,15 @@ def movie_route(handler, method, path):
         for k in list(_movie_sessions):
             if _movie_sessions[k][0] < now:
                 del _movie_sessions[k]
+    feedback = re.fullmatch(r"/movie/([\w-]{43})/(played|failed)", path)
+    if feedback and method == "POST":
+        item = _movie_sessions.get(feedback[1])
+        if not item or item[1] != handler.headers.get("X-Emby-Token"):
+            return handler.send_json({"error":"Expired playback"}, 403)
+        window = item[2]
+        movie_index.observe(window.identity, feedback[2], window.duration, window.audio,
+                            window.height, window.language)
+        return handler.send_json({"ok":True})
     stop = re.fullmatch(r"/movie/([\w-]{43})/stop", path)
     if stop and method == "POST":
         with _movie_lock:
@@ -618,7 +634,8 @@ def movie_route(handler, method, path):
         return handler.send_json({"ok": True})
     if path == "/movie" and method == "POST":
         token = handler.headers.get("X-Emby-Token")
-        if not check_token(token):
+        user = check_token(token)
+        if not user:
             handler.close_connection = True
             return handler.send_json({"error":"Sign in again"}, 401)
         size = int(handler.headers.get("Content-Length", 0))
@@ -628,19 +645,26 @@ def movie_route(handler, method, path):
         body = json.loads(handler.rfile.read(size))
         if not _movie_slots.acquire(timeout=2):
             return handler.send_json({"error":"Server busy"}, 503)
+        identity = None
         try:
-            media = movie_probe(body["source"], body.get("strict", True))
+            strict = body.get("strict", True)
+            identity = movie_index.identity(user, body.get("film"), strict, body["source"])
+            media = movie_probe(body["source"], strict, identity)
             minutes = body.get("runtime")
             if isinstance(minutes, int) and 1 <= minutes <= 720:
                 if abs(media[1] - minutes*60) > max(600, minutes*12):
                     raise MovieError("runtime")
+        except MovieError as exc:
+            if str(exc) in ("audio", "runtime", "archive", "unavailable"):
+                movie_index.observe(identity, "failed")
+            raise
         finally:
             _movie_slots.release()
         key = secrets.token_urlsafe(32)
         with _movie_lock:
             if len(_movie_sessions) >= 64:
                 return handler.send_json({"error":"Server busy"}, 503)
-            _movie_sessions[key] = (now+14400, token, MovieWindow(media))
+            _movie_sessions[key] = (now+14400, token, MovieWindow(media, identity))
         return handler.send_json({"ticket":key})
     match = re.fullmatch(r"/movie/([\w-]{43})/(index\.m3u8|[0-9]{1,5}\.ts)", path)
     item = _movie_sessions.get(match[1]) if match else None
@@ -661,7 +685,12 @@ def movie_route(handler, method, path):
         if index*_SEG >= duration:
             return handler.send_json({"error":"Segment unavailable"}, 404)
         mime = "video/mp2t"
-        data = window.read(index)
+        try:
+            data = window.read(index)
+        except MovieError as exc:
+            if str(exc) == "conversion":
+                movie_index.observe(window.identity, "failed")
+            raise
     handler.send_response(200)
     handler.send_header("Content-Type", mime)
     handler.send_header("Content-Length", str(len(data)))
@@ -719,12 +748,17 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send_json({"code":"conversion"}, 422)
         if path == "/health":
-            return self.send_json({"ok": True, "movieApi": 4, "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieApi": 5, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:
             return self.send_json({"error": "Sign in to Marquee first"}, 401)
         try:
+            if path == "/movie-index" and method == "GET":
+                film = qs.get("id", [""])[0]
+                if re.fullmatch(r"tt[0-9]{5,12}", film):
+                    return self.send_json(movie_index.details(user, film, qs.get("strict") != ["0"]))
+                return self.send_json({"metas":movie_index.search(qs.get("q", [""])[0])})
             if path == "/catalog" and method == "GET":
                 kind = (qs.get("kind") or [""])[0]
                 value = (qs.get("q") or [""])[0].strip()
@@ -966,6 +1000,7 @@ def watchdog():
             log("daily restart"); os._exit(3)
 
 if __name__ == "__main__":
+    threading.Thread(target=movie_index.warm, daemon=True).start()
     threading.Thread(target=watchdog, daemon=True).start()
     log(f"Marquee music service on :{PORT}, jellyfin={JF or 'unset'}, lidarr={'on' if LIDARR else 'off'}, yt-dlp {yt_dlp.version.__version__}")
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
