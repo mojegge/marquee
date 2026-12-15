@@ -1105,6 +1105,8 @@ async function prepareMovie(movie,urls,signal){
   const data=await r.json().catch(()=>null);
   if(r.ok&&typeof data?.ticket==='string'&&/^[\w-]{43}$/.test(data.ticket)){
    movie.converted=true;
+   movie.selected=candidates[i];
+   movie.remaining=candidates.slice(i+1);
    return [location.origin+'/api/movie/'+data.ticket+'/index.m3u8'];
   }
   // Older servers used 502 for file failures. Some gateways replace that JSON with HTML.
@@ -1130,6 +1132,13 @@ function playDirect(movie,urls,index=0,position){
  vid.removeAttribute('crossorigin');
  $('#v-cc').style.display='none';
  const url=urls[index];
+ if(movie.converted){
+  session.release=()=>{
+   session.release=null;
+   fetch(url.replace(/index[.]m3u8$/,'stop'),{method:'POST',keepalive:true,redirect:'error',
+    headers:{'X-Emby-Token':auth.token}}).catch(()=>{});
+  };
+ }
  if(!index)movie.batchStart=Date.now();
  let deadline;
  // Some failed resolutions return a playable 30-second error video with HTTP 200.
@@ -1158,10 +1167,12 @@ function playDirect(movie,urls,index=0,position){
    const fresh=[...new Set(await addonStreams(manifest,movie.id,request.signal,movie))];
    if(V!==session)return;
    if(!fresh.length){session.reason='No matching video';return}
-   const tried=new Set(urls.slice(0,index+1));
+   const tried=new Set(movie.rejected||[]);
+   if(movie.selected)tried.add(movie.selected);
+   for(const url of urls.slice(0,index+1))tried.add(url);
    fresh.sort((a,b)=>Number(tried.has(a))-Number(tried.has(b)));
    const prepared=await prepareMovie(movie,fresh,request.signal);
-   if(V===session)playDirect(movie,prepared,0,position);
+   if(V===session){session.release?.();playDirect(movie,prepared,0,position)}
   }catch(err){session.reason=err instanceof PlaybackError?err.message:'Could not refresh playback'}
   finally{clearTimeout(timeout)}
  };
@@ -1173,6 +1184,19 @@ function playDirect(movie,urls,index=0,position){
   vid.pause();
   if(hlsObj){hlsObj.destroy();hlsObj=null}
   vid.removeAttribute('src');vid.load();
+  if(movie.converted&&movie.selected){
+   session.release?.();
+   (movie.rejected??=new Set()).add(movie.selected);
+   if(movie.remaining?.length&&movie.rejected.size<3&&session.retryTime===session.startSec){
+    const request=new AbortController();
+    session.cancelPreparation=()=>request.abort();
+    const timeout=setTimeout(session.cancelPreparation,45000);
+    prepareMovie(movie,movie.remaining,request.signal).then(prepared=>{
+     if(V===session&&!request.signal.aborted)playDirect(movie,prepared,0,session.retryTime);
+    }).catch(()=>vid.showRecovery()).finally(()=>clearTimeout(timeout));
+    return;
+   }
+  }
   // Limit waiting on slow links while allowing quick failures to reach later options.
   if(index+1<Math.min(urls.length,12)&&Date.now()-movie.batchStart<30000)
    playDirect(movie,urls,index+1,session.retryTime);
@@ -2119,7 +2143,7 @@ function openVideoUI(){
   recovery.onclick=async()=>{
    if(blocked){try{await vid.play()}catch{vid.showRecovery()}return}
    if(session.external){
-    recovery.disabled=true;recovery.textContent='Retrying…';
+    session.cancelPreparation?.();recovery.disabled=true;recovery.textContent='Retrying…';
     try{await session.retry()}finally{recovery.disabled=false;vid.showRecovery()}
     return;
    }
@@ -2201,6 +2225,7 @@ function extras(t,dur){
 }
 function vReport(stopped){const vid=$('#vp video');if(!V||!vid)return;if(V.external){if(!V.failed&&vid.readyState)S.set(V.key,vid.ended?0:vid.currentTime);return}api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:V.id,MediaSourceId:V.ms.Id,PlaySessionId:V.pb.PlaySessionId,PositionTicks:Math.floor(vTime(vid)*1e7),IsPaused:vid.paused,PlayMethod:V.method,AudioStreamIndex:V.curAudio,SubtitleStreamIndex:V.curSub}}).catch(()=>{})}
 function closeVideo(silent){
+ V?.cancelPreparation?.();V?.release?.();
  vReport(true);
  if(V?.method==='Transcode')api(`/Videos/ActiveEncodings?${qs({DeviceId:devId,PlaySessionId:V.pb.PlaySessionId})}`,{method:'DELETE'}).catch(()=>{});
  if(hlsObj){hlsObj.destroy();hlsObj=null}

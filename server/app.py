@@ -330,7 +330,7 @@ import math, secrets, subprocess, shutil
 _movie_sessions = {}
 _movie_slots = threading.BoundedSemaphore(2)
 _movie_lock = threading.Lock()
-_SEG = 8
+_SEG = 4
 
 class MovieError(Exception):
     """Only fixed public error codes may cross the playback API."""
@@ -386,7 +386,7 @@ class MovieReader(BaseHTTPRequestHandler):
         except Exception:
             self.close_connection = True
 
-def movie_process(url, args, timeout):
+def movie_process(url, args, timeout, pump=None):
     # Keep private links out of process arguments, stderr and access logs.
     with ThreadingHTTPServer(("127.0.0.1", 0), MovieReader) as reader:
         reader.secret = "/" + secrets.token_hex(24)
@@ -397,6 +397,8 @@ def movie_process(url, args, timeout):
                    "-format_whitelist", "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts"]
             local = "http://127.0.0.1:%d%s" % (reader.server_port, reader.secret)
             cmd.extend(local if arg == "INPUT" else arg for arg in args[1:])
+            if pump:
+                return pump(cmd)
             return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                   timeout=timeout, check=True).stdout
         finally:
@@ -424,13 +426,110 @@ def movie_probe(source, strict):
         raise MovieError("audio")
     return url, duration, tracks[0]["index"]
 
-def movie_segment(url, audio, start):
-    return movie_process(url, ["ffmpeg", "-nostdin", "-threads", "3", "-ss", str(start),
-        "-i", "INPUT", "-t", str(_SEG), "-map", "0:V:0", "-map", "0:"+str(audio),
-        "-vf", "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-        "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-        "-crf", "21", "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac", "-ac", "2",
-        "-b:a", "160k", "-output_ts_offset", str(start), "-muxdelay", "0", "-f", "mpegts", "pipe:1"], 40)
+# One encoder per active playback. Publish complete segments atomically and
+# keep a small sliding window so duplicate requests do not restart FFmpeg.
+import tempfile, signal
+from pathlib import Path
+
+_encoders = threading.BoundedSemaphore(2)
+
+class MovieWindow:
+    def __init__(self, media):
+        self.url, self.duration, self.audio = media
+        self.lock = threading.Lock()
+        self.worker = None
+        self.chunks = {}
+        self.last = 0
+        self.requested = 0
+
+    def read(self, index):
+        deadline = time.monotonic() + 48
+        while time.monotonic() < deadline:
+            with self.lock:
+                self.last = time.monotonic()
+                self.requested = index
+                if index in self.chunks:
+                    return self.chunks[index]
+                if self.worker and (index < self.first or index > self.next_index + 4):
+                    self.worker.set()  # Seek outside the current window.
+                elif not self.worker:
+                    if not _encoders.acquire(blocking=False):
+                        raise MovieError("busy")
+                    self.chunks.clear()
+                    self.first = self.next_index = index
+                    self.worker = threading.Event()
+                    threading.Thread(target=self.run, args=(index, self.worker), daemon=True).start()
+                worker = self.worker
+            time.sleep(0.1)
+            with self.lock:
+                if worker is not self.worker and not worker.is_set() and index not in self.chunks:
+                    raise MovieError("conversion")
+        raise MovieError("timeout")
+
+    def run(self, index, stop):
+        try:
+            with tempfile.TemporaryDirectory(prefix="mq-hls-") as temp:
+                args = ["ffmpeg", "-nostdin", "-threads", "3", "-ss", str(index*_SEG),
+                        "-readrate", "1.5", "-i", "INPUT", "-map", "0:V:0", "-map", "0:"+str(self.audio),
+                        "-vf", "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+                        "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                        "-profile:v", "main", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M",
+                        "-force_key_frames", "expr:gte(t,n_forced*%d)" % _SEG, "-flags", "+cgop",
+                        "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k",
+                        "-output_ts_offset", str(index*_SEG), "-f", "hls", "-hls_time", str(_SEG),
+                        "-start_number", str(index), "-hls_list_size", "4", "-hls_flags", "temp_file+independent_segments",
+                        "-hls_segment_filename", temp+"/%d.ts", temp+"/out.m3u8"]
+                def pump(cmd):
+                    with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+                        try:
+                            paused = False
+                            while not stop.is_set() and time.monotonic()-self.last < 24:
+                                # Bound read-ahead on a paused player and avoid outrunning playback.
+                                if self.next_index > self.requested + 4:
+                                    if not paused:
+                                        proc.send_signal(signal.SIGSTOP)
+                                        paused = True
+                                    stop.wait(0.1)
+                                    continue
+                                if paused:
+                                    proc.send_signal(signal.SIGCONT)
+                                    paused = False
+                                part = Path(temp, str(self.next_index)+".ts")
+                                done = proc.poll() is not None
+                                if part.exists():
+                                    data = part.read_bytes()
+                                    part.unlink()
+                                    if not data:
+                                        break
+                                    with self.lock:
+                                        self.chunks[self.next_index] = data
+                                        self.next_index += 1
+                                        if len(self.chunks) > 8:
+                                            del self.chunks[next(iter(self.chunks))]
+                                        self.first = max(index, self.next_index-8)
+                                elif done:
+                                    break
+                                else:
+                                    stop.wait(0.1)
+                        finally:
+                            if proc.poll() is None:
+                                proc.kill()
+                movie_process(self.url, args, 0, pump)
+        except Exception:
+            pass  # Do not log private playback URLs.
+        finally:
+            with self.lock:
+                self.worker = None
+                _encoders.release()
+            # Release buffered data after playback has stopped.
+            while True:
+                time.sleep(30)
+                with self.lock:
+                    if self.worker:
+                        break
+                    if time.monotonic()-self.last >= 30:
+                        self.chunks.clear()
+                        break
 
 def movie_route(handler, method, path):
     now = time.monotonic()
@@ -438,6 +537,18 @@ def movie_route(handler, method, path):
         for k in list(_movie_sessions):
             if _movie_sessions[k][0] < now:
                 del _movie_sessions[k]
+    stop = re.fullmatch(r"/movie/([\w-]{43})/stop", path)
+    if stop and method == "POST":
+        with _movie_lock:
+            item = _movie_sessions.get(stop[1])
+            if item and item[1] == handler.headers.get("X-Emby-Token"):
+                del _movie_sessions[stop[1]]
+                window = item[2]
+                with window.lock:
+                    if window.worker:
+                        window.worker.set()
+                    window.chunks.clear()
+        return handler.send_json({"ok": True})
     if path == "/movie" and method == "POST":
         token = handler.headers.get("X-Emby-Token")
         if not check_token(token):
@@ -462,14 +573,15 @@ def movie_route(handler, method, path):
         with _movie_lock:
             if len(_movie_sessions) >= 64:
                 return handler.send_json({"error":"Server busy"}, 503)
-            _movie_sessions[key] = (now+14400, token, media)
+            _movie_sessions[key] = (now+14400, token, MovieWindow(media))
         return handler.send_json({"ticket":key})
     match = re.fullmatch(r"/movie/([\w-]{43})/(index\.m3u8|[0-9]{1,5}\.ts)", path)
     item = _movie_sessions.get(match[1]) if match else None
     # Opaque per-movie capability for native HLS, recheck the issuing login.
     if method not in ("GET", "HEAD") or not item or not check_token(item[1]):
         return handler.send_json({"error":"Expired playback"}, 403)
-    url, duration, audio = item[2]
+    window = item[2]
+    duration = window.duration
     if match[2] == "index.m3u8":
         mime = "application/vnd.apple.mpegurl"
         lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-PLAYLIST-TYPE:VOD",
@@ -478,16 +590,11 @@ def movie_route(handler, method, path):
             lines.extend(["#EXTINF:%.3f," % min(_SEG,duration-i*_SEG), "%d.ts" % i])
         data = ("\n".join(lines)+"\n#EXT-X-ENDLIST\n").encode()
     else:
-        start = int(match[2][:-3])*_SEG
-        if start >= duration or not _movie_slots.acquire(timeout=5):
-            return handler.send_json({"error":"Segment unavailable"}, 503)
-        try:
-            mime = "video/mp2t"
-            data = movie_segment(url, audio, start)
-            if not data:
-                raise ValueError()
-        finally:
-            _movie_slots.release()
+        index = int(match[2][:-3])
+        if index*_SEG >= duration:
+            return handler.send_json({"error":"Segment unavailable"}, 404)
+        mime = "video/mp2t"
+        data = window.read(index)
     handler.send_response(200)
     handler.send_header("Content-Type", mime)
     handler.send_header("Content-Length", str(len(data)))
@@ -545,7 +652,7 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send_json({"code":"conversion"}, 422)
         if path == "/health":
-            return self.send_json({"ok": True, "movieApi": 3, "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieApi": 4, "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:
