@@ -1571,9 +1571,13 @@ async function wrappedPage(){
  const plays=S_.reduce((a,s)=>a+s.UserData.PlayCount,0);
  const mins=Math.round(S_.reduce((a,s)=>a+s.UserData.PlayCount*(s.RunTimeTicks||0)/6e8,0));
  const add=(m,k,v,extra)=>{if(!k)return;const e=m.get(k)||{n:0,mins:0,...extra};e.n+=v.n;e.mins+=v.mins;m.set(k,e)};
+ // Old names that count as the same artist (JuiceTheKidd was Juice WRLD's early name).
+ const ALIASES={juicethekidd:'Juice WRLD'};
+ const byName={};for(const x of S_)for(const ar of (x.ArtistItems||x.AlbumArtists||[]))byName[norm(ar.Name)]=byName[norm(ar.Name)]||ar;
+ const artistAlias=ar=>{const to=ALIASES[norm(ar.Name)];return to?(byName[norm(to)]||{Id:'alias-'+norm(to),Name:to}):ar};
  const arts=new Map,albs=new Map,gens=new Map;
  for(const s of S_){const pc=s.UserData.PlayCount,m=pc*(s.RunTimeTicks||0)/6e8;
-  const a=s.ArtistItems?.[0]||(s.AlbumArtists?.[0]);if(a)add(arts,a.Id,{n:pc,mins:m},{name:a.Name,id:a.Id});
+  let a=s.ArtistItems?.[0]||(s.AlbumArtists?.[0]);if(a)a=artistAlias(a);if(a)add(arts,a.Id,{n:pc,mins:m},{name:a.Name,id:a.Id});
   if(s.AlbumId)add(albs,s.AlbumId,{n:pc,mins:m},{name:s.Album,id:s.AlbumId,artist:s.AlbumArtist,tag:s.AlbumPrimaryImageTag});
   for(const g of s.Genres||[])add(gens,g,{n:pc,mins:m},{name:g})}
  const top=(m,k=10)=>[...m.values()].sort((a,b)=>b.n-a.n).slice(0,k);
