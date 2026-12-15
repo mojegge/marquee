@@ -559,6 +559,10 @@ async function musicPage(libId){
   if(!start)g.outerHTML='<div class="empty">Nothing here yet.</div>';
  }
  await load();
+ if(musicTab==='playlists'&&MUSIC_API)mapi('/imports').then(r=>{
+  const g=$('#mbody');if(!g||musicTab!=='playlists'||!r.imports?.length)return;
+  g.insertAdjacentHTML('afterbegin',`<h2>From Spotify</h2><div class="recordShelf">${r.imports.map(x=>`<a href="#/import/${esc(x.id)}">${x.image?`<img loading="lazy" class="album" src="${esc(x.image)}" alt="">`:'<img class="album" alt="">'}<b>${esc(x.name)}</b><small>${x.count} songs</small></a>`).join('')}</div><h2>On your NAS</h2>`);
+ }).catch(()=>{});
  const io=new IntersectionObserver(es=>{if(es[0].isIntersecting)load()},{rootMargin:'800px'});if($('#more'))io.observe($('#more'));
 }
 function dedupeAlbums(tracks){const seen=new Set,out=[];for(const t of tracks||[]){if(!t.AlbumId||seen.has(t.AlbumId))continue;seen.add(t.AlbumId);out.push({Id:t.AlbumId,Name:t.Album,Type:'MusicAlbum',AlbumArtist:t.AlbumArtist,ImageTags:t.AlbumPrimaryImageTag?{Primary:t.AlbumPrimaryImageTag}:{}})}return out}
@@ -1447,36 +1451,51 @@ async function searchPage(){
 }
 
 /* import a Spotify playlist */
-async function importPage(){
+// Imports are saved on the NAS per person (Music › Playlists › From Spotify). Songs in the library also go
+// into a real Jellyfin playlist, which catches up each time the saved import is opened again.
+async function importPage(savedId){
  setNav('music');
  const page=main();
- page.innerHTML=`<div class="page records"><a href="#/music">‹ Music</a><h1>Import from Spotify</h1>
+ page.innerHTML=`<div class="page records"><a href="#/music">‹ Music</a>${savedId?'':`<h1>Import from Spotify</h1>
  <p style="color:var(--dim)">Paste a link to a public Spotify playlist or album (Share › Copy link). Songs you already have play from your library, the rest play from YouTube straight away, and you can add them to your NAS.</p>
- <form id="spForm" style="display:flex;gap:8px;max-width:640px"><input class="search" id="spUrl" placeholder="https://open.spotify.com/playlist/…" autocomplete="off" style="flex:1;margin:0" value="${esc(S.get('spimpUrl',''))}"><button class="btn acc">Import</button></form><div id="spRes"></div></div>`;
- const form=$('#spForm'),res=$('#spRes');
- form.onsubmit=async e=>{
-  e.preventDefault();const url=$('#spUrl').value.trim();if(!url)return;S.set('spimpUrl',url);
-  res.innerHTML='<div class="loader"><i></i></div><p style="text-align:center;color:var(--dim)">Reading the playlist and finding each song…</p>';
-  let pl;
-  try{pl=await mapi('/import/spotify',{method:'POST',body:JSON.stringify({url})})}
-  catch(err){res.innerHTML=`<div class="empty">${esc(err.message)}</div>`;return}
-  if(!$('#spRes'))return;
+ <form id="spForm" style="display:flex;gap:8px;max-width:640px"><input class="search" id="spUrl" placeholder="https://open.spotify.com/playlist/…" autocomplete="off" style="flex:1;margin:0" value="${esc(S.get('spimpUrl',''))}"><button class="btn acc">Import</button></form>`}<div id="spRes">${savedId?'<div class="loader"><i></i></div>':''}</div></div>`;
+ const res=$('#spRes');
+ async function fresh(url){return mapi('/import/spotify',{method:'POST',body:JSON.stringify({url})})}
+ async function syncJellyfin(pl,songs){
+  const want=songs.filter(x=>!x.yt).map(x=>x.Id);if(!want.length)return pl.jf||'';
+  let id=pl.jf||S.get('spimp:'+pl.id,'');
+  if(id){
+   const cur=await api(`/Playlists/${id}/Items?${qs({userId:U()})}`).catch(()=>null);
+   if(!cur)id='';
+   else{const have=new Set((cur.Items||[]).map(x=>x.Id));const add=want.filter(x=>!have.has(x));
+    if(add.length)await api(`/Playlists/${id}/Items?${qs({ids:add.join(','),userId:U()})}`,{method:'POST'})}
+  }
+  if(!id){const r=await api('/Playlists',{method:'POST',body:{Name:pl.name,Ids:want,UserId:U(),MediaType:'Audio'}});id=r.Id}
+  S.set('spimp:'+pl.id,id);return id;
+ }
+ async function save(pl,songs){
+  pl.jf=await syncJellyfin(pl,songs).catch(()=>pl.jf||'');
+  await mapi('/imports/'+pl.id,{method:'PUT',body:JSON.stringify(pl)});
+  pl.saved=true;
+ }
+ async function show(pl){
   const ids=pl.tracks.filter(t=>t.lib).map(t=>t.lib),byId={};
   for(let i=0;i<ids.length;i+=100){const r=await api(`/Items?${qs({userId:U(),Ids:ids.slice(i,i+100).join(','),Fields:'MediaSources'})}`).catch(()=>({Items:[]}));for(const it of r.Items||[])byId[it.Id]=it}
+  if(!res.isConnected)return null;
   const songs=[],missing=[];
   for(const t of pl.tracks){
    if(t.lib&&byId[t.lib])songs.push(byId[t.lib]);
    else if(t.yt)songs.push(ytTrack(t.yt));
    else missing.push(t);
   }
-  const ytSongs=songs.filter(x=>x.yt&&!(addJobs[x.yt.videoId]?.state==='done'));
-  const c=pl.counts,saved=S.get('spimp:'+pl.id,'');
-  res.innerHTML=`<div class="recordHead">${pl.image?`<img class="album" src="${esc(pl.image)}" alt="">`:''}<div><small>Spotify ${pl.kind}</small><h1>${esc(pl.name)}</h1><div>${c.library} from your library · ${c.youtube} from YouTube${c.notFound?` · ${c.notFound} not found`:''}</div>${pl.maybeMore?'<div style="color:var(--dim)">Spotify only shares the first 100 songs of a long playlist.</div>':''}</div></div>
-  ${songs.length?`<div class="btns"><button class="btn acc" id="spPlay">Play</button><button class="btn" id="spShuffle">Shuffle</button>${c.library?`<button class="btn" id="spSave">${saved?'Update playlist':'Save as playlist'}</button>`:''}${ytSongs.length?`<button class="btn" id="spAdd">Add ${ytSongs.length} to NAS</button>`:''}</div>`:''}
+  const ytSongs=songs.filter(x=>x.yt&&addJobs[x.yt.videoId]?.state!=='done');
+  const nLib=songs.filter(x=>!x.yt).length,nYt=songs.length-nLib;
+  res.innerHTML=`<div class="recordHead">${pl.image?`<img class="album" src="${esc(pl.image)}" alt="">`:''}<div><small>${pl.saved?'Saved from Spotify':'Spotify '+esc(pl.kind)}</small><h1>${esc(pl.name)}</h1><div>${nLib} from your library · ${nYt} from YouTube${missing.length?` · ${missing.length} not found`:''}</div>${pl.maybeMore?'<div style="color:var(--dim)">Spotify only shares the first 100 songs of a long playlist.</div>':''}</div></div>
+  ${songs.length?`<div class="btns"><button class="btn acc" id="spPlay">Play</button><button class="btn" id="spShuffle">Shuffle</button>${pl.saved?`<button class="btn" id="spDel">Remove</button>`:`<button class="btn" id="spSave">Save as playlist</button>`}${ytSongs.length?`<button class="btn" id="spAdd">Add ${ytSongs.length} to NAS</button>`:''}</div>`:''}
   <div class="tracks withart" id="spTracks">${songs.map((t,i)=>trackRow(t,i,true)).join('')}</div>
   ${missing.length?`<h2>Not found</h2><div style="color:var(--dim);display:grid;gap:10px">${missing.map(t=>`<div><b style="color:var(--ink);font-weight:500">${esc(t.title)}</b><br><small>${esc(t.artists.join(', '))}</small></div>`).join('')}</div>`:''}
-  ${ytSongs.length&&c.library?'<p style="color:var(--dim)">Once the YouTube songs are on your NAS (about a minute each), import the link again and tap Update playlist to add them.</p>':''}`;
-  if(!songs.length)return;
+  ${pl.saved&&nYt?'<p style="color:var(--dim)">Songs you add to your NAS move into the Jellyfin playlist the next time you open this.</p>':''}`;
+  if(!songs.length)return songs;
   bindTracks($('#spTracks'),songs);
   songs.slice(0,2).forEach(x=>x.yt&&prepareYt(x.yt.videoId));
   $('#spPlay').onclick=()=>playTracks(songs);
@@ -1487,21 +1506,41 @@ async function importPage(){
    b.textContent='Adding to NAS';
   };
   if($('#spSave'))$('#spSave').onclick=async()=>{
-   const b=$('#spSave');b.disabled=true;
-   const want=songs.filter(x=>!x.yt).map(x=>x.Id);
-   try{
-    let id=S.get('spimp:'+pl.id,'');
-    if(id){
-     const cur=await api(`/Playlists/${id}/Items?${qs({userId:U()})}`).catch(()=>null);
-     if(!cur)id='';
-     else{const have=new Set((cur.Items||[]).map(x=>x.Id));const add=want.filter(x=>!have.has(x));
-      if(add.length)await api(`/Playlists/${id}/Items?${qs({ids:add.join(','),userId:U()})}`,{method:'POST'});
-      toast(add.length?`Added ${add.length} songs to "${pl.name}"`:'Playlist is up to date')}
-    }
-    if(!id){const r=await api('/Playlists',{method:'POST',body:{Name:pl.name,Ids:want,UserId:U(),MediaType:'Audio'}});id=r.Id;S.set('spimp:'+pl.id,id);toast(`Saved "${pl.name}" to your playlists`)}
-    b.textContent='Open playlist';b.disabled=false;b.onclick=()=>{location.hash='#/item/'+id};
-   }catch(err){toast('Could not save: '+err.message);b.disabled=false}
+   const b=$('#spSave');b.disabled=true;b.textContent='Saving…';
+   try{await save(pl,songs);toast(`Saved "${pl.name}". It's in Music › Playlists.`);b.textContent='Saved'}
+   catch(err){toast('Could not save: '+err.message);b.disabled=false;b.textContent='Save as playlist'}
   };
+  if($('#spDel'))$('#spDel').onclick=async()=>{
+   if(!confirm(`Remove "${pl.name}" from your Marquee playlists? The Jellyfin playlist stays.`))return;
+   await mapi('/imports/'+pl.id,{method:'DELETE'}).catch(()=>{});toast('Removed');location.hash='#/music';
+  };
+  return songs;
+ }
+ if(savedId){
+  let pl;
+  try{pl=await mapi('/imports/'+savedId);pl.saved=true}catch(err){res.innerHTML=`<div class="empty">${esc(err.message)}</div>`;return}
+  await show(pl);
+  // catch up with Spotify and the library in the background, then keep the saved copy and the Jellyfin playlist in step
+  if(pl.url)fresh(pl.url).then(async np=>{
+   if(!res.isConnected||location.hash!=='#/import/'+savedId)return;
+   Object.assign(np,{saved:true,jf:pl.jf,url:pl.url});
+   const songs=await show(np);if(songs)await save(np,songs);
+  }).catch(()=>{});
+  return;
+ }
+ const form=$('#spForm');
+ form.onsubmit=async e=>{
+  e.preventDefault();const url=$('#spUrl').value.trim();if(!url)return;S.set('spimpUrl',url);
+  res.innerHTML='<div class="loader"><i></i></div><p style="text-align:center;color:var(--dim)">Reading the playlist and finding each song…</p>';
+  let pl;
+  try{pl=await fresh(url)}
+  catch(err){res.innerHTML=`<div class="empty">${esc(err.message)}</div>`;return}
+  pl.url=url;
+  // already saved? keep it saved and up to date
+  const prev=await mapi('/imports/'+pl.id).catch(()=>null);
+  if(prev){pl.saved=true;pl.jf=prev.jf}
+  const songs=await show(pl);
+  if(prev&&songs)save(pl,songs).catch(()=>{});
  };
  if(+S.get('spimpAuto',0)&&$('#spUrl').value){S.set('spimpAuto',0);form.requestSubmit()}
 }
@@ -2632,7 +2671,7 @@ async function route(){
   else if(p==='search')await searchPage();
   else if(p==='settings')settingsPage();
   else if(p==='wrapped')await wrappedPage();
-  else if(p==='import')await importPage();
+  else if(p==='import')await importPage(a);
   else await homePage();
  }catch(e){if(auth?.token)main().innerHTML=`<div class="page"><div class="empty">Something went wrong: ${esc(e.message)}<br><br><button class="btn" onclick="route()">Try again</button></div></div>`}
  renderMini();

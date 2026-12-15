@@ -35,6 +35,7 @@ def _code_stamp():
     return out
 CODE_STAMP = _code_stamp()
 WRAPPED_DIR = os.environ.get("WRAPPED_DIR", "/app/data/wrapped")
+IMPORTS_DIR = os.environ.get("IMPORTS_DIR", "/app/data/imports")
 
 ytm = YTMusic()
 _lock = threading.Lock()
@@ -689,7 +690,7 @@ class H(BaseHTTPRequestHandler):
     def cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Emby-Token, Range")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.send_header("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
 
     def token(self, qs):
@@ -756,6 +757,9 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)}, 422)
                 except urllib.error.HTTPError as e:
                     return self.send_json({"error": "Spotify said no (%s). Is the playlist public?" % e.code}, 422)
+            m = re.fullmatch(r"/imports(?:/([A-Za-z0-9]{1,40}))?", path)
+            if m:
+                return self.imports(m.group(1), method, user)
             if path == "/mixdemo" and method == "GET":
                 a, b = (qs.get("from") or [""])[0], (qs.get("to") or [""])[0]
                 if not (re.fullmatch(r"(?:yt:)?[\w-]+", a) and re.fullmatch(r"(?:yt:)?[\w-]+", b)):
@@ -833,6 +837,47 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out.stdout)
 
+    def imports(self, iid, method, user):
+        """Spotify imports a person saved (their own list, kept on the NAS)."""
+        uid = re.sub(r"[^0-9a-fA-F]", "", user.get("Id", ""))
+        if not uid:
+            return self.send_json({"error": "no user"}, 400)
+        d = os.path.join(IMPORTS_DIR, uid)
+        os.makedirs(d, exist_ok=True)
+        if not iid:
+            out = []
+            for f in sorted(os.listdir(d), key=lambda f: -os.path.getmtime(os.path.join(d, f))):
+                try:
+                    with open(os.path.join(d, f)) as fh:
+                        pl = json.load(fh)
+                    out.append({"id": pl.get("id"), "name": pl.get("name"), "image": pl.get("image"),
+                                "count": len(pl.get("tracks") or []), "kind": pl.get("kind")})
+                except Exception:
+                    pass
+            return self.send_json({"imports": out})
+        f = os.path.join(d, iid + ".json")
+        if method == "GET":
+            if not os.path.exists(f):
+                return self.send_json({"error": "not saved"}, 404)
+            with open(f) as fh:
+                return self.send_json(json.load(fh))
+        if method in ("PUT", "POST"):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 2_000_000:
+                return self.send_json({"error": "too big"}, 413)
+            pl = json.loads(self.rfile.read(n) or b"{}")
+            pl["id"] = iid
+            pl["savedAt"] = time.time()
+            with open(f + ".tmp", "w") as fh:
+                json.dump(pl, fh)
+            os.replace(f + ".tmp", f)
+            return self.send_json({"ok": True})
+        if method == "DELETE":
+            if os.path.exists(f):
+                os.remove(f)
+            return self.send_json({"ok": True})
+        return self.send_json({"error": "bad method"}, 405)
+
     def wrapped(self, year, method, user):
         """A person's Wrapped is saved the first time it's made and never changes after."""
         uid = re.sub(r"[^0-9a-fA-F]", "", user.get("Id", ""))
@@ -905,6 +950,7 @@ class H(BaseHTTPRequestHandler):
     def do_HEAD(self): self.route("HEAD")
     def do_POST(self): self.route("POST")
     def do_PUT(self): self.route("PUT")
+    def do_DELETE(self): self.route("DELETE")
 
 def watchdog():
     """Exit (so the container restarts) when this file changes, and once a day to pick up a fresh yt-dlp."""

@@ -34,7 +34,11 @@ needed, and none should be added to this public repo.
   page (no Spotify keys, up to ~100 songs), matches each song to the Jellyfin
   library, else YouTube Music. The app plays the mix, saves library matches as a
   Jellyfin playlist (and updates it on re-import), and "Add N to NAS" queues the
-  rest (server runs two adds at a time).
+  rest (server runs two adds at a time). "Save as playlist" always works: the
+  import is kept per user on the NAS (`GET/PUT/DELETE /api/imports/<id>`,
+  shown under Music › Playlists › From Spotify, YouTube songs included) and the
+  library songs go into a Jellyfin playlist, which catches up with newly added
+  songs every time the saved import is opened.
 
 ## Commit credit
 The owner likes seeing which AI made each change. End every commit message
