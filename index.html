@@ -292,6 +292,9 @@ button.route.active{color:var(--acc)!important}
  .recordShelf img,.moreTrack,.queueMenu button,.btn{transition:transform .16s ease,background-color .16s ease}
  .recordShelf a:active img,.moreTrack:active,.queueMenu button:active,.btn:active{transform:scale(.96)}
 }
+[data-download-status][hidden]{display:none!important}
+#dlProgress{position:fixed;top:calc(10px + var(--safe-t));right:14px;background:var(--panel2);z-index:50;box-shadow:0 3px 16px #0008}
+#np-device{flex:none}
 </style>
 </head>
 <body>
@@ -371,6 +374,9 @@ const U=()=>auth.userId;
 const FIELDS='PrimaryImageAspectRatio,Overview,Genres,ProductionYear,OfficialRating,CommunityRating,CriticRating,RunTimeTicks,ChildCount,RecursiveItemCount,Taglines,DateCreated';
 function img(it,type='Primary',w=400){
  if(!it)return'';
+ const local=savedSongs.get(it.Id);
+ if(local?.art&&type==='Primary')return savedUrl(local,true);
+ if(local&&(!navigator.onLine||localMode))return new URL('icon-192.png',location.href).href;
  if(it.yt)return type==='Primary'||type==='Thumb'?it.yt.thumb:'';
  let id=it.Id,tag=it.ImageTags?.[type];
  if(type==='Backdrop'){tag=it.BackdropImageTags?.[0];if(!tag&&it.ParentBackdropImageTags?.length){id=it.ParentBackdropItemId;tag=it.ParentBackdropImageTags[0]}}
@@ -401,7 +407,7 @@ let views=[];let libs={};
 function shell(){
  const nav=[['home','Home','home'],['movies','Movies','movie'],['shows','Shows','tv'],['music','Music','music'],['search','Search','search']];
  app.innerHTML=`<aside id="side"><div class="logo"><i></i>Marquee</div>${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}<a class="nav" href="#/wrapped" data-n="wrapped">${ic('star')}Wrapped</a><div class="grow"></div><a class="nav" href="#/settings" data-n="settings">${ic('gear')}Settings</a></aside>
- <main id="main"></main><nav id="tabs">${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}</nav><div id="miniwrap"></div>`;
+ <button id="dlProgress" class="chip" data-download-status hidden></button><main id="main"></main><nav id="tabs">${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}</nav><div id="miniwrap"></div>`;
 }
 function setNav(n){$$('.nav').forEach(a=>a.classList.toggle('on',a.dataset.n===n))}
 const main=()=>$('#main');
@@ -499,9 +505,9 @@ async function libPage(kind,libId){
 let musicTab='albums';
 async function musicPage(libId){
  setNav('music');
- const ml=libs.music;if(!libId){if(!ml?.length){main().innerHTML='<div class="page"><h1>Music</h1><div class="empty">No music library found.</div></div>';return}libId=ml[0].Id}
+ const ml=libs.music;if(!libId){if(!ml?.length){main().innerHTML='<div class="page"><h1>Music</h1><a class="chip" href="#/downloads">Downloaded</a><div class="empty">No music library found.</div></div>';return}libId=ml[0].Id}
  const tabs=[['home','Listen now'],['albums','Albums'],['artists','Artists'],['songs','Songs'],['playlists','Playlists'],['favs','Favourites']];
- main().innerHTML=`<div class="page"><h1>Music</h1><div class="bar">${tabs.map(([k,t])=>`<button class="chip ${k===musicTab?'on':''}" data-mt="${k}">${t}</button>`).join('')}<a class="chip" href="#/wrapped">${ic('star','width=14 height=14 style="vertical-align:-2px"')} Wrapped</a><button class="chip" id="shuf">${ic('shuffle','width=14 height=14 style="vertical-align:-2px"')} Shuffle all</button></div><div id="mbody"><div class="loader"><i></i></div></div></div>`;
+ main().innerHTML=`<div class="page"><h1>Music</h1><div class="bar"><a class="chip" href="#/downloads">Downloaded</a>${tabs.map(([k,t])=>`<button class="chip ${k===musicTab?'on':''}" data-mt="${k}">${t}</button>`).join('')}<a class="chip" href="#/wrapped">${ic('star','width=14 height=14 style="vertical-align:-2px"')} Wrapped</a><button class="chip" id="shuf">${ic('shuffle','width=14 height=14 style="vertical-align:-2px"')} Shuffle all</button></div><div id="mbody"><div class="loader"><i></i></div></div></div>`;
  $$('[data-mt]').forEach(b=>b.onclick=()=>{musicTab=b.dataset.mt;musicPage(libId)});
  $('#shuf').onclick=async()=>{const r=await api(`/Items?${qs({userId:U(),ParentId:libId,IncludeItemTypes:'Audio',Recursive:true,SortBy:'Random',Limit:200,Fields:'MediaSources'})}`);playTracks(r.Items,0)};
  const body=$('#mbody');
@@ -539,11 +545,213 @@ async function musicPage(libId){
  const io=new IntersectionObserver(es=>{if(es[0].isIntersecting)load()},{rootMargin:'800px'});if($('#more'))io.observe($('#more'));
 }
 function dedupeAlbums(tracks){const seen=new Set,out=[];for(const t of tracks||[]){if(!t.AlbumId||seen.has(t.AlbumId))continue;seen.add(t.AlbumId);out.push({Id:t.AlbumId,Name:t.Album,Type:'MusicAlbum',AlbumArtist:t.AlbumArtist,ImageTags:t.AlbumPrimaryImageTag?{Primary:t.AlbumPrimaryImageTag}:{}})}return out}
-function queueMenu(items,title,index=-1){
+// Offline music. Never persist signed stream URLs or Jellyfin credentials in track records.
+const savedSongs=new Map(),savedSets=new Map();
+let musicDB,downloadJob,offlineShell=false,localMode=false;
+const workerReady='serviceWorker' in navigator
+ ? navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>offlineShell=true).catch(()=>false)
+ :Promise.resolve(false);
+function dbRead(db,store){
+ return new Promise((ok,no)=>{
+  const req=db.transaction(store).objectStore(store).getAll();
+  req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error);
+ });
+}
+function dbWrite(db,store,key,value){
+ return new Promise((ok,no)=>{
+  const tx=db.transaction(store,'readwrite'),os=tx.objectStore(store);
+  tx.oncomplete=()=>ok();tx.onabort=()=>no(tx.error);
+  if(value)os.put(value,key);else os.delete(key);
+ });
+}
+function releaseDownloads(){
+ downloadJob?.controller.abort();downloadJob=null;
+ musicDB?.close();musicDB=null;
+ for(const row of savedSongs.values()){
+  if(row.url)URL.revokeObjectURL(row.url);
+  if(row.cover)URL.revokeObjectURL(row.cover);
+ }
+ savedSongs.clear();savedSets.clear();
+}
+async function openDownloads(){
+ releaseDownloads();
+ if(!window.indexedDB)return;
+ const account=auth;
+ const db=await new Promise((ok,no)=>{
+  const req=indexedDB.open('marquee-music-'+JSON.stringify([account.servers?.[0],account.userId]),1);
+  req.onupgradeneeded=()=>{for(const name of ['songs','sets'])req.result.createObjectStore(name)};
+  req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error);
+ });
+ const [songs,sets]=await Promise.all([dbRead(db,'songs'),dbRead(db,'sets')]);
+ if(account!==auth){db.close();return}
+ musicDB=db;
+ for(const row of songs)savedSongs.set(row.track.Id,row);
+ for(const set of sets)savedSets.set(set.id,set);
+}
+function savedUrl(row,art=false){
+ if(art)return row.cover||(row.cover=URL.createObjectURL(row.art));
+ return row.url||(row.url=URL.createObjectURL(row.blob));
+}
+function offlineMetadata(t){
+ const {Id,Name,Album,Artists,AlbumArtist,RunTimeTicks,IndexNumber}=t;
+ return {Id,Name,Album,Artists,AlbumArtist,RunTimeTicks,IndexNumber,Type:'Audio',
+  yt:t.yt?{videoId:t.yt.videoId,artists:Artists||[],album:Album||'',thumb:''}:undefined};
+}
+async function fetchSong(t,signal){
+ const urls=t.yt?[audioUrl(t,0)]:[audioUrl(t,+S.get('mq','0')?1:0),audioUrl(t,2)];
+ for(const url of urls){
+  try{
+   const res=await fetch(url,{signal,cache:'no-store',referrerPolicy:'no-referrer'});
+   const type=(res.headers.get('content-type')||'').split(';')[0].toLowerCase();
+   if(res.status!==200||!(/^(audio\/|video\/(mp4|webm)|application\/octet-stream)/.test(type))||type.includes('mpegurl'))continue;
+   if(type.startsWith('audio/')&&!audio.canPlayType(type)&&!['audio/mp3','audio/x-m4a'].includes(type))continue;
+   const blob=await res.blob();
+   if(blob.size)return blob;
+  }catch(e){if(signal.aborted)throw e}
+ }
+ throw Error('No compatible audio file');
+}
+function downloadStatus(){
+ const job=downloadJob;
+ for(const el of $$('[data-download-status]')){
+  el.hidden=!job;
+  if(job)el.textContent='Saving '+(job.done+1)+' of '+job.total+' · Cancel';
+ }
+}
+async function downloadSongs(items,title,setId){
+ if(!musicDB){toast('Device storage unavailable. Check browser permissions.');return}
+ if(downloadJob){toast('A download is running. See Downloaded.');return}
+ if(!items.length)return;
+ if(!navigator.onLine){toast('Connect to the internet to download music.');return}
+ const db=musicDB,controller=new AbortController(),signal=controller.signal;
+ const job=downloadJob={controller,total:items.length,done:0};
+ navigator.storage?.persist?.().catch(()=>{});
+ let failed=0;
+ toast(items.length>1?'Downloading to this device…':'Saving to this device…');
+ try{
+  for(const t of items){
+   if(signal.aborted)break;
+   downloadStatus();
+   if(!savedSongs.has(t.Id)){
+    try{
+     const blob=await fetchSong(t,signal);
+     let art=null;
+     try{
+      const image=img(t,'Primary',400);
+      if(image){
+       const res=await fetch(image,{signal,referrerPolicy:'no-referrer'});
+       if(res.ok&&res.headers.get('content-type')?.startsWith('image/'))art=await res.blob();
+      }
+     }catch{}
+     if(signal.aborted)break;
+     const row={track:offlineMetadata(t),blob,art,individual:!setId,when:Date.now()};
+     await dbWrite(db,'songs',t.Id,row);
+     if(db!==musicDB)return;
+     savedSongs.set(t.Id,row);
+    }catch(e){
+     if(signal.aborted)break;
+     if(e.name==='QuotaExceededError')throw e;
+     failed++;
+    }
+   }
+   job.done++;
+  }
+  if(db!==musicDB)return;
+  if(setId&&!signal.aborted){
+   const set={id:setId,title,ids:items.map(t=>t.Id)};
+   if(set.ids.some(id=>savedSongs.has(id))){
+    await dbWrite(db,'sets',setId,set);
+    if(db===musicDB)savedSets.set(setId,set);
+   }
+  }
+  toast(signal.aborted?'Download stopped':failed?failed+' of '+items.length+' songs could not be saved':offlineShell?'Saved for offline playback':'Saved on device. Offline launch not ready yet.');
+ }catch(e){toast(e.name==='QuotaExceededError'?'Storage full. Remove downloads to free space.':'Could not save to device.')}
+ finally{
+  if(downloadJob===job){
+   downloadJob=null;downloadStatus();
+   if(location.hash.startsWith('#/downloads'))downloadsPage();
+   if(npOpen)renderNP();
+  }
+ }
+}
+async function removeCollection(set){
+ if(downloadJob){toast('Wait for the current download to finish.');return}
+ const db=musicDB;
+ const other=new Set([...savedSets.values()].filter(x=>x.id!==set.id).flatMap(x=>x.ids));
+ const ids=[...new Set(set.ids)].filter(id=>savedSongs.has(id)&&!other.has(id)&&!savedSongs.get(id).individual);
+ if(!confirm('Remove “'+set.title+'” and '+ids.length+' songs from this device? Songs saved separately or in other collections will stay.'))return;
+ try{
+  await new Promise((ok,no)=>{
+   const tx=db.transaction(['songs','sets'],'readwrite');
+   tx.oncomplete=ok;tx.onabort=()=>no(tx.error);
+   tx.objectStore('sets').delete(set.id);
+   for(const id of ids)tx.objectStore('songs').delete(id);
+  });
+  if(db!==musicDB)return;
+  savedSets.delete(set.id);
+  for(const id of ids)forgetSong(id);
+  location.hash='#/downloads';
+  toast('Collection removed from this device');
+ }catch{toast('Could not remove collection')}
+}
+function forgetSong(id){
+ const row=savedSongs.get(id);
+ savedSongs.delete(id);
+ if(row.url){
+  const active=decks.find(d=>d.src===row.url);
+  if(active)active.addEventListener('emptied',()=>URL.revokeObjectURL(row.url),{once:true});
+  else URL.revokeObjectURL(row.url);
+ }
+ if(row.cover)URL.revokeObjectURL(row.cover);
+}
+async function removeSaved(t){
+ const db=musicDB,row=savedSongs.get(t.Id);
+ if(!row||!db)return;
+ if(downloadJob){toast('Wait for the current download to finish.');return}
+ try{
+  await dbWrite(db,'songs',t.Id,null);
+  if(db!==musicDB)return;
+  forgetSong(t.Id);
+  if(location.hash.startsWith('#/downloads')||localMode)downloadsPage();
+  if(npOpen)renderNP();
+  toast('Removed from this device');
+ }catch{toast('Could not remove download')}
+}
+function downloadsPage(){
+ setNav('music');
+ const all=[...savedSongs.values()].sort((a,b)=>b.when-a.when);
+ const sets=[...savedSets.values()].filter(s=>s.ids.some(id=>savedSongs.has(id)));
+ const set=sets.find(x=>encodeURIComponent(x.id)===location.hash.split('/')[2]);
+ const songs=set?set.ids.map(id=>savedSongs.get(id)?.track).filter(Boolean):all.map(x=>x.track);
+ const mb=(all.reduce((sum,r)=>sum+r.blob.size+(r.art?.size||0),0)/1048576).toFixed(1);
+ main().innerHTML=`<div class="page records"><a href="${set?'#/downloads':'#/music'}">‹ ${set?'Downloaded':'Music'}</a>
+ <h1 style="overflow-wrap:anywhere">${esc(set?.title||'Downloaded')}</h1>
+ <div class="meta">${songs.length}${set&&set.ids.length!==songs.length?' of '+set.ids.length:''} songs · ${mb} MB on this device</div>
+ <div class="btns">${set?'<button class="chip" id="removeSet">Remove download</button>':''}${localMode?'<button class="chip" id="reconnect">Reconnect</button>':''}</div>
+ ${!offlineShell?'<p id="shellNote">Offline launch is not ready. Keep this page open.</p>':''}
+ ${songs.length?'<div class="btns"><button class="btn acc" id="savedPlay">Play</button><button class="btn" id="savedShuffle">Shuffle</button></div>':'<p>Use ••• next to a song, album or playlist and choose Download to device.</p>'}
+ ${!set&&sets.length?'<h3>Albums & playlists</h3><div class="recordShelf">'+sets.map(x=>{
+  const item=x.ids.map(id=>savedSongs.get(id)).find(Boolean);
+  return '<a href="#/downloads/'+encodeURIComponent(x.id)+'"><img alt="" src="'+(item.art?savedUrl(item,true):'icon-192.png')+'"><b>'+esc(x.title)+'</b></a>';
+ }).join('')+'</div><h2>Songs</h2>':''}
+ <div class="tracks" id="savedTracks">${songs.map((t,i)=>trackRow(t,i,true)).join('')}</div></div>`;
+ if(songs.length){
+  bindTracks($('#savedTracks'),songs);
+  $('#savedPlay').onclick=()=>playTracks(songs);
+  $('#savedShuffle').onclick=()=>playTracks(shuffle(songs.slice()));
+ }
+ if(set)$('#removeSet').onclick=()=>removeCollection(set);
+ if($('#reconnect'))$('#reconnect').onclick=()=>location.reload();
+ downloadStatus();
+ workerReady.then(ok=>{if(ok)$('#shellNote')?.remove()});
+}
+document.addEventListener('click',e=>{if(e.target.closest('[data-download-status]'))downloadJob?.controller.abort()});
+
+function queueMenu(items,title,index=-1,setId=null){
  if(!items.length){toast('No songs available');return}
  const sheet=document.createElement('dialog');
  sheet.className='queueMenu';
- sheet.innerHTML=`<h3>${esc(title)}</h3><button value="next">Play next</button><button value="last">Play last</button>${index>=0?'<button value="remove">Remove from queue</button>':''}<button value="cancel">Cancel</button>`;
+ sheet.innerHTML=`<h3>${esc(title)}</h3><button value="next">Play next</button><button value="last">Play last</button>${index>=0?'<button value="remove">Remove from queue</button>':''}<button value="saveDevice">${!setId&&items.length===1&&savedSongs.has(items[0].Id)?'Remove download':'Download to device'}</button><button value="cancel">Cancel</button>`;
  document.body.append(sheet);
  sheet.onclose=()=>sheet.remove();
  sheet.onclick=e=>{
@@ -551,6 +759,11 @@ function queueMenu(items,title,index=-1){
   if(!op)return;
   sheet.close();
   if(op==='cancel')return;
+  if(op==='saveDevice'){
+   if(!setId&&items.length===1&&savedSongs.has(items[0].Id))removeSaved(items[0]);
+   else downloadSongs(items,title,setId);
+   return;
+  }
   if(!Q.list[Q.i]){playTracks(items);return}
   if(index>=0){
    if(Q.list[index]!==items[0]||index===Q.i)return;
@@ -577,7 +790,7 @@ function clearQueue(){
 }
 function trackRow(t,i,art,inQueue=false){
  const cur=inQueue?Q.i===i:Q.list[Q.i]?.Id===t.Id;
- return `<div class="tr ${art?'withart':''} ${cur?'playing':''}" data-i="${i}" data-tid="${t.Id}">${art?`<div class="th" style="background-image:url('${img(t,'Primary',100)}')"></div>`:`<div class="n">${t.IndexNumber??i+1}</div>`}<div style="min-width:0"><div class="tt">${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}${art&&t.Album?' · '+esc(t.Album):''}</div></div><div class="d">${t.RunTimeTicks?clock(t.RunTimeTicks/1e7):''}</div>${t.yt?addBtn(t):`<button class="fav" data-fav="${t.Id}" title="Favourite">${ic(t.UserData?.IsFavorite?'heartf':'heart','width=17 height=17'+(t.UserData?.IsFavorite?' style="color:var(--acc)"':' style="opacity:.5"'))}</button>`}<button class="moreTrack" aria-label="Queue options for ${esc(t.Name)}" data-more>•••</button></div>`;
+ return `<div class="tr ${art?'withart':''} ${cur?'playing':''}" data-i="${i}" data-tid="${t.Id}">${art?`<div class="th" style="background-image:url('${img(t,'Primary',100)}')"></div>`:`<div class="n">${t.IndexNumber??i+1}</div>`}<div style="min-width:0"><div class="tt">${savedSongs.has(t.Id)?'<span aria-label="Downloaded" style="color:var(--acc)">↓ </span>':''}${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}${art&&t.Album?' · '+esc(t.Album):''}</div></div><div class="d">${t.RunTimeTicks?clock(t.RunTimeTicks/1e7):''}</div>${t.yt?addBtn(t):`<button class="fav" data-fav="${t.Id}" title="Favourite">${ic(t.UserData?.IsFavorite?'heartf':'heart','width=17 height=17'+(t.UserData?.IsFavorite?' style="color:var(--acc)"':' style="opacity:.5"'))}</button>`}<button class="moreTrack" aria-label="Queue options for ${esc(t.Name)}" data-more>•••</button></div>`;
 }
 function bindTracks(root,list,inQueue=false){root.trackList=list;root.onclick=e=>{
  const more=e.target.closest('[data-more]');
@@ -664,7 +877,7 @@ async function albumPage(it){
  h+=`</div><div id="more-by"></div></div>`;
  main().innerHTML=h;window.scrollTo(0,0);
  bindTracks($('#tl'),tr);
- $('#addCollection').onclick=()=>queueMenu(tr,it.Name);
+ $('#addCollection').onclick=()=>queueMenu(tr,it.Name,-1,'library:'+it.Id);
  $('#pa').onclick=()=>playTracks(tr,0);
  $('#sa').onclick=()=>playTracks(shuffle([...tr]),0);
  $('#mixa').onclick=()=>instantMix(it.Id);
@@ -679,7 +892,7 @@ async function artistPage(it){
  const fav=it.UserData?.IsFavorite;
  main().innerHTML=`<a class="back" href="javascript:history.back()">${ic('back','width=22 height=22')}</a><section class="dhero"><div class="bg" style="background-image:url('${img(it,'Backdrop',1920)||img(it,'Primary',800)}')${img(it,'Backdrop')?'':';filter:blur(30px) brightness(.5);transform:scale(1.2)'}"></div><div class="in"><div class="poster sq" style="background-image:url('${img(it,'Primary',500)}');border-radius:50%"></div><div><div class="tag">Artist</div><h3>${esc(it.Name)}</h3><div class="btns"><button class="btn acc" id="pa">${ic('play')}Play</button><button class="btn" id="sa">${ic('shuffle')}Shuffle</button><button class="btn" id="addCollection" aria-label="Queue options">•••</button><button class="btn" id="mixa">${ic('mix')}Radio</button><button class="btn ic ${fav?'on':''}" data-favbtn="${it.Id}">${ic(fav?'heartf':'heart')}</button></div><p class="ov">${esc((it.Overview||'').slice(0,400))}</p></div></div></section><div class="sec">${rowHtml('Albums',albums.Items,'sq')}<h2>All songs</h2><div class="tracks withart" id="tl">${top.Items.map((t,i)=>trackRow(t,i,true)).join('')}</div></div>`;
  window.scrollTo(0,0);bindTracks($('#tl'),top.Items);
- $('#addCollection').onclick=()=>queueMenu(top.Items,it.Name);
+ $('#addCollection').onclick=()=>queueMenu(top.Items,it.Name,-1,'artist:'+it.Id);
  $('#pa').onclick=()=>playTracks(top.Items);
  $('#sa').onclick=()=>playTracks(shuffle(top.Items.slice()));
  $('#mixa').onclick=()=>instantMix(it.Id);
@@ -718,7 +931,7 @@ async function catalogPage(kind,id){
  bindTracks($('#catTracks'),songs);
  $('#catPlay').onclick=()=>playTracks(songs);
  $('#catShuffle').onclick=()=>playTracks(shuffle(songs.slice()));
- $('#catQueue').onclick=()=>queueMenu(songs,data.title);
+ $('#catQueue').onclick=()=>queueMenu(songs,data.title,-1,kind+':'+id);
 }
 async function ytSearch(v){
  const box=$('#ytres');if(!box||$('#q')?.value.trim()!==v)return;
@@ -990,7 +1203,7 @@ function checkMix(){
   const source=+S.get('mq','0')?1:0;
   if(needsGain)deck.crossOrigin='anonymous';
   mix={deck,index,track,source,abort:new AbortController()};
-  deck.src=audioUrl(track,source);
+  deck.src=playbackUrl(track,source);
   deck.load();
   if(autoMix&&!navigator.connection?.saveData)planMix(mix,duration);
  }
@@ -1104,6 +1317,10 @@ const outputsByDeck=new Map(decks.map(deck=>[deck,watchOutput(deck)]));
 function refreshAudioOutput(){outputsByDeck.get(audio)()}
 const Q={list:[],i:-1,shuffle:false,repeat:'off',orig:null};
 let sourceIndex=0,playAttempt=0;
+function playbackUrl(t,attempt){
+ const row=savedSongs.get(t.Id);
+ return row?savedUrl(row):audioUrl(t,attempt);
+}
 function audioUrl(t,attempt){
  if(t.yt)return `${MUSIC_API}/stream/${t.yt.videoId}?api_key=${encodeURIComponent(auth.token)}`;
  const stream=`${base}/Audio/${t.Id}/stream`;
@@ -1136,14 +1353,14 @@ function startTrack(){
 function announceTrack(t){
  renderMini();renderNP();
  $$('.tr').forEach(r=>r.classList.toggle('playing',r.dataset.tid===t.Id));
- if(!t.yt)api('/Sessions/Playing',{method:'POST',body:{ItemId:t.Id,CanSeek:true,PlayMethod:'DirectStream',PositionTicks:0,IsPaused:false}}).catch(()=>{});
+ if(!t.yt&&!localMode&&navigator.onLine)api('/Sessions/Playing',{method:'POST',body:{ItemId:t.Id,CanSeek:true,PlayMethod:'DirectStream',PositionTicks:0,IsPaused:false}}).catch(()=>{});
  if('mediaSession' in navigator){
   navigator.mediaSession.metadata=new MediaMetadata({title:t.Name,artist:(t.Artists||[]).join(', ')||t.AlbumArtist||'',album:t.Album||'',artwork:[{src:img(t,'Primary',512),sizes:'512x512',type:'image/jpeg'}]});
  }
  // prefetch next art
- const n=Q.list[Q.i+1];if(n?.yt)prepareYt(n.yt.videoId);if(n){const im=new Image();im.src=img(n,'Primary',600)}
+ const n=Q.list[Q.i+1];if(n?.yt&&!savedSongs.has(n.Id)&&navigator.onLine)prepareYt(n.yt.videoId);if(n){const im=new Image();im.src=img(n,'Primary',600)}
 }
-function report(stopped){const t=Q.list[Q.i];if(!t||!audio.src||t.yt)return;api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:t.Id,PositionTicks:Math.floor(audio.currentTime*1e7),IsPaused:audio.paused,PlayMethod:'DirectStream'}}).catch(()=>{})}
+function report(stopped){const t=Q.list[Q.i];if(!t||!audio.src||t.yt||localMode||!navigator.onLine)return;api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:t.Id,PositionTicks:Math.floor(audio.currentTime*1e7),IsPaused:audio.paused,PlayMethod:'DirectStream'}}).catch(()=>{})}
 function next(auto){
  if(Q.repeat==='one'&&auto){audio.currentTime=0;playAudio();return}
  report(true);
@@ -1178,7 +1395,7 @@ onAudio('timeupdate',()=>{
 });
 function loadAudio(t){
  cancelMix();
- audio.src=audioUrl(t,sourceIndex);
+ audio.src=playbackUrl(t,sourceIndex);
  playAudio();
 }
 function playAudio(){
@@ -1198,6 +1415,9 @@ function toggleAudio(){
 onAudio('error',()=>{
  const t=Q.list[Q.i];
  if(!t || !audio.error || audio.error.code===1)return;
+ if(audio.src.startsWith('blob:')){
+  toast('This download cannot play. Remove it and download again.');return;
+ }
  if(sourceIndex<2){sourceIndex++;loadAudio(t);return}
  ++playAttempt;
  audio.pause();
@@ -1260,6 +1480,7 @@ function lyricFile(text){
 async function resolveLyrics(t){
  const file=S.get(lyricKey(t));
  if(file && isTimed(lyricRows(lyricFile(file))))return lyricFile(file);
+ if(localMode||!navigator.onLine)return null;
  const own=t.yt?null:await api('/Audio/'+t.Id+'/Lyrics').catch(e=>({error:!e.message.startsWith('404 ')}));
  if(isTimed(lyricRows(own)) || !S.get('autoLyrics',true))return own;
  const artist=t.Artists?.[0]||t.AlbumArtist||t.yt?.artists?.[0]||'';
@@ -1322,12 +1543,13 @@ async function showLyrics(t){
 function openNP(){npOpen=true;renderNP();history.pushState({np:1},'',location.hash)}
 function closeNP(){npOpen=false;$('#np')?.remove()}
 window.addEventListener('popstate',()=>{if(npOpen){closeNP()}if(vpOpen){closeVideo()}});
+window.addEventListener('offline',()=>{if(savedSongs.size&&!npOpen&&!vpOpen&&$('#main'))downloadsPage()});
 function renderNP(){
  if(!npOpen)return;const t=Q.list[Q.i];if(!t)return;
  let el=$('#np');if(!el){el=document.createElement('div');el.id='np';document.body.appendChild(el)}
  el.classList.toggle('paused',audio.paused);
  const fav=t.UserData?.IsFavorite;
- el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-lyrics" aria-pressed="${npLyrics}">Lyrics</button><button id="np-q" aria-label="Queue">${ic('list','width=24 height=24')}</button></div>
+ el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-lyrics" aria-pressed="${npLyrics}">Lyrics</button><button id="np-device" aria-label="Device download options" style="min-width:36px;height:40px">${savedSongs.has(t.Id)?ic('check','width=19 height=19'): "•••"}</button><button id="np-q" aria-label="Queue">${ic('list','width=24 height=24')}</button></div>
  ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">${autoMix?'Auto Mix':mixSeconds?'Fade '+mixSeconds+'s':'Mix off'}</button><button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
  <div style="width:100%;display:flex;align-items:center;gap:10px"><div class="tt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.Name)}</div>${routeButton('np-air')}${t.yt?`<button id="np-add" class="btn" style="padding:7px 12px;font-size:13px">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=24 height=24'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
  <div class="ta" id="np-artist">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div>
@@ -1336,6 +1558,7 @@ function renderNP(){
  $('#np-x').onclick=()=>history.back();
  $('#np-lyrics').onclick=()=>{npQueue=false;if(!npLyrics)lyricTrack=null;npLyrics=!npLyrics;renderNP()};
  if(npLyrics)showLyrics(t);
+ $('#np-device').onclick=()=>queueMenu([t],t.Name);
  $('#np-q').onclick=()=>{npLyrics=false;npQueue=!npQueue;renderNP()};
  if(npQueue){bindTracks($('#npql'),Q.list,true);$('#clearQ').onclick=clearQueue;$('#mixToggle').onclick=()=>{setMix(mixSeconds?0:S.get('lastMix','auto'));renderNP()};$('#npql .playing')?.scrollIntoView({block:'center'})}
  refreshAudioOutput();
@@ -1654,7 +1877,7 @@ function loginPage(msg){
    const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',$('#usr').value);start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
-function logout(){cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
+function logout(){releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
 
 /* ---------- router ---------- */
 async function route(){
@@ -1662,7 +1885,8 @@ async function route(){
  if(npOpen){closeNP()}
  const [,p,a,b]=(location.hash||'#/home').split('/');
  try{
-  if(p==='movies'||p==='shows')await libPage(p);
+  if(p==='downloads'||localMode||(!navigator.onLine&&savedSongs.size))downloadsPage();
+  else if(p==='movies'||p==='shows')await libPage(p);
   else if(p==='music')await musicPage();
   else if(p==='lib')await libPage(null,a);
   else if(p==='item')await itemPage(a);
@@ -1678,8 +1902,15 @@ window.addEventListener('hashchange',()=>{if(!vpOpen&&!npOpen){route();if(!locat
 async function start(){
  if(!auth?.token)return loginPage();
  app.innerHTML='<div class="loader" style="padding-top:40vh"><i></i></div>';
- if(!await pickServer())return loginPage("Can't reach your server right now. Check Wi-Fi or VPN.");
- try{await loadViews()}catch(e){return loginPage('Please sign in again.')}
+ localMode=false;
+ try{await openDownloads()}catch{toast('Device storage unavailable')}
+ function localStart(){localMode=true;shell();downloadsPage();renderMini()}
+ if(!navigator.onLine&&savedSongs.size)return localStart();
+ if(!await pickServer()){
+  if(savedSongs.size)return localStart();
+  return loginPage("Can't reach your server right now. Check Wi-Fi or VPN.");
+ }
+ try{await loadViews()}catch(e){if(auth?.token&&savedSongs.size)return localStart();return loginPage('Please sign in again.')}
  shell();route();
 }
 window.addEventListener('beforeunload',()=>{report(true);if(vpOpen)vReport(true)});
