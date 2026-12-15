@@ -282,6 +282,9 @@ button.route.active{color:var(--acc)!important}
 .queuePanel{display:flex;flex-direction:column;min-height:0;width:100%;max-height:40vh;gap:6px}
 .queueTop{display:flex;align-items:center;justify-content:space-between;background:#16161d;flex:none;padding:10px;border-radius:12px;z-index:1}
 .queueTop button{color:var(--acc);padding:6px}
+.queueTop{flex-wrap:wrap;gap:4px;font-size:13px}
+#mixToggle{color:var(--ink);background:#fff1;border-radius:12px}
+#mixToggle[aria-pressed=true]{color:#111;background:var(--ink)}
 #np .queue{display:block;min-height:0;overscroll-behavior:contain}
 @media(prefers-reduced-motion:no-preference){
  @keyframes revealMusic{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
@@ -566,6 +569,7 @@ function queueMenu(items,title,index=-1){
  sheet.showModal();
 }
 function clearQueue(){
+ cancelMix();
  const current=Q.list[Q.i];
  if(!current)return;
  Q.list=[current];Q.i=0;Q.orig=null;
@@ -783,19 +787,123 @@ function settingsPage(){
  <label>Away address (used when the home one doesn't answer)</label><input id="s2" value="${esc(auth.servers[1]||'')}" placeholder="https://your-public-jellyfin-address">
  <label>Video quality</label><select id="q"><option value="140000000">Original (best)</option><option value="40000000">40 Mbps</option><option value="20000000">20 Mbps</option><option value="8000000">8 Mbps (mobile data)</option><option value="3000000">3 Mbps</option></select>
  <label>Automatic lyrics lookup</label><select id="autoLyrics"><option value="0">Jellyfin and imported files only</option><option value="1">Also search LRCLIB using song details</option></select>
+ <label for="crossfade">Auto Mix · Crossfade</label><select id="crossfade"><option value="0">Off</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option><option value="12">12 seconds</option></select>
  <label>Music quality</label><select id="mq"><option value="0">Lossless / original</option><option value="320000">320 kbps</option><option value="192000">192 kbps</option><option value="128000">128 kbps (save data)</option></select>
  <label>Subtitles</label><select id="sub"><option value="auto">Only for foreign audio / forced</option><option value="always">Always on (English)</option><option value="off">Off</option></select>
  <label>Auto-play next episode</label><select id="ap"><option value="1">On</option><option value="0">Off</option></select>
  <div class="btns" style="margin-top:24px"><button class="btn pri" id="save">Save</button><button class="btn" id="out">Sign out</button></div>
  <p class="meta" style="margin-top:30px">Tip: on iPhone, tap Share → Add to Home Screen to use it like a normal app.</p></div>`;
  $('#autoLyrics').value=S.get('autoLyrics',true)?'1':'0';
+ $('#crossfade').value=mixSeconds;
  $('#q').value=S.get('vq','140000000');$('#mq').value=S.get('mq','0');$('#sub').value=S.get('sub','auto');$('#ap').value=S.get('ap','1');
- $('#save').onclick=()=>{S.set('autoLyrics',$('#autoLyrics').value==='1');lyricTrack=null;auth.servers=[$('#s1').value.trim().replace(/\/$/,''),$('#s2').value.trim().replace(/\/$/,'')].filter(Boolean);S.set('auth',auth);S.set('vq',$('#q').value);S.set('mq',$('#mq').value);S.set('sub',$('#sub').value);S.set('ap',$('#ap').value);toast('Saved')};
+ $('#save').onclick=()=>{setMix(+$('#crossfade').value);S.set('autoLyrics',$('#autoLyrics').value==='1');lyricTrack=null;auth.servers=[$('#s1').value.trim().replace(/\/$/,''),$('#s2').value.trim().replace(/\/$/,'')].filter(Boolean);S.set('auth',auth);S.set('vq',$('#q').value);S.set('mq',$('#mq').value);S.set('sub',$('#sub').value);S.set('ap',$('#ap').value);toast('Saved')};
  $('#out').onclick=logout;
 }
 
 /* ---------- music player ---------- */
-const audio=$('#audio');
+let audio=$('#audio');
+const decks=[audio,audio.cloneNode(false)];
+decks[1].removeAttribute('id');
+document.body.append(decks[1]);
+function onAudio(event,fn){
+ for(const deck of decks)deck.addEventListener(event,e=>{if(deck===audio)fn(e)});
+}
+let mixSeconds=Number(S.get('crossfade',5)),mix=null,fade=null,ctx=null;
+const gains=new Map();
+const probe=new Audio();
+probe.volume=.5;
+const needsGain=probe.volume!==.5;
+function armMixer(){
+ if(!needsGain||!mixSeconds||ctx)return;
+ try{
+  const Context=window.AudioContext||window.webkitAudioContext;
+  ctx=new Context();
+  ctx.resume().catch(()=>{});
+ }catch{}
+}
+function resumeMixer(){
+ if(ctx&&ctx.state!=='running')ctx.resume().catch(()=>{});
+}
+document.addEventListener('click',resumeMixer,true);
+function connectDeck(deck){
+ if(!needsGain||!ctx||gains.has(deck))return;
+ const gain=ctx.createGain();
+ const source=ctx.createMediaElementSource(deck);
+ source.connect(gain);gain.connect(ctx.destination);
+ gains.set(deck,gain.gain);
+}
+function level(deck,value,seconds=0){
+ const param=gains.get(deck);
+ if(param){
+  const now=ctx.currentTime;
+  param.cancelScheduledValues(now);
+  if(seconds)param.setValueAtTime(1-value,now);
+  if(seconds)param.linearRampToValueAtTime(value,now+seconds);
+  else param.setValueAtTime(value,now);
+ }else if(!needsGain)deck.volume=value;
+}
+function releaseDeck(deck){
+ deck.pause();deck.removeAttribute('src');deck.load();level(deck,1);
+}
+function cancelMix(){
+ if(mix){const pending=mix;mix=null;releaseDeck(pending.deck)}
+ if(fade){
+  clearInterval(fade.timer);
+  releaseDeck(fade.tail);fade=null;
+  level(audio,1);
+ }
+}
+function setMix(seconds){
+ cancelMix();mixSeconds=seconds;S.set('crossfade',seconds);
+ if(seconds){S.set('lastMix',seconds);armMixer()}
+}
+function mixIndex(){
+ if(Q.repeat==='one'||Q.list.length<2)return -1;
+ return Q.i+1<Q.list.length?Q.i+1:Q.repeat==='all'?0:-1;
+}
+function wireless(){return audio.webkitCurrentPlaybackTargetIsWireless||audio.remote?.state==='connected'}
+function checkMix(){
+ if(fade||!mixSeconds||audio.paused||audio.seeking||audio.ended)return;
+ const index=mixIndex(),track=Q.list[index];
+ const duration=aDur(),left=duration-audio.currentTime;
+ if(mix&&(mix.track!==track||mix.index!==index||wireless()))cancelMix();
+ if(!track||wireless()||duration<2*mixSeconds||left<=.25||left>mixSeconds+10)return;
+ if(needsGain&&(!ctx||ctx.state!=='running'||!audio.crossOrigin))return;
+ if(!mix){
+  const deck=decks.find(d=>d!==audio);
+  const source=+S.get('mq','0')?1:0;
+  if(needsGain)deck.crossOrigin='anonymous';
+  mix={deck,index,track,source};
+  deck.src=audioUrl(track,source);
+  deck.load();
+ }
+ if(left>mixSeconds||mix.pending||mix.deck.error||mix.deck.readyState<2)return;
+ const job=mix,deck=job.deck;
+ job.pending=true;
+ try{connectDeck(audio);connectDeck(deck)}catch{return}
+ level(deck,0);
+ deck.play().then(()=>{
+  if(mix!==job)return;
+  if(audio.paused||audio.seeking||wireless()||Q.list[mixIndex()]!==track){cancelMix();return}
+  const tail=audio,seconds=Math.max(.15,aDur()-audio.currentTime);
+  report(true);
+  mix=null;audio=deck;Q.i=index;sourceIndex=job.source;playAttempt++;
+  const run=fade={tail,start:deck.currentTime};
+  if(needsGain){level(tail,0,seconds);level(deck,1,seconds)}
+  run.timer=setInterval(()=>{
+   if(fade!==run)return;
+   const fraction=Math.min(1,Math.max(0,(deck.currentTime-run.start)/seconds));
+   if(fraction>=1||tail.ended||tail.paused){cancelMix();return}
+   if(!needsGain){level(tail,Math.cos(fraction*Math.PI/2));level(deck,Math.sin(fraction*Math.PI/2))}
+  },40);
+  announceTrack(track);updateLockScreen();
+ }).catch(()=>{if(mix===job)job.pending=true});
+}
+onAudio('seeking',cancelMix);
+onAudio('playing',resumeMixer);
+onAudio('pause',cancelMix);
+onAudio('webkitcurrentplaybacktargetiswirelesschanged',cancelMix);
+
 // Safari sometimes reports a wrong (e.g. doubled) length for streamed AAC; trust the known length when they disagree.
 function doubledStreamLength(){
  const t=Q.list[Q.i],seconds=t?.RunTimeTicks/1e7;
@@ -821,6 +929,7 @@ function routeButton(id){
 function watchOutput(media){
  const sheet=$('#outputs'),choose=$('.choose',sheet),status=$('p',sheet);
  const update=()=>{
+  if(media.tagName==="AUDIO"&&media!==audio)return;
   const remote=media.remote;
   const active=media.webkitCurrentPlaybackTargetIsWireless || remote?.state==='connected';
   const native=typeof media.webkitShowPlaybackTargetPicker==='function';
@@ -852,7 +961,8 @@ function watchOutput(media){
  return update;
 }
 $('#outputs').onclose=()=>{const sheet=$('#outputs');sheet.player=null;$('.choose',sheet).onclick=null};
-const refreshAudioOutput=watchOutput(audio);
+const outputsByDeck=new Map(decks.map(deck=>[deck,watchOutput(deck)]));
+function refreshAudioOutput(){outputsByDeck.get(audio)()}
 const Q={list:[],i:-1,shuffle:false,repeat:'off',orig:null};
 let sourceIndex=0,playAttempt=0;
 function audioUrl(t,attempt){
@@ -876,9 +986,15 @@ async function playTracks(list,i=0){
 let reportT=0;
 function startTrack(){
  const t=Q.list[Q.i];if(!t)return;
+ cancelMix();
+ armMixer();resumeMixer();
+ if(needsGain&&ctx&&(mixSeconds||gains.has(audio)))audio.crossOrigin='anonymous';
  stopVideoIfAny();
  sourceIndex=+S.get('mq','0')?1:0;
  loadAudio(t);
+ announceTrack(t);
+}
+function announceTrack(t){
  renderMini();renderNP();
  $$('.tr').forEach(r=>r.classList.toggle('playing',r.dataset.tid===t.Id));
  if(!t.yt)api('/Sessions/Playing',{method:'POST',body:{ItemId:t.Id,CanSeek:true,PlayMethod:'DirectStream',PositionTicks:0,IsPaused:false}}).catch(()=>{});
@@ -906,14 +1022,15 @@ function updateLockScreen(){
   else ms.setPositionState();
  }catch{}
 }
-for(const event of ['loadedmetadata','durationchange','playing','pause','seeked','ratechange'])audio.addEventListener(event,updateLockScreen);
-audio.addEventListener('ended',()=>{if(audio.ended)next(true)});
-audio.addEventListener('play',()=>{renderMini();renderNP()});audio.addEventListener('pause',()=>{renderMini();renderNP();report()});
-audio.addEventListener('timeupdate',()=>{
+for(const event of ['loadedmetadata','durationchange','playing','pause','seeked','ratechange'])onAudio(event,updateLockScreen);
+onAudio('ended',()=>{if(audio.ended)next(true)});
+onAudio('play',()=>{renderMini();renderNP()});onAudio('pause',()=>{renderMini();renderNP();report()});
+onAudio('timeupdate',()=>{
  if(!audio.paused&&!audio.seeking&&!audio.ended&&doubledStreamLength()&&audio.currentTime>=aDur()+0.5){
   next(true);
   return;
  }
+ checkMix();
  const p=audioProgress();
  const pb=$('#mini .pb i');if(pb)pb.style.width=p+'%';
  const sk=$('#np-seek');if(sk)sk.disabled=!aDur();if(sk&&!sk.dragging){sk.value=p;$('#np-cur').textContent=audioElapsed();$('#np-dur').textContent=audioTotal()}
@@ -921,10 +1038,12 @@ audio.addEventListener('timeupdate',()=>{
  updateLockScreen();
 });
 function loadAudio(t){
+ cancelMix();
  audio.src=audioUrl(t,sourceIndex);
  playAudio();
 }
 function playAudio(){
+ resumeMixer();
  const attempt=++playAttempt;
  audio.play().catch(err=>{
   if(attempt!==playAttempt || err.name==='AbortError')return;
@@ -937,7 +1056,7 @@ function toggleAudio(){
  if(!audio.paused){audio.pause();return}
  if(audio.error||doubledStreamLength()&&audio.currentTime>=aDur())startTrack();else playAudio();
 }
-audio.addEventListener('error',()=>{
+onAudio('error',()=>{
  const t=Q.list[Q.i];
  if(!t || !audio.error || audio.error.code===1)return;
  if(sourceIndex<2){sourceIndex++;loadAudio(t);return}
@@ -982,8 +1101,8 @@ function syncLyrics(){
  box.scrollTo({top:line.offsetTop-(box.clientHeight-line.offsetHeight)/2,
   behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 }
-audio.addEventListener('timeupdate',syncLyrics);
-audio.addEventListener('seeked',syncLyrics);
+onAudio('timeupdate',syncLyrics);
+onAudio('seeked',syncLyrics);
 function parseLrc(text){
  const rows=[];
  for(const line of (text||'').split(/\r?\n/)){
@@ -1070,7 +1189,7 @@ function renderNP(){
  el.classList.toggle('paused',audio.paused);
  const fav=t.UserData?.IsFavorite;
  el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-lyrics" aria-pressed="${npLyrics}">Lyrics</button><button id="np-q" aria-label="Queue">${ic('list','width=24 height=24')}</button></div>
- ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
+ ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">Auto Mix ${mixSeconds?mixSeconds+'s':'off'}</button><button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
  <div style="width:100%;display:flex;align-items:center;gap:10px"><div class="tt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.Name)}</div>${routeButton('np-air')}${t.yt?`<button id="np-add" class="btn" style="padding:7px 12px;font-size:13px">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=24 height=24'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
  <div class="ta" id="np-artist">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div>
  <input type="range" id="np-seek" ${aDur()?'':'disabled'} min="0" max="100" step="0.1" value="${audioProgress()}"><div class="times"><span id="np-cur">${audioElapsed()}</span><span id="np-dur">${audioTotal()}</span></div>
@@ -1079,7 +1198,7 @@ function renderNP(){
  $('#np-lyrics').onclick=()=>{npQueue=false;if(!npLyrics)lyricTrack=null;npLyrics=!npLyrics;renderNP()};
  if(npLyrics)showLyrics(t);
  $('#np-q').onclick=()=>{npLyrics=false;npQueue=!npQueue;renderNP()};
- if(npQueue){bindTracks($('#npql'),Q.list,true);$('#clearQ').onclick=clearQueue;$('#npql .playing')?.scrollIntoView({block:'center'})}
+ if(npQueue){bindTracks($('#npql'),Q.list,true);$('#clearQ').onclick=clearQueue;$('#mixToggle').onclick=()=>{setMix(mixSeconds?0:S.get('lastMix',5));renderNP()};$('#npql .playing')?.scrollIntoView({block:'center'})}
  refreshAudioOutput();
  $('#np-pp').onclick=toggleAudio;$('#np-next').onclick=()=>next();$('#np-prev').onclick=prev;
  if(t.yt){$('#np-add').onclick=()=>addToNas(t)}else $('#np-fav').onclick=async e=>{const b=e.currentTarget;await api(`/UserFavoriteItems/${t.Id}?${qs({userId:U()})}`,{method:fav?'DELETE':'POST'});t.UserData={...(t.UserData||{}),IsFavorite:!fav};renderNP();toast(fav?'Removed from favourites':'Added to favourites')};
@@ -1374,7 +1493,7 @@ function loginPage(msg){
    const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',$('#usr').value);start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
-function logout(){if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
+function logout(){cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
 
 /* ---------- router ---------- */
 async function route(){
