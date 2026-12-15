@@ -203,7 +203,7 @@ def _safe_resolve(vid):
 
 # ---------- auto mix analysis ----------
 import mixer
-_analysis_slots = threading.Semaphore(2)
+_analysis_slots = threading.Semaphore(1)  # ~450 MB peak each; the music service has 1 GiB
 
 def analyze_src(src, token):
     if src.startswith("yt:"):

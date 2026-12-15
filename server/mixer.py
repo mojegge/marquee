@@ -18,7 +18,7 @@ import numpy as np
 SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
-VERSION = 3
+VERSION = 4
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -71,32 +71,90 @@ def _norm(x):
     return np.clip(x / (hi or 1), 0, 1.5)
 
 
+def _ac_at(ac, lag):
+    """Peak autocorrelation within +-2 frames of a lag (in frames)."""
+    i = int(round(lag))
+    if i < 2 or i + 3 > len(ac):
+        return 0.0
+    return float(ac[i - 2:i + 3].max())
+
+
+def pick_tempo(t0, env):
+    """Fix tracker tempo errors from busy hi-hats (trap triplet rolls give 4/3x or 2/3x the real tempo).
+
+    Scores the tracker's tempo and its 3:4 / 2:3 relatives by how strongly the kick/snare onsets
+    repeat at 1, 2 and 4 beats. Hats are left out of env, so the real beat and bar stand out.
+    Octave (half/double) is left to the tracker; the planner already allows half/double time.
+    """
+    import librosa
+
+    ac = librosa.autocorrelate(env - env.mean(), max_size=int(10 * SR / HOP))
+    ac = ac / (ac[0] + 1e-9)
+    fps = SR / HOP
+
+    def score(t):
+        b = 60.0 / t * fps
+        # the beat itself counts half: trap kicks are sparse, but 2-beat and bar repeats are strong
+        return 0.5 * _ac_at(ac, b) + _ac_at(ac, 2 * b) + _ac_at(ac, 4 * b)
+
+    base = score(t0)
+    best = (base, t0)
+    for m in (0.75, 4 / 3, 2 / 3, 1.5):
+        t = t0 * m
+        if not 55 <= t <= 200:
+            continue
+        s = score(t)
+        if s > best[0] * 1.15 and s > base + 0.1:
+            best = (s, t)
+    return best[1], round(base, 3), round(best[0], 3)
+
+
 def analyze_audio(y):
     import librosa
 
     dur = len(y) / SR
-    S = np.abs(librosa.stft(y, n_fft=2048, hop_length=HOP))
+    S = np.abs(librosa.stft(y, n_fft=2048, hop_length=HOP)).astype(np.float32)
     freqs = librosa.fft_frequencies(sr=SR, n_fft=2048)
     oenv = librosa.onset.onset_strength(S=librosa.amplitude_to_db(S, ref=np.max), sr=SR, hop_length=HOP)
-    tempo, beats = librosa.beat.beat_track(onset_envelope=oenv, sr=SR, hop_length=HOP, tightness=120, units="frames")
-    tempo = float(np.atleast_1d(tempo)[0])
+    # Kick/808/snare onsets only (below ~2.5 kHz): hi-hats don't fool the tempo check
+    lm = freqs < 2500
+    # linear magnitude, so loud kicks and snares outweigh quiet hats
+    oenv_lm = librosa.onset.onset_strength(S=S[lm], sr=SR, hop_length=HOP)
+    tempo0, _ = librosa.beat.beat_track(onset_envelope=oenv, sr=SR, hop_length=HOP, tightness=120, units="frames")
+    tempo0 = float(np.atleast_1d(tempo0)[0])
+    tempo, sc0, sc1 = pick_tempo(tempo0, oenv_lm)
+    # Track beats on the kick/snare envelope at the chosen tempo
+    _, beats = librosa.beat.beat_track(onset_envelope=oenv_lm, sr=SR, hop_length=HOP, bpm=tempo, tightness=400, units="frames")
     bt = librosa.frames_to_time(beats, sr=SR, hop_length=HOP)
+    if len(bt) > 16:
+        # refine tempo from the tracked beats (a straight-line fit beats frame rounding)
+        spb = float(np.polyfit(np.arange(len(bt)), bt, 1)[0])
+        if spb > 0 and abs(60 / spb / tempo - 1) < 0.04:
+            tempo = 60 / spb
     nfr = S.shape[1]
 
     # Beat strength from the low end (kick/808) and from everything
     low = S[freqs < 150].sum(axis=0)
     low_on = np.maximum(0, np.diff(low, prepend=low[:1]))
     rms = librosa.feature.rms(S=S, frame_length=2048)[0]
-
-    # Rough vocal presence: harmonic energy in the voice band, relative to the rest
-    H, P = librosa.decompose.hpss(S, margin=2.0)
-    band = (freqs > 250) & (freqs < 3500)
-    voc = H[band].sum(axis=0) / (S.sum(axis=0) + 1e-9)
-    flat = librosa.feature.spectral_flatness(S=H)[0]
-    voc = voc * (1 - np.clip(flat * 4, 0, 1))
+    total = S.sum(axis=0) + 1e-9
 
     chroma = librosa.feature.chroma_stft(S=S ** 2, sr=SR, hop_length=HOP)
     key = _key(chroma)
+    del chroma
+
+    # Rough vocal presence: harmonic energy in the voice band, relative to the rest.
+    # HPSS only on the 200 Hz - 4 kHz rows to keep memory low.
+    vb = (freqs > 200) & (freqs < 4000)
+    Sv = S[vb]
+    del S
+    H, _P = librosa.decompose.hpss(Sv, margin=2.0)
+    del _P, Sv
+    inner = (freqs[vb] > 250) & (freqs[vb] < 3500)
+    voc = H[inner].sum(axis=0) / total
+    flat = librosa.feature.spectral_flatness(S=H)[0]
+    del H
+    voc = voc * (1 - np.clip(flat * 4, 0, 1))
 
     if len(bt) < 16:
         return {"v": VERSION, "duration": dur, "bpm": tempo, "beats": [], "downbeats": [], "bars": [], "key": key,
@@ -143,7 +201,8 @@ def analyze_audio(y):
     out_bars = [{"t": round(b[0], 3), "e": round(float(e[i]), 3), "v": round(float(vn[i]), 3), "b": round(float(bass[i]), 3)}
                 for i, b in enumerate(bars)]
     return {
-        "v": VERSION, "duration": round(dur, 3), "bpm": round(tempo, 2), "beat": True,
+        "v": VERSION, "duration": round(dur, 3), "bpm": round(tempo, 2), "bpmRaw": round(tempo0, 2),
+        "tempoScore": [sc0, sc1], "beat": True,
         "beats": [round(float(x), 3) for x in bt], "phase": phase,
         "bars": out_bars, "phrases": phrases, "jumps": jumps,
         "first": first, "last": last, "key": key,
@@ -248,7 +307,7 @@ def plan(A, B):
     best = None
     for i in cand:
         n = min(nbars, lastA + 1 - i)
-        if n < 2:
+        if n < (2 if beatmatch else 1):
             continue
         left = endBody - barsA[i]["t"]
         s = -left / 30.0 - vocals(i, n) * 0.8 + (1 - energy(barsA, i, n)) * 0.5
@@ -258,6 +317,9 @@ def plan(A, B):
             s += 0.3  # uses the natural ending
         if best is None or s > best[0]:
             best = (s, i, n)
+    if best is None:
+        # nothing fits: leave on the last full bar
+        best = (0, max(A["first"], lastA - max(1, nbars)), max(1, min(nbars, lastA)))
     _, exitBar, n = best
     nbars = n
     voxOut = vocals(exitBar, nbars)
