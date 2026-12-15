@@ -524,7 +524,7 @@ async function musicPage(libId){
  setNav('music');
  const ml=libs.music;if(!libId){if(!ml?.length){main().innerHTML='<div class="page"><h1>Music</h1><a class="chip" href="#/downloads">Downloaded</a><div class="empty">No music library found.</div></div>';return}libId=ml[0].Id}
  const tabs=[['home','Listen now'],['albums','Albums'],['artists','Artists'],['songs','Songs'],['playlists','Playlists'],['favs','Favourites']];
- main().innerHTML=`<div class="page"><h1>Music</h1><div class="bar"><a class="chip" href="#/downloads">Downloaded</a>${tabs.map(([k,t])=>`<button class="chip ${k===musicTab?'on':''}" data-mt="${k}">${t}</button>`).join('')}<a class="chip" href="#/wrapped">${ic('star','width=14 height=14 style="vertical-align:-2px"')} Wrapped</a><button class="chip" id="shuf">${ic('shuffle','width=14 height=14 style="vertical-align:-2px"')} Shuffle all</button></div><div id="mbody"><div class="loader"><i></i></div></div></div>`;
+ main().innerHTML=`<div class="page"><h1>Music</h1><div class="bar"><a class="chip" href="#/downloads">Downloaded</a>${tabs.map(([k,t])=>`<button class="chip ${k===musicTab?'on':''}" data-mt="${k}">${t}</button>`).join('')}<a class="chip" href="#/wrapped">${ic('star','width=14 height=14 style="vertical-align:-2px"')} Wrapped</a>${MUSIC_API?'<a class="chip" href="#/import">Import from Spotify</a>':''}<button class="chip" id="shuf">${ic('shuffle','width=14 height=14 style="vertical-align:-2px"')} Shuffle all</button></div><div id="mbody"><div class="loader"><i></i></div></div></div>`;
  $$('[data-mt]').forEach(b=>b.onclick=()=>{musicTab=b.dataset.mt;musicPage(libId)});
  $('#shuf').onclick=async()=>{const r=await api(`/Items?${qs({userId:U(),ParentId:libId,IncludeItemTypes:'Audio',Recursive:true,SortBy:'Random',Limit:200,Fields:'MediaSources'})}`);playTracks(r.Items,0)};
  const body=$('#mbody');
@@ -1437,13 +1437,73 @@ async function searchPage(){
   res.innerHTML=h;
   if(so.Items?.length)bindTracks($('#st'),so.Items);
  };
- q.oninput=()=>{movies.cancel();clearTimeout(t);t=setTimeout(run,250);clearTimeout(ytT);ytT=setTimeout(()=>ytSearch(q.value.trim()),200)};run();ytSearch(q.value.trim());
+ q.oninput=()=>{if(MUSIC_API&&/^\s*(https?:\/\/(open\.spotify\.com|spotify\.link|spotify\.app\.link)\/|spotify:(playlist|album):)/.test(q.value)){S.set('spimpUrl',q.value.trim());S.set('spimpAuto',1);q.value='';S.set('lastq','');location.hash='#/import';return}movies.cancel();clearTimeout(t);t=setTimeout(run,250);clearTimeout(ytT);ytT=setTimeout(()=>ytSearch(q.value.trim()),200)};run();ytSearch(q.value.trim());
  q.onkeydown=async e=>{if(e.key!=='Enter')return;e.preventDefault();q.blur();const v=q.value.trim();if(v.length<2)return;
   const film=$$('#films .card').find(card=>norm($('.t',card).textContent)===norm(v));
   if(film){film.click();return}
   const loc=lastLocalSongs.find(x=>norm(x.Name)===norm(v)||norm(v).includes(norm(x.Name)));if(loc){playTracks(lastLocalSongs,lastLocalSongs.indexOf(loc));return}
   const r=lastYt.q===v?lastYt.items:await ytFetch(v);if(r?.length){playTracks(r,0);toast('Playing '+r[0].Name)}else if(lastLocalSongs.length)playTracks(lastLocalSongs,0);else toast('Nothing found')};
  if(matchMedia('(min-width:821px)').matches)q.focus();
+}
+
+/* import a Spotify playlist */
+async function importPage(){
+ setNav('music');
+ const page=main();
+ page.innerHTML=`<div class="page records"><a href="#/music">‹ Music</a><h1>Import from Spotify</h1>
+ <p style="color:var(--dim)">Paste a link to a public Spotify playlist or album (Share › Copy link). Songs you already have play from your library, the rest play from YouTube straight away, and you can add them to your NAS.</p>
+ <form id="spForm" style="display:flex;gap:8px;max-width:640px"><input class="search" id="spUrl" placeholder="https://open.spotify.com/playlist/…" autocomplete="off" style="flex:1;margin:0" value="${esc(S.get('spimpUrl',''))}"><button class="btn acc">Import</button></form><div id="spRes"></div></div>`;
+ const form=$('#spForm'),res=$('#spRes');
+ form.onsubmit=async e=>{
+  e.preventDefault();const url=$('#spUrl').value.trim();if(!url)return;S.set('spimpUrl',url);
+  res.innerHTML='<div class="loader"><i></i></div><p style="text-align:center;color:var(--dim)">Reading the playlist and finding each song…</p>';
+  let pl;
+  try{pl=await mapi('/import/spotify',{method:'POST',body:JSON.stringify({url})})}
+  catch(err){res.innerHTML=`<div class="empty">${esc(err.message)}</div>`;return}
+  if(!$('#spRes'))return;
+  const ids=pl.tracks.filter(t=>t.lib).map(t=>t.lib),byId={};
+  for(let i=0;i<ids.length;i+=100){const r=await api(`/Items?${qs({userId:U(),Ids:ids.slice(i,i+100).join(','),Fields:'MediaSources'})}`).catch(()=>({Items:[]}));for(const it of r.Items||[])byId[it.Id]=it}
+  const songs=[],missing=[];
+  for(const t of pl.tracks){
+   if(t.lib&&byId[t.lib])songs.push(byId[t.lib]);
+   else if(t.yt)songs.push(ytTrack(t.yt));
+   else missing.push(t);
+  }
+  const ytSongs=songs.filter(x=>x.yt&&!(addJobs[x.yt.videoId]?.state==='done'));
+  const c=pl.counts,saved=S.get('spimp:'+pl.id,'');
+  res.innerHTML=`<div class="recordHead">${pl.image?`<img class="album" src="${esc(pl.image)}" alt="">`:''}<div><small>Spotify ${pl.kind}</small><h1>${esc(pl.name)}</h1><div>${c.library} from your library · ${c.youtube} from YouTube${c.notFound?` · ${c.notFound} not found`:''}</div>${pl.maybeMore?'<div style="color:var(--dim)">Spotify only shares the first 100 songs of a long playlist.</div>':''}</div></div>
+  ${songs.length?`<div class="btns"><button class="btn acc" id="spPlay">Play</button><button class="btn" id="spShuffle">Shuffle</button>${c.library?`<button class="btn" id="spSave">${saved?'Update playlist':'Save as playlist'}</button>`:''}${ytSongs.length?`<button class="btn" id="spAdd">Add ${ytSongs.length} to NAS</button>`:''}</div>`:''}
+  <div class="tracks withart" id="spTracks">${songs.map((t,i)=>trackRow(t,i,true)).join('')}</div>
+  ${missing.length?`<h2>Not found</h2><div style="color:var(--dim);display:grid;gap:10px">${missing.map(t=>`<div><b style="color:var(--ink);font-weight:500">${esc(t.title)}</b><br><small>${esc(t.artists.join(', '))}</small></div>`).join('')}</div>`:''}
+  ${ytSongs.length&&c.library?'<p style="color:var(--dim)">Once the YouTube songs are on your NAS (about a minute each), import the link again and tap Update playlist to add them.</p>':''}`;
+  if(!songs.length)return;
+  bindTracks($('#spTracks'),songs);
+  songs.slice(0,2).forEach(x=>x.yt&&prepareYt(x.yt.videoId));
+  $('#spPlay').onclick=()=>playTracks(songs);
+  $('#spShuffle').onclick=()=>playTracks(shuffle(songs.slice()));
+  if($('#spAdd'))$('#spAdd').onclick=async()=>{
+   const b=$('#spAdd');b.disabled=true;b.textContent='Adding…';
+   for(const t of ytSongs){if(!addJobs[t.yt.videoId]||addJobs[t.yt.videoId].state==='error')await addToNas(t)}
+   b.textContent='Adding to NAS';
+  };
+  if($('#spSave'))$('#spSave').onclick=async()=>{
+   const b=$('#spSave');b.disabled=true;
+   const want=songs.filter(x=>!x.yt).map(x=>x.Id);
+   try{
+    let id=S.get('spimp:'+pl.id,'');
+    if(id){
+     const cur=await api(`/Playlists/${id}/Items?${qs({userId:U()})}`).catch(()=>null);
+     if(!cur)id='';
+     else{const have=new Set((cur.Items||[]).map(x=>x.Id));const add=want.filter(x=>!have.has(x));
+      if(add.length)await api(`/Playlists/${id}/Items?${qs({ids:add.join(','),userId:U()})}`,{method:'POST'});
+      toast(add.length?`Added ${add.length} songs to "${pl.name}"`:'Playlist is up to date')}
+    }
+    if(!id){const r=await api('/Playlists',{method:'POST',body:{Name:pl.name,Ids:want,UserId:U(),MediaType:'Audio'}});id=r.Id;S.set('spimp:'+pl.id,id);toast(`Saved "${pl.name}" to your playlists`)}
+    b.textContent='Open playlist';b.disabled=false;b.onclick=()=>{location.hash='#/item/'+id};
+   }catch(err){toast('Could not save: '+err.message);b.disabled=false}
+  };
+ };
+ if(+S.get('spimpAuto',0)&&$('#spUrl').value){S.set('spimpAuto',0);form.requestSubmit()}
 }
 
 /* settings */
@@ -2572,6 +2632,7 @@ async function route(){
   else if(p==='search')await searchPage();
   else if(p==='settings')settingsPage();
   else if(p==='wrapped')await wrappedPage();
+  else if(p==='import')await importPage();
   else await homePage();
  }catch(e){if(auth?.token)main().innerHTML=`<div class="page"><div class="empty">Something went wrong: ${esc(e.message)}<br><br><button class="btn" onclick="route()">Try again</button></div></div>`}
  renderMini();

@@ -28,6 +28,14 @@ needed, and none should be added to this public repo.
 - The updater syncs `server/` to the NAS too; `app.py` restarts itself when it
   changes. All settings are environment variables set on the NAS, never in git.
 
+## Spotify import
+- `#/import` page (also opens when a Spotify link is pasted into Search).
+  `POST /api/import/spotify {url}` (`server/spotify.py`) reads the public embed
+  page (no Spotify keys, up to ~100 songs), matches each song to the Jellyfin
+  library, else YouTube Music. The app plays the mix, saves library matches as a
+  Jellyfin playlist (and updates it on re-import), and "Add N to NAS" queues the
+  rest (server runs two adds at a time).
+
 ## Commit credit
 The owner likes seeing which AI made each change. End every commit message
 with a blank line and a co-author trailer naming yourself, for example:

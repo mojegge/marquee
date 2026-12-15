@@ -24,11 +24,16 @@ PORT = int(os.environ.get("PORT", "8080"))
 CODE_MTIME = os.path.getmtime(__file__)
 MIXER_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mixer.py")
 MIXER_MTIME = os.path.getmtime(MIXER_FILE)
-RENDER_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render.py")
-def _mt(f):
-    try: return os.path.getmtime(f)
-    except OSError: return 0
-RENDER_MTIME = _mt(RENDER_FILE)
+_HERE = os.path.dirname(os.path.abspath(__file__))
+def _code_stamp():
+    """Modification times of every .py file next to this one (restart when any changes)."""
+    out = {}
+    for f in os.listdir(_HERE):
+        if f.endswith(".py"):
+            try: out[f] = os.path.getmtime(os.path.join(_HERE, f))
+            except OSError: pass
+    return out
+CODE_STAMP = _code_stamp()
 WRAPPED_DIR = os.environ.get("WRAPPED_DIR", "/app/data/wrapped")
 
 ytm = YTMusic()
@@ -359,7 +364,13 @@ def refresh_jellyfin(token):
     except Exception:
         pass  # non-admins can't trigger a scan; Jellyfin's own scan picks it up later
 
+_add_slots = threading.Semaphore(2)  # a whole imported playlist queues up here, two at a time
+
 def run_add(job, token):
+    with _add_slots:
+        _run_add(job, token)
+
+def _run_add(job, token):
     try:
         job["state"] = "working"
         msg = None
@@ -735,6 +746,16 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json({"error": "bad ids"}, 400)
                 A, B = analyze_src(a, tok), analyze_src(b, tok)
                 return self.send_json({"plan": mixer.plan(A, B), "a": summary(A), "b": summary(B)})
+            if path == "/import/spotify" and method == "POST":
+                import spotify
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+                try:
+                    return self.send_json(spotify.import_list(body.get("url", ""), JF, tok, user["Id"], search))
+                except spotify.ImportError_ as e:
+                    return self.send_json({"error": str(e)}, 422)
+                except urllib.error.HTTPError as e:
+                    return self.send_json({"error": "Spotify said no (%s). Is the playlist public?" % e.code}, 422)
             if path == "/mixdemo" and method == "GET":
                 a, b = (qs.get("from") or [""])[0], (qs.get("to") or [""])[0]
                 if not (re.fullmatch(r"(?:yt:)?[\w-]+", a) and re.fullmatch(r"(?:yt:)?[\w-]+", b)):
@@ -891,7 +912,7 @@ def watchdog():
     while True:
         time.sleep(30)
         try:
-            if os.path.getmtime(__file__) != CODE_MTIME or os.path.getmtime(MIXER_FILE) != MIXER_MTIME or _mt(RENDER_FILE) != RENDER_MTIME:
+            if os.path.getmtime(__file__) != CODE_MTIME or os.path.getmtime(MIXER_FILE) != MIXER_MTIME or _code_stamp() != CODE_STAMP:
                 log("code changed, restarting"); os._exit(3)
         except FileNotFoundError:
             pass
