@@ -982,7 +982,7 @@ function refreshAddUi(){$$('[data-add]').forEach(b=>{const r=b.closest('.tr');co
 /* search */
 // On-demand movie searches are isolated from authenticated Jellyfin calls.
 async function movieFeed(url,signal){
- const r=await fetch(url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
+ const r=await fetch(url,{signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
  if(!r.ok)throw Error('Catalog unavailable');
  return r.json();
 }
@@ -1018,6 +1018,11 @@ function streamScore(stream,mode){
  if(/[hx][. ]?264|avc\b/i.test(text))score+=5;
  if(/\.mkv\b|\.avi\b|truehd|\bdts\b|av1\b/i.test(text))score-=50;
  if(stream.behaviorHints?.notWebReady)score-=5;
+ if(/iPhone|iPad|iPod/.test(navigator.userAgent)){
+  if(/\.mp4\b|\.m3u8\b/i.test(text))score+=50;
+  if(/[hx][. ]?264|avc\b/i.test(text))score+=14;
+  if(/\baac/i.test(text))score+=8;
+ }
  return score;
 }
 async function addonStreams(manifest,id,signal){
@@ -1044,31 +1049,51 @@ function playDirect(movie,urls,index=0,position){
  vid.removeAttribute('crossorigin');
  $('#v-cc').style.display='none';
  const url=urls[index];
+ if(!index)movie.batchStart=Date.now();
  let deadline;
  // Some failed resolutions return a playable 30-second error video with HTTP 200.
  if(movie.torrentio){
   vid.style.opacity='0';
   const checkDuration=()=>{
    if(V!==session||session.failed||!(vid.duration>0))return;
-   if(Math.abs(vid.duration-30)<=1)return session.fail();
+   if(Math.abs(vid.duration-30)<=1)return session.fail('Invalid video');
    vid.style.opacity='';
   };
   vid.addEventListener('durationchange',checkDuration);
   vid.addEventListener('loadedmetadata',checkDuration);
  }
  if(movie.torrentio&&index+1<urls.length){
-  deadline=setTimeout(()=>{if(V===session&&!document.hidden)session.fail()},7000);
+  deadline=setTimeout(()=>{if(V===session&&!document.hidden)session.fail('Playback timed out')},7000);
   vid.addEventListener('playing',()=>clearTimeout(deadline),{once:true});
  }
- session.retry=()=>playDirect(movie,urls,(index+1)%urls.length,session.retryTime??(vid.currentTime||session.startSec));
- session.fail=()=>{
+ session.retry=async()=>{
+  const position=session.retryTime??(vid.currentTime||session.startSec);
+  if(index+1<urls.length&&!session.failed)return playDirect(movie,urls,index+1,position);
+  const manifest=sessionStorage.getItem('movieAddon:'+auth.userId);
+  if(!manifest){session.reason='Reconnect in Movies settings';return}
+  const request=new AbortController();
+  const timeout=setTimeout(()=>request.abort(),12000);
+  try{
+   const fresh=[...new Set(await addonStreams(manifest,movie.id,request.signal))];
+   if(V!==session)return;
+   if(!fresh.length){session.reason='No matching video';return}
+   const tried=new Set(urls.slice(0,index+1));
+   fresh.sort((a,b)=>Number(tried.has(a))-Number(tried.has(b)));
+   playDirect(movie,fresh,0,position);
+  }catch{session.reason='Could not refresh playback'}
+  finally{clearTimeout(timeout)}
+ };
+ session.fail=(reason)=>{
   if(V!==session||session.failed)return;
   session.failed=true;clearTimeout(deadline);
+  session.reason=typeof reason==='string'?reason:({2:'Network error',3:'Video decoding failed',4:'Video could not load'}[vid.error?.code]||'Playback failed');
   session.retryTime=vid.currentTime||session.startSec;
   vid.pause();
   if(hlsObj){hlsObj.destroy();hlsObj=null}
   vid.removeAttribute('src');vid.load();
-  if(index+1<urls.length)session.retry();
+  // Limit waiting on slow links while allowing quick failures to reach later options.
+  if(index+1<Math.min(urls.length,12)&&Date.now()-movie.batchStart<30000)
+   playDirect(movie,urls,index+1,session.retryTime);
   else vid.showRecovery();
  };
  vid.addEventListener('loadedmetadata',()=>{
@@ -1078,7 +1103,7 @@ function playDirect(movie,urls,index=0,position){
    const english=tracks.find(t=>/^en(g)?(-|$)/i.test(t.language)||/english/i.test(t.label));
    if(english)for(const t of tracks)t.enabled=t===english;
    else if(tracks.length&&tracks.every(t=>t.language&&t.language!=='und')){
-    return session.fail();
+    return session.fail('English audio unavailable');
    }
   }
   if(V===session&&session.startSec>0&&session.startSec<vid.duration)vid.currentTime=session.startSec;
@@ -1086,7 +1111,7 @@ function playDirect(movie,urls,index=0,position){
  function start(){
   if(V!==session)return;
   vid.play().catch(e=>{
-   if(e.name==='NotAllowedError'){clearTimeout(deadline);vid.showRecovery(true)}
+   if(e.name==='NotAllowedError'&&!session.failed){clearTimeout(deadline);vid.showRecovery(true)}
    else if(e.name!=='AbortError')session.fail();
   });
  }
@@ -1180,7 +1205,7 @@ function movieSearch(box,status,compact=false){
    movie.torrentio=directURL(manifest)?.hostname==='torrentio.strem.fun';
    const urls=manifest?await addonStreams(manifest,movie.id,signal):[];
    if(!active())return;
-   if(urls.length){status.textContent='';playDirect(movie,[...new Set(urls)].slice(0,5))}
+   if(urls.length){status.textContent='';playDirect(movie,[...new Set(urls)])}
    else toast('This movie is unavailable right now.');
    status.textContent='';
   }catch{if(active()){status.textContent='';toast('Could not play this movie. Tap to retry.')}}
@@ -1427,7 +1452,7 @@ async function analyzeSong(t,url,signal){
  if(beatMaps.has(key))return beatMaps.get(key);
  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
  if(!Offline||t.RunTimeTicks>600e7)return null;
- const res=await fetch(url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
+ const res=await fetch(url,{signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
  const limit=12*1024*1024,size=Number(res.headers.get('Content-Length'));
  if(!res.ok||size>limit||(!size&&!res.body?.getReader)){res.body?.cancel();return null}
  let bytes;
@@ -1982,11 +2007,15 @@ function openVideoUI(){
  vid.showRecovery=(blocked=false)=>{
   if(V!==session||!el.isConnected)return;
   clearWait();ui();
-  recovery.textContent=blocked?'Tap to play':session.external?'Movie unavailable · Retry':'Playback stalled · Retry at up to 4 Mbps';
+  recovery.textContent=blocked?'Tap to play':session.external?(session.reason||'Playback stalled')+' · Retry':'Playback stalled · Retry at up to 4 Mbps';
   recovery.style.display='block';
   recovery.onclick=async()=>{
    if(blocked){try{await vid.play()}catch{vid.showRecovery()}return}
-   if(session.external)return session.retry();
+   if(session.external){
+    recovery.disabled=true;recovery.textContent='Retrying…';
+    try{await session.retry()}finally{recovery.disabled=false;vid.showRecovery()}
+    return;
+   }
    const pos=vid.currentTime?vTime(vid):session.startSec;
    recovery.disabled=true;recovery.textContent='Retrying…';
    try{await playVideo(session.id,Math.round(pos*1e7),{...session.opts,compat:true,forceTranscode:true,audio:session.curAudio,sub:session.curSub,retryFrom:session})}
