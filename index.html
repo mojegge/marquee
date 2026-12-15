@@ -994,12 +994,24 @@ async function archiveStreams(id,signal){
   .sort((a,b)=>Number(b.size)-Number(a.size))
   .map(f=>'https://archive.org/download/'+id+'/'+encodeURIComponent(f.name));
 }
+function streamScore(stream){
+ const text=[stream.name,stream.title,stream.behaviorHints?.filename,stream.url.split('?')[0]].join(' ');
+ let score=/1080p/i.test(text)?6:/720p/i.test(text)?4:/2160p|4k/i.test(text)?2:0;
+ if(/\.mp4\b|\.m3u8\b/i.test(text))score+=20;
+ if(/[hx][. ]?264|avc\b/i.test(text))score+=10;
+ if(/\.mkv\b|\.avi\b|truehd|\bdts\b|av1\b/i.test(text))score-=30;
+ if(stream.behaviorHints?.notWebReady)score-=5;
+ return score;
+}
 async function addonStreams(manifest,id,signal){
  const endpoint=directURL(manifest);
  if(!endpoint||!endpoint.pathname.endsWith('/manifest.json'))return [];
  endpoint.pathname=endpoint.pathname.replace(/manifest\.json$/,'stream/movie/'+id+'.json');
  const {streams}=await movieFeed(endpoint.href,signal);
- return streams.filter(s=>s?.url&&!s.behaviorHints?.proxyHeaders&&!s.externalUrl&&!s.infoHash)
+ const torrentio=endpoint.hostname==='torrentio.strem.fun';
+ return streams.filter(s=>typeof s?.url==='string'&&!s.behaviorHints?.proxyHeaders&&!s.externalUrl&&!s.infoHash)
+  .filter(s=>!torrentio||/\[RD\+\]/i.test(s.name))
+  .sort((a,b)=>streamScore(b)-streamScore(a))
   .map(s=>directURL(s.url)?.href).filter(Boolean);
 }
 function playDirect(movie,urls,index=0,position){
@@ -1065,21 +1077,29 @@ function onDemandPage(){
  <form><input type="search" class="search" aria-label="Movie title" placeholder="Search for a movie" maxlength="120" required><button class="btn acc">Search</button></form>
  <p class="meta">Search your library, Cinemeta and Internet Archive. Choose a movie to watch inside Marquee. Availability varies by source.</p>
  <details id="streamSettings"><summary>Streaming settings</summary>
- <p class="meta">Connect a trusted Stremio add-on for this tab. It receives the movie’s IMDb ID when you play a catalog title. Requires direct HTTPS video streams.</p>
- <form class="addon"><input class="search" type="password" autocomplete="off" placeholder="https://…/manifest.json" aria-label="Stremio manifest URL" required><button class="btn">Connect</button><button class="chip" type="button" id="disconnect">Disconnect</button></form></details>
+ <p class="meta">For Real-Debrid, paste the Install link from <a href="https://torrentio.strem.fun/configure" target="_blank" rel="noopener noreferrer">Torrentio</a>. Marquee uses only cached RD+ streams from Torrentio after checking your library. Other direct-stream add-ons also work.</p>
+ <p class="meta">Keep this link private. It may contain your token. This tab saves it until logout or close. The add-on receives the movie’s IMDb ID.</p>
+ <form class="addon"><input class="search" type="password" autocomplete="off" placeholder="Paste Install link or manifest URL" autocapitalize="none" spellcheck="false" aria-label="Stremio manifest URL" required><button class="btn">Connect</button><button class="chip" type="button" id="disconnect">Disconnect</button></form></details>
  <div id="movieStatus" role="status"></div><div id="ownedFilms"></div><h2>Free to watch</h2><div id="archiveFilms"></div>
  <h2>Movie catalog</h2><div id="otherFilms"></div></div>`;
  const form=$('.demand form'),input=$('input',form);
  const key='movieAddon:'+auth.userId,settings=$('#streamSettings'),status=$('#movieStatus');
- const label=()=>{$('summary',settings).textContent=sessionStorage.getItem(key)?'Streaming settings · Add-on connected':'Streaming settings'};
+ const label=()=>{$('summary',settings).textContent=!sessionStorage.getItem(key)?'Streaming settings':directURL(sessionStorage.getItem(key))?.hostname==='torrentio.strem.fun'?'Streaming settings · Torrentio saved':'Streaming settings · Add-on saved'};
  label();
  $('.addon').onsubmit=e=>{
   e.preventDefault();
-  const field=$('input',e.target),url=directURL(field.value.trim());
-  if(!url||!url.pathname.endsWith('/manifest.json'))return toast('Enter an HTTPS manifest.json URL.');
+  const field=$('input',e.target),url=directURL(field.value.trim().replace(/^stremio:\/\//i,'https://'));
+  if(!url||!url.pathname.endsWith('/manifest.json'))return toast('Paste the full Install link ending in manifest.json.');
+  if(url.hostname==='torrentio.strem.fun'&&!/realdebrid(?:=|%3d)[^|/]+/i.test(url.pathname)){
+   toast('Choose Real-Debrid in Torrentio and copy the configured Install link.');return;
+  }
+  pending?.abort();status.textContent='';
   sessionStorage.setItem(key,url.href);field.value='';settings.open=false;label();
  };
- $('#disconnect').onclick=()=>{sessionStorage.removeItem(key);label()};
+ $('#disconnect').onclick=()=>{
+  pending?.abort();status.textContent='';$('.addon input').value='';
+  sessionStorage.removeItem(key);label();
+ };
  let pending,library,archive;
  const local=$('#ownedFilms');
  local.onclick=e=>{
@@ -1114,7 +1134,9 @@ function onDemandPage(){
    if(!active())return;
    if(urls.length){status.textContent='';playDirect(movie,[...new Set(urls)].slice(0,5))}
    else{
-    status.textContent=error?'Could not reach your streaming add-on.':'No playable stream for '+movie.title+'.'+(!manifest&&!movie.free?' Connect a direct-stream add-on in Streaming settings.':'');
+    if(!error&&!movie.free&&manifest&&directURL(manifest)?.hostname==='torrentio.strem.fun'){
+     status.textContent='No cached Real-Debrid stream found for '+movie.title+'. Check your Torrentio configuration if this keeps happening.';
+    }else status.textContent=error?'Could not reach your streaming add-on.':'No playable stream for '+movie.title+'.'+(!manifest&&!movie.free?' Connect a direct-stream add-on in Streaming settings.':'');
     status.scrollIntoView({block:'nearest'});
    }
   }catch{if(active())status.textContent='Could not load this movie. Tap it to retry.'}
