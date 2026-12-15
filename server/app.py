@@ -22,6 +22,7 @@ LIDARR_KEY = os.environ.get("LIDARR_API_KEY", "")
 UID, GID = int(os.environ.get("MUSIC_UID", "568")), int(os.environ.get("MUSIC_GID", "568"))
 PORT = int(os.environ.get("PORT", "8080"))
 CODE_MTIME = os.path.getmtime(__file__)
+WRAPPED_DIR = os.environ.get("WRAPPED_DIR", "/app/data/wrapped")
 
 ytm = YTMusic()
 _lock = threading.Lock()
@@ -343,7 +344,7 @@ class H(BaseHTTPRequestHandler):
     def cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Emby-Token, Range")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
         self.send_header("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
 
     def token(self, qs):
@@ -366,7 +367,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/health":
             return self.send_json({"ok": True, "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
-        if not check_token(tok):
+        user = check_token(tok)
+        if not user:
             return self.send_json({"error": "Sign in to Marquee first"}, 401)
         try:
             if path == "/catalog" and method == "GET":
@@ -380,6 +382,9 @@ class H(BaseHTTPRequestHandler):
             if path == "/search" and method == "GET":
                 q = (qs.get("q") or [""])[0].strip()
                 return self.send_json({"results": search(q) if len(q) > 1 else []})
+            m = re.fullmatch(r"/wrapped/(\d{4})", path)
+            if m:
+                return self.wrapped(m.group(1), method, user)
             m = re.fullmatch(r"/prepare/([\w-]{11})", path)
             if m:  # warm the stream link in the background so the tap plays fast
                 vid = m.group(1)
@@ -409,6 +414,34 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             traceback.print_exc()
             self.send_json({"error": str(e)[:300]}, 500)
+
+    def wrapped(self, year, method, user):
+        """A person's Wrapped is saved the first time it's made and never changes after."""
+        uid = re.sub(r"[^0-9a-fA-F]", "", user.get("Id", ""))
+        if not uid:
+            return self.send_json({"error": "no user"}, 400)
+        os.makedirs(WRAPPED_DIR, exist_ok=True)
+        f = os.path.join(WRAPPED_DIR, f"{uid}-{year}.json")
+        if method == "GET":
+            if not os.path.exists(f):
+                return self.send_json({"error": "none yet"}, 404)
+            with open(f) as fh:
+                return self.send_json(json.load(fh))
+        if method in ("PUT", "POST"):
+            if os.path.exists(f):  # first one wins
+                with open(f) as fh:
+                    return self.send_json(json.load(fh))
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 2_000_000:
+                return self.send_json({"error": "too big"}, 413)
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body.get("html"), str):
+                return self.send_json({"error": "bad snapshot"}, 400)
+            with open(f + ".tmp", "w") as fh:
+                json.dump(body, fh)
+            os.replace(f + ".tmp", f)
+            return self.send_json(body)
+        return self.send_json({"error": "method"}, 405)
 
     def stream(self, vid, method):
         exp, url, mime, size = resolve(vid)
@@ -453,6 +486,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self): self.route("GET")
     def do_HEAD(self): self.route("HEAD")
     def do_POST(self): self.route("POST")
+    def do_PUT(self): self.route("PUT")
 
 def watchdog():
     """Exit (so the container restarts) when this file changes, and once a day to pick up a fresh yt-dlp."""
