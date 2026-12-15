@@ -305,6 +305,13 @@ button.route.active{color:var(--acc)!important}
 .archivePlayer::backdrop{background:#000d}
 .archivePlayer iframe{width:100%;aspect-ratio:16/9;max-height:72dvh;border:0;display:block;margin:12px 0;background:black}
 .archivePlayer a,.demand>a{color:var(--dim);font-size:14px}
+.movieSources .sourceHead,.movieSources a{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.movieSources .sourceHead h3{margin:0}
+.movieSources .sourceHead button{border:0;padding:10px}
+.movieSources .meta{margin:10px 0 16px;line-height:1.4}
+.movieSources a{padding:16px 4px;border-top:1px solid var(--line)}
+.movieSources small{color:var(--dim)}
+.movieSources a:focus-visible,.movieSources a:hover{color:var(--acc)}
 </style>
 </head>
 <body>
@@ -994,23 +1001,49 @@ function archivePlayer(id,title){
  audio.pause();
  player.showModal();
 }
+function movieSources(title,year,id){
+ const sheet=document.createElement('dialog');
+ sheet.className='queueMenu movieSources';
+ sheet.innerHTML=`<div class="sourceHead"><h3>${esc(title)} ${esc(year)}</h3><form method="dialog"><button aria-label="Close">✕</button></form></div><p class="meta">External sites open in a new tab. Availability varies.</p>`;
+ const query=encodeURIComponent(title);
+ const market=navigator.language.split('-').pop().toLowerCase();
+ const region=['us','ca','au','de','fr','es','it','in','nz','ie','nl','br','mx','za','se','no','dk','fi','pl','jp'].includes(market)?market:'uk';
+ function add(name,url){
+  const link=document.createElement('a');
+  link.target='_blank';link.rel='noopener noreferrer';link.href=url;
+  link.innerHTML=`<b>${name}</b><small>Search ↗</small>`;
+  sheet.append(link);
+  return link;
+ }
+ add('ApexMovies','https://apexmovies.net/?s='+query);
+ const binge=add('Bingeflix','https://bingeflix.tv/search?q='+query);
+ add('Cinejoy','https://cinejoy.pk/search/'+query);
+ const wave=add('CineWave','https://watch.cinewave.qzz.io/search?q='+query);
+ add('JustWatch','https://www.justwatch.com/'+region+'/search?q='+query);
+ document.body.append(sheet);
+ const controller=new AbortController();
+ sheet.onclose=()=>{controller.abort();sheet.remove()};
+ sheet.showModal();
+ if(!id)return;
+ movieFeed('https://v3-cinemeta.strem.io/meta/movie/'+id+'.json',controller.signal).then(({meta})=>{
+  const tmdb=Number(meta?.moviedb_id);
+  if(!Number.isSafeInteger(tmdb)||tmdb<1||!sheet.open)return;
+  binge.href='https://bingeflix.tv/movie/'+tmdb+'/details';
+  wave.href='https://watch.cinewave.qzz.io/details/movie/'+tmdb;
+  for(const link of [binge,wave])link.querySelector('small').textContent='Movie details ↗';
+ }).catch(()=>{/* The title searches remain available. */});
+}
 function movieResults(box,items,free){
  const row=document.createElement('div');row.className='row';
  for(const x of items){
   const id=free?x.identifier:x.imdb_id||x.id;
   if(!(free?/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,150}$/:/^tt\d+$/).test(id))continue;
   const title=String(free?x.title:x.name),year=String((free?x.year:x.releaseInfo)||'').slice(0,4);
-  const card=document.createElement(free?'button':'a');
+  const card=document.createElement('button');
   card.className='card';
-  if(free)card.onclick=()=>archivePlayer(id,title);
-  else{
-   const market=navigator.language.split('-').pop().toLowerCase();
-   const region=['us','ca','au','de','fr','es','it','in','nz','ie','nl','br','mx','za','se','no','dk','fi','pl','jp'].includes(market)?market:'uk';
-   card.href='https://www.justwatch.com/'+region+'/search?'+new URLSearchParams({q:title});
-   card.target='_blank';card.rel='noopener noreferrer';
-  }
+  card.onclick=()=>free?archivePlayer(id,title):movieSources(title,year,id);
   const src=free?'https://archive.org/services/img/'+id:'https://images.metahub.space/poster/small/'+id+'/img';
-  card.innerHTML=`<div class="im"><img alt="" loading="lazy" referrerpolicy="no-referrer" src="${src}"></div><div class="t">${esc(title)}</div><div class="s">${esc(year)}${year?' · ':''}${free?'▶ Watch free':'Where to watch ↗'}</div>`;
+  card.innerHTML=`<div class="im"><img alt="" loading="lazy" referrerpolicy="no-referrer" src="${src}"></div><div class="t">${esc(title)}</div><div class="s">${esc(year)}${year?' · ':''}${free?'▶ Watch free':'Choose source'}</div>`;
   card.querySelector('img').onerror=e=>{e.target.parentNode.textContent=title.slice(0,1)};
   row.append(card);
  }
@@ -1022,14 +1055,17 @@ function onDemandPage(){
  const page=main();
  page.innerHTML=`<div class="page demand"><a href="#/movies">‹ Movies</a><h1>Movies on demand</h1>
  <form><input type="search" class="search" aria-label="Movie title" placeholder="Search for a movie" maxlength="120" required><button class="btn acc">Search</button></form>
- <p class="meta">Search your library, Cinemeta and Internet Archive. Watch free titles here or check streaming options on JustWatch.</p>
- <div id="ownedFilms"></div><h2>Free to watch</h2><div id="archiveFilms"></div>
+ <p class="meta">Search your library, Cinemeta and Internet Archive. Watch free titles here or choose an external site.</p>
+ <button class="chip" id="sourceSearch" hidden>Search external sites ↗</button><div id="ownedFilms"></div><h2>Free to watch</h2><div id="archiveFilms"></div>
  <h2>Where to watch</h2><div id="otherFilms"></div></div>`;
  const form=$('.demand form'),input=$('input',form);
  let current;
  function searchFilms(){
   const q=input.value.trim();
   if(!q)return;
+  const sources=$('#sourceSearch');
+  sources.hidden=false;
+  sources.onclick=()=>movieSources(q,'');
   current?.abort();
   const controller=current=new AbortController(),signal=controller.signal;
   const timer=setTimeout(()=>controller.abort(),12000);
