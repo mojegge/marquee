@@ -1560,6 +1560,7 @@ async function wrappedPage(){
  setNav('wrapped');
  const Y=new Date().getMonth()<1?new Date().getFullYear()-1:new Date().getFullYear();
  main().innerHTML=`<div class="page"><div class="loader" style="padding-top:30vh"><i></i></div><div class="empty">Crunching your ${Y}…</div></div>`;
+ const snap=await loadWrappedSnap(Y);if(snap){showWrapped(snap);return}
  const f={userId:U(),Recursive:true,Filters:'IsPlayed',Fields:'Genres,RunTimeTicks,DateCreated',EnableImageTypes:'Primary',ImageTypeLimit:1,EnableTotalRecordCount:true};
  const [songs,vids,log]=await Promise.all([
   fetchAll('/Items',{...f,IncludeItemTypes:'Audio'}),
@@ -1611,7 +1612,24 @@ async function wrappedPage(){
   if(movies.length)h+=`<section class="wc c-lime"><div class="wi"><div class="wk">Films you watched</div><div class="wposters">${movies.slice(0,12).map(m=>`<a href="#/item/${m.Id}" class="wart poster" style="background-image:url('${img(m,'Primary',300)}')"></a>`).join('')}</div></div></section>`;
  }
  h+=`<section class="wc c-grad"><div class="wi"><div class="wk">That's a wrap</div><div class="wbig">${Y}</div><div class="wsum">${plays?`<div><b>${fmt(mins)}</b><small>minutes of music</small></div><div><b>${esc(topArts[0]?.name||'-')}</b><small>top artist</small></div><div><b>${esc(topSongs[0]?.Name||'-')}</b><small>top song</small></div>`:''}${V_.length?`<div><b>${fmt(Math.round(vidMins/60))}h</b><small>watched</small></div>`:''}${topShows[0]?`<div><b>${esc(topShows[0].name)}</b><small>top show</small></div>`:''}</div><p class="wl" style="opacity:.7;font-size:13px">Counted from your play history on this server.</p></div></section></div>`;
- main().innerHTML=h;window.scrollTo(0,0);
+ const snapObj={year:Y,created:new Date().toISOString(),html:h.split(base).join('{{BASE}}'),topSongs:topSongs.map(s=>({Id:s.Id,Name:s.Name,Artists:s.Artists,AlbumArtist:s.AlbumArtist,Album:s.Album,AlbumId:s.AlbumId,AlbumPrimaryImageTag:s.AlbumPrimaryImageTag,ImageTags:s.ImageTags,RunTimeTicks:s.RunTimeTicks,Type:'Audio',UserData:{IsFavorite:s.UserData?.IsFavorite}}))};
+ await saveWrappedSnap(snapObj);showWrapped(snapObj);
+}
+/* Wrapped is a snapshot: made once per person per year, then it never changes. Stored on the NAS (and this device as a backup). */
+async function loadWrappedSnap(Y){
+ const key='wrapped_'+U()+'_'+Y;
+ if(MUSIC_API){try{const r=await mapi('/wrapped/'+Y);if(r?.html){S.set(key,r);return r}}catch{}}
+ return S.get(key,null);
+}
+async function saveWrappedSnap(o){
+ S.set('wrapped_'+U()+'_'+o.year,o);
+ if(MUSIC_API){try{const r=await mapi('/wrapped/'+o.year,{method:'PUT',body:JSON.stringify(o)});if(r?.html&&r.created!==o.created)Object.assign(o,r)}catch{}}
+}
+function showWrapped(o){
+ const made=new Date(o.created).toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'});
+ main().innerHTML=o.html.split('{{BASE}}').join(base).replace('Counted from your play history on this server.',`Your ${o.year} Wrapped, made on ${made}. These numbers are fixed.`);
+ window.scrollTo(0,0);
+ const topSongs=o.topSongs||[];
  $$('[data-wplay]').forEach(b=>b.onclick=async()=>{if(b.dataset.wplay==='top')playTracks(topSongs,0);else{const r=await api(`/Items?${qs({userId:U(),ArtistIds:b.dataset.id,IncludeItemTypes:'Audio',Recursive:true,SortBy:'PlayCount',SortOrder:'Descending',Limit:50})}`);playTracks(r.Items,0)}});
 }
 
