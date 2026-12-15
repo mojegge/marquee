@@ -1077,19 +1077,33 @@ function onDemandPage(){
  <form><input type="search" class="search" aria-label="Movie title" placeholder="Search for a movie" maxlength="120" required><button class="btn acc">Search</button></form>
  <p class="meta">Search your library, Cinemeta and Internet Archive. Choose a movie to watch inside Marquee. Availability varies by source.</p>
  <details id="streamSettings"><summary>Streaming settings</summary>
- <p class="meta">For Real-Debrid, paste the Install link from <a href="https://torrentio.strem.fun/configure" target="_blank" rel="noopener noreferrer">Torrentio</a>. Marquee uses only cached RD+ streams from Torrentio after checking your library. Other direct-stream add-ons also work.</p>
- <p class="meta">Keep this link private. It may contain your token. This tab saves it until logout or close. The add-on receives the movie’s IMDb ID.</p>
- <form class="addon"><input class="search" type="password" autocomplete="off" placeholder="Paste Install link or manifest URL" autocapitalize="none" spellcheck="false" aria-label="Stremio manifest URL" required><button class="btn">Connect</button><button class="chip" type="button" id="disconnect">Disconnect</button></form></details>
+ <p class="meta">Paste your <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a> to generate a Torrentio link on this device, or paste an existing add-on link.</p>
+ <p class="meta">When you look up streams, Torrentio receives your token and the movie’s IMDb ID. This tab keeps the private link until disconnect, logout or close. Anyone with the link can use your token.</p>
+ <form class="addon"><input class="search" type="password" autocomplete="off" placeholder="Real-Debrid token or Install link" autocapitalize="none" spellcheck="false" aria-label="Real-Debrid token or add-on link" required><button class="btn">Connect</button><button class="chip" type="button" id="copyManifest">Copy private link</button><button class="chip" type="button" id="disconnect">Disconnect</button></form></details>
  <div id="movieStatus" role="status"></div><div id="ownedFilms"></div><h2>Free to watch</h2><div id="archiveFilms"></div>
  <h2>Movie catalog</h2><div id="otherFilms"></div></div>`;
  const form=$('.demand form'),input=$('input',form);
  const key='movieAddon:'+auth.userId,settings=$('#streamSettings'),status=$('#movieStatus');
- const label=()=>{$('summary',settings).textContent=!sessionStorage.getItem(key)?'Streaming settings':directURL(sessionStorage.getItem(key))?.hostname==='torrentio.strem.fun'?'Streaming settings · Torrentio saved':'Streaming settings · Add-on saved'};
+ const label=()=>{
+  const saved=sessionStorage.getItem(key);
+  const provider=directURL(saved)?.hostname==='torrentio.strem.fun'?'Torrentio':'Add-on';
+  $('summary',settings).textContent='Streaming settings'+(saved?' · '+provider+' saved':'');
+  $('#copyManifest').hidden=$('#disconnect').hidden=!saved;
+ };
  label();
+ $('#copyManifest').onclick=async()=>{
+  const saved=sessionStorage.getItem(key);
+  if(!saved)return;
+  try{await navigator.clipboard.writeText(saved);toast('Private link copied. Keep it secret.')}
+  catch{toast('Could not copy. Allow clipboard access and try again.')}
+ };
  $('.addon').onsubmit=e=>{
   e.preventDefault();
-  const field=$('input',e.target),url=directURL(field.value.trim().replace(/^stremio:\/\//i,'https://'));
-  if(!url||!url.pathname.endsWith('/manifest.json'))return toast('Paste the full Install link ending in manifest.json.');
+  const field=$('input',e.target),value=field.value.trim();
+  const url=/^[a-zA-Z0-9_-]{20,128}$/.test(value)
+   ?new URL('https://torrentio.strem.fun/realdebrid='+value+'/manifest.json')
+   :directURL(value.replace(/^stremio:\/\//i,'https://'));
+  if(!url||!url.pathname.endsWith('/manifest.json'))return toast('Check your Real-Debrid token or paste a full Install link.');
   if(url.hostname==='torrentio.strem.fun'&&!/realdebrid(?:=|%3d)[^|/]+/i.test(url.pathname)){
    toast('Choose Real-Debrid in Torrentio and copy the configured Install link.');return;
   }
