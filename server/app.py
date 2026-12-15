@@ -59,6 +59,64 @@ def thumb(t):
     u = th[-1]["url"]
     return re.sub(r"=w\d+-h\d+", "=w544-h544", u)
 
+def names(item):
+    return [a["name"] for a in item.get("artists") or [] if a.get("name")]
+
+
+def catalog_card(item, kind):
+    return {"id": item["browseId"], "title": item.get("artist") or item.get("title") or "",
+            "kind": kind, "thumb": thumb(item), "artist": ", ".join(names(item)),
+            "year": item.get("year")}
+
+
+def catalog(kind, value):
+    key = (kind, value)
+    hit = _search_cache.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    if kind in ("artists", "albums"):
+        results = ytm.search(value, filter=kind, limit=12)
+        out = {"results": [catalog_card(x, kind[:-1]) for x in results if x.get("browseId")]}
+    else:
+        artist = kind == "artist"
+        data = ytm.get_artist(value) if artist else ytm.get_album(value)
+        title = data.get("name") or data.get("title") or ""
+        out = {"title": title, "thumb": thumb(data), "artist": ", ".join(names(data)),
+               "albums": [], "singles": [], "tracks": [], "partial": False}
+        tracks = data.get("tracks") or []
+        if artist:
+            shelf = data.get("songs") or {}
+            tracks = shelf.get("results") or []
+            if shelf.get("browseId"):
+                try:
+                    tracks = ytm.get_playlist(shelf["browseId"], limit=None)["tracks"] or tracks
+                except Exception:
+                    out["partial"] = True
+            elif tracks:
+                out["partial"] = True
+            for section in ("albums", "singles"):
+                shelf = data.get(section) or {}
+                albums = shelf.get("results") or []
+                if shelf.get("params") and shelf.get("browseId"):
+                    try:
+                        albums = ytm.get_artist_albums(shelf["browseId"], shelf["params"], limit=None)
+                    except Exception:
+                        out["partial"] = True
+                out[section] = [catalog_card(x, "album") for x in albums if x.get("browseId")]
+        for t in tracks:
+            if not t.get("videoId") or t.get("isAvailable") is False:
+                continue
+            out["tracks"].append({"videoId": t["videoId"], "title": t.get("title") or "",
+                "artists": names(t) or ([title] if artist else names(data)),
+                "album": (t.get("album") or {}).get("name") if artist else title,
+                "duration": t.get("duration_seconds") or 0, "thumb": thumb(t) or out["thumb"]})
+    if len(_search_cache) > 500:
+        _search_cache.clear()
+    if not out.get("partial"):
+        _search_cache[key] = (time.time() + 900, out)
+    return out
+
+
 def search(q):
     key = q.lower().strip()
     hit = _search_cache.get(key)
@@ -311,6 +369,14 @@ class H(BaseHTTPRequestHandler):
         if not check_token(tok):
             return self.send_json({"error": "Sign in to Marquee first"}, 401)
         try:
+            if path == "/catalog" and method == "GET":
+                kind = (qs.get("kind") or [""])[0]
+                value = (qs.get("q") or [""])[0].strip()
+                if kind in ("artist", "album") and re.fullmatch(r"[\w-]{2,160}", value):
+                    return self.send_json(catalog(kind, value))
+                if kind in ("artists", "albums") and 2 <= len(value) <= 200:
+                    return self.send_json(catalog(kind, value))
+                return self.send_json({"error": "Invalid catalog request"}, 400)
             if path == "/search" and method == "GET":
                 q = (qs.get("q") or [""])[0].strip()
                 return self.send_json({"results": search(q) if len(q) > 1 else []})
