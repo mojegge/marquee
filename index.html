@@ -1024,6 +1024,36 @@ function directURL(value){
   if(url.protocol==='https:'&&!url.username&&!url.password)return url;
  }catch{}
 }
+function movieAddonKey(){
+ return 'movieAddon:'+JSON.stringify([auth.servers?.[0]||auth.server,U()]);
+}
+function savedMovieAddon(){
+ const key=movieAddonKey(),legacyKey='movieAddon:'+U();
+ const saved=S.get(key,null),legacy=sessionStorage.getItem(legacyKey);
+ if(legacy){
+  // Keep an open tab's old connection unless another tab already saved or cleared it.
+  try{
+   if(saved===null)S.set(key,legacy);
+   sessionStorage.removeItem(legacyKey);
+  }catch{} // An older connection still works in this tab if device storage is full.
+ }
+ return saved??legacy??'';
+}
+function saveMovieAddon(value){
+ const key=movieAddonKey();
+ // An empty value also prevents an older tab from restoring a forgotten connection.
+ try{S.set(key,value)}
+ catch(err){
+  if(value)throw err;
+  localStorage.removeItem('mq_'+key);
+ }
+ sessionStorage.removeItem('movieAddon:'+U());
+}
+function movieAddonURL(value=savedMovieAddon()){
+ return /^[a-zA-Z0-9_-]{20,128}$/.test(value)
+  ?new URL('https://torrentio.strem.fun/realdebrid='+value+'/manifest.json')
+  :directURL(value.replace(/^stremio:\/\//i,'https://'));
+}
 function moviePreference(name,fallback){
  return S.get('moviePref:'+auth.userId+':'+name,fallback);
 }
@@ -1221,7 +1251,7 @@ function playDirect(movie,urls,index=0,position){
  session.retry=async()=>{
   const position=session.retryTime??(vid.currentTime||session.startSec);
   if(index+1<urls.length&&!session.failed)return playDirect(movie,urls,index+1,position);
-  const manifest=sessionStorage.getItem('movieAddon:'+auth.userId);
+  const manifest=movieAddonURL();
   if(!manifest){session.reason='Reconnect in Movies settings';return}
   const request=new AbortController();
   const timeout=setTimeout(()=>request.abort(),movie.converted?60000:12000);
@@ -1309,7 +1339,6 @@ function playDirect(movie,urls,index=0,position){
  attach(url,session.startSec);
 }
 function movieSearch(box,status,compact=false){
- const key='movieAddon:'+auth.userId;
  let current,pending;
  function cancel(){current?.abort();current=null;pending?.abort();status.textContent='';box.replaceChildren()}
  function search(q){
@@ -1366,7 +1395,7 @@ function movieSearch(box,status,compact=false){
    });
   }
   update(api('/Items?'+qs({userId:U(),searchTerm:q,Recursive:true,IncludeItemTypes:'Movie',Fields:'ProductionYear,ProviderIds',Limit:100}),{signal}),data=>local=data.Items||[]);
-  const online=sessionStorage.getItem(key)&&navigator.onLine;
+  const online=savedMovieAddon()&&navigator.onLine;
   update(online?indexedMovies({q},signal,'https://v3-cinemeta.strem.io/catalog/movie/top/search='+encodeURIComponent(q)+'.json'):Promise.resolve({metas:[]}),data=>remote=data.metas.slice(0,36));
  }
  async function watch(movie){
@@ -1383,8 +1412,8 @@ function movieSearch(box,status,compact=false){
     owned=exact?.Items?.find(x=>x.ProviderIds?.Imdb===movie.id);
    }
    if(owned){clearTimeout(timer);status.textContent='';return await playVideo(owned.Id)}
-   const manifest=sessionStorage.getItem(key);
-   movie.torrentio=directURL(manifest)?.hostname==='torrentio.strem.fun';
+   const manifest=movieAddonURL();
+   movie.torrentio=manifest?.hostname==='torrentio.strem.fun';
    let runtimeLookup;
    if(movie.torrentio&&movieConversionEnabled()){
     const lookup=new AbortController();
@@ -1419,6 +1448,18 @@ function onDemandPage(){
  main().innerHTML='<div class="page"><h1>Movies</h1><div id="movieFinder"></div></div>';
  setupMovies();
 }
+function fillMovieConnection(){
+ const field=$('.addon input');
+ if(!field||!auth?.userId)return;
+ const saved=savedMovieAddon();
+ field.value=saved;
+ $('#copyManifest').hidden=$('#disconnect').hidden=!saved;
+ $('.addon .btn').textContent=saved?'Update connection':'Connect';
+}
+window.addEventListener('storage',e=>{
+ if(auth?.userId&&e.key==='mq_'+movieAddonKey())fillMovieConnection();
+});
+window.addEventListener('pageshow',e=>{if(e.persisted)fillMovieConnection()});
 function setupMovies(){
  const page=$('#movieFinder');page.className='demand';
  page.innerHTML=`<form><input type="search" class="search" aria-label="Movie title" placeholder="Search movies" maxlength="120"><button class="btn acc">Search</button></form>
@@ -1432,11 +1473,12 @@ function setupMovies(){
  <p class="meta">In compatibility mode, Auto starts at up to 1080p and switches to 720p if playback keeps buffering. Fast start uses up to 720p from the beginning. Highest quality keeps up to 1080p.</p>
  <h3>Connection</h3>
  <p class="meta">Paste your <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a> to generate a Torrentio link on this device, or paste an existing add-on link.</p>
- <p class="meta">While connected, your server caches movie matches from Cinemeta and remembers playback results for up to seven days. When you look up streams, Torrentio receives your token and the movie’s IMDb ID. This tab keeps the private link until disconnect, logout or close. Anyone with the link can use your token.</p>
+ <p class="meta">Connect saves your token or link in this browser for your Marquee account. Disconnect or sign out to erase it. Anyone with the private link can use your token.</p>
+ <p class="meta">While connected, your server caches movie matches from Cinemeta and remembers playback results for up to seven days. When you look up streams, Torrentio receives your token and the movie’s IMDb ID.</p>
  <form class="addon"><input class="search" type="password" autocomplete="off" placeholder="Real-Debrid token or Install link" autocapitalize="none" spellcheck="false" aria-label="Real-Debrid token or add-on link" required><button class="btn">Connect</button><button class="chip" type="button" id="copyManifest">Copy private link</button><button class="chip" type="button" id="disconnect">Disconnect</button></form></details>
  <div id="movieStatus" role="status"></div><div id="films"></div>`;
  const form=$('.demand form'),input=$('input',form);
- const key='movieAddon:'+auth.userId,settings=$('#streamSettings'),status=$('#movieStatus');
+ const settings=$('#streamSettings'),status=$('#movieStatus');
  const quality=$('#movieQuality'),english=$('#englishOnly');
  const convert=$('#movieConvert');
  convert.checked=movieConversionEnabled();
@@ -1445,34 +1487,28 @@ function setupMovies(){
  english.checked=moviePreference('strict',true);
  quality.onchange=()=>S.set('moviePref:'+auth.userId+':quality',quality.value);
  english.onchange=()=>S.set('moviePref:'+auth.userId+':strict',english.checked);
- const label=()=>{
-  const saved=sessionStorage.getItem(key);
-  $('summary',settings).textContent='Playback settings';
-  $('#copyManifest').hidden=$('#disconnect').hidden=!saved;
- };
- label();
+ fillMovieConnection();
  $('#copyManifest').onclick=async()=>{
-  const saved=sessionStorage.getItem(key);
-  if(!saved)return;
-  try{await navigator.clipboard.writeText(saved);toast('Private link copied. Keep it secret.')}
+  const url=movieAddonURL();
+  if(!url)return;
+  try{await navigator.clipboard.writeText(url.href);toast('Private link copied. Keep it secret.')}
   catch{toast('Could not copy. Allow clipboard access and try again.')}
  };
  $('.addon').onsubmit=e=>{
   e.preventDefault();
   const field=$('input',e.target),value=field.value.trim();
-  const url=/^[a-zA-Z0-9_-]{20,128}$/.test(value)
-   ?new URL('https://torrentio.strem.fun/realdebrid='+value+'/manifest.json')
-   :directURL(value.replace(/^stremio:\/\//i,'https://'));
+  const url=movieAddonURL(value);
   if(!url||!url.pathname.endsWith('/manifest.json'))return toast('Check your Real-Debrid token or paste a full Install link.');
   if(url.hostname==='torrentio.strem.fun'&&!/realdebrid(?:=|%3d)[^|/]+/i.test(url.pathname)){
    toast('Choose Real-Debrid in Torrentio and copy the configured Install link.');return;
   }
-  sessionStorage.setItem(key,url.href);field.value='';settings.open=false;label();run();
+  try{saveMovieAddon(value)}
+  catch{return toast('Could not save your connection. Check your browser’s website storage.')}
+  fillMovieConnection();settings.open=false;run();
  };
  $('#disconnect').onclick=()=>{
-  $('.addon input').value='';
   sessionStorage.removeItem('movieConvert:'+auth.userId);convert.checked=false;
-  sessionStorage.removeItem(key);label();run();
+  saveMovieAddon('');fillMovieConnection();run();
  };
  let debounce;
  const movies=movieSearch($('#films'),status);
@@ -2722,7 +2758,7 @@ function loginPage(msg){
    const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',$('#usr').value);start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
-function logout(){sessionStorage.removeItem('movieConvert:'+auth?.userId);sessionStorage.removeItem('movieAddon:'+auth?.userId);releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
+function logout(){sessionStorage.removeItem('movieConvert:'+auth?.userId);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
 
 /* ---------- router ---------- */
 async function route(){
@@ -2748,6 +2784,7 @@ async function route(){
 window.addEventListener('hashchange',()=>{if(!vpOpen&&!npOpen){route();if(!location.hash.startsWith('#/item/')||true)window.scrollTo(0,0)}});
 async function start(){
  if(!auth?.token)return loginPage();
+ savedMovieAddon(); // Move an existing tab's connection before Safari closes it.
  app.innerHTML='<div class="loader" style="padding-top:40vh"><i></i></div>';
  localMode=false;
  try{await openDownloads()}catch{toast('Device storage unavailable')}
