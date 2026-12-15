@@ -561,7 +561,7 @@ async function musicPage(libId){
  await load();
  if(musicTab==='playlists'&&MUSIC_API)mapi('/imports').then(r=>{
   const g=$('#mbody');if(!g||musicTab!=='playlists'||!r.imports?.length)return;
-  g.insertAdjacentHTML('afterbegin',`<h2>From Spotify</h2><div class="recordShelf">${r.imports.map(x=>`<a href="#/import/${esc(x.id)}">${x.image?`<img loading="lazy" class="album" src="${esc(x.image)}" alt="">`:'<img class="album" alt="">'}<b>${esc(x.name)}</b><small>${x.count} songs</small></a>`).join('')}</div><h2>On your NAS</h2>`);
+  g.insertAdjacentHTML('afterbegin',`<div class="records"><h2>From Spotify</h2><div class="recordShelf">${r.imports.map(x=>`<a href="#/import/${esc(x.id)}">${x.image?`<img loading="lazy" class="album" src="${esc(x.image)}" alt="">`:'<img class="album" alt="">'}<b>${esc(x.name)}</b><small>${x.count} songs</small></a>`).join('')}</div></div><h2>On your NAS</h2>`);
  }).catch(()=>{});
  const io=new IntersectionObserver(es=>{if(es[0].isIntersecting)load()},{rootMargin:'800px'});if($('#more'))io.observe($('#more'));
 }
