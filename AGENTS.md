@@ -27,3 +27,12 @@ needed, and none should be added to this public repo.
   `GET /api/jobs`. Every call except health needs a valid Jellyfin token.
 - The updater syncs `server/` to the NAS too; `app.py` restarts itself when it
   changes. All settings are environment variables set on the NAS, never in git.
+
+## Commit credit
+The owner likes seeing which AI made each change. End every commit message
+with a blank line and a co-author trailer naming yourself, for example:
+
+    Co-authored-by: Codex <noreply@openai.com>
+
+(Claude uses `Co-Authored-By: Claude <noreply@anthropic.com>`.) Keep the trailer
+on squash merges too.
