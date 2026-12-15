@@ -284,6 +284,9 @@ button.route.active{color:var(--acc)!important}
 .queueTop button{color:var(--acc);padding:6px}
 .queueTop{flex-wrap:wrap;gap:4px;font-size:13px}
 #mixToggle{color:var(--ink);background:#fff1;border-radius:12px}
+#mixPreview{color:var(--ink);background:#fff1;border-radius:12px}
+#mixDemo{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:90;background:#1c1c1ef2;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-radius:16px;padding:14px;width:min(92vw,420px);display:grid;gap:10px;box-shadow:0 10px 40px #0008}
+#mixDemo audio{width:100%}#mixDemo div{display:flex;gap:16px;justify-content:flex-end}#mixDemo a,#mixDemo button{color:var(--ink);background:none;border:0;font:inherit;cursor:pointer}
 #mixToggle[aria-pressed=true]{color:#111;background:var(--ink)}
 #np .queue{display:block;min-height:0;overscroll-behavior:contain}
 @media(prefers-reduced-motion:no-preference){
@@ -1716,6 +1719,24 @@ async function djClip(src,start,dur){
  if(!r.ok)throw new Error('clip '+r.status);
  return ctx.decodeAudioData(await r.arrayBuffer());
 }
+// Render the planned transition into the next song on the NAS and play it in a small player
+async function previewMix(){
+ const a=Q.list[Q.i],b=Q.list[mixIndex()];if(!a||!b)return;
+ const btn=$('#mixPreview');if(btn){btn.disabled=true;btn.textContent='Mixing…'}
+ toast('Making the mix preview, this takes about 20 seconds');
+ try{
+  const r=await fetch(`${MUSIC_API}/mixdemo?${qs({from:a.Id,to:b.Id})}`,{headers:{'X-Emby-Token':auth.token}});
+  if(!r.ok)throw new Error('mix '+r.status);
+  const url=URL.createObjectURL(await r.blob());
+  if(!audio.paused)audio.pause();
+  $('#mixDemo')?.remove();
+  const box=document.createElement('div');box.id='mixDemo';
+  box.innerHTML=`<b>${esc(a.Name)} → ${esc(b.Name)}</b><audio controls autoplay src="${url}"></audio><div><a href="${url}" download="${esc((a.Name+' into '+b.Name).replace(/[\\/:*?"<>|]/g,''))}.mp3">Save</a><button>Close</button></div>`;
+  box.querySelector('button').onclick=()=>{box.remove();URL.revokeObjectURL(url)};
+  document.body.appendChild(box);
+ }catch(e){toast('Could not make the preview')}
+ finally{if(btn){btn.disabled=false;btn.textContent='Hear next mix'}}
+}
 function djCheck(){
  const plan=djPlan.plan,index=mixIndex(),track=Q.list[index];
  if(fade||audio.paused||audio.seeking||audio.ended||!track||wireless())return;
@@ -2196,7 +2217,7 @@ function renderNP(){
  el.classList.toggle('paused',audio.paused);
  const fav=t.UserData?.IsFavorite;
  el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-lyrics" aria-pressed="${npLyrics}">Lyrics</button><button id="np-device" aria-label="Device download options" style="min-width:36px;height:40px">${savedSongs.has(t.Id)?ic('check','width=19 height=19'): "•••"}</button><button id="np-q" aria-label="Queue">${ic('list','width=24 height=24')}</button></div>
- ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">${autoMix?'Auto Mix':mixSeconds?'Fade '+mixSeconds+'s':'Mix off'}</button><button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
+ ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">${autoMix?'Auto Mix':mixSeconds?'Fade '+mixSeconds+'s':'Mix off'}</button>${autoMix&&MUSIC_API&&Q.list[mixIndex()]?'<button id="mixPreview">Hear next mix</button>':''}<button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
  <div style="width:100%;display:flex;align-items:center;gap:10px"><div class="tt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.Name)}</div>${routeButton('np-air')}${t.yt?`<button id="np-add" class="btn" style="padding:7px 12px;font-size:13px">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=24 height=24'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
  <div class="ta" id="np-artist">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div>
  <input type="range" id="np-seek" ${aDur()?'':'disabled'} min="0" max="100" step="0.1" value="${audioProgress()}"><div class="times"><span id="np-cur">${audioElapsed()}</span><span id="np-dur">${audioTotal()}</span></div>
@@ -2206,7 +2227,7 @@ function renderNP(){
  if(npLyrics)showLyrics(t);
  $('#np-device').onclick=()=>queueMenu([t],t.Name);
  $('#np-q').onclick=()=>{npLyrics=false;npQueue=!npQueue;renderNP()};
- if(npQueue){bindTracks($('#npql'),Q.list,true);$('#clearQ').onclick=clearQueue;$('#mixToggle').onclick=()=>{setMix(mixSeconds?0:S.get('lastMix','auto'));renderNP()};$('#npql .playing')?.scrollIntoView({block:'center'})}
+ if(npQueue){bindTracks($('#npql'),Q.list,true);$('#clearQ').onclick=clearQueue;$('#mixToggle').onclick=()=>{setMix(mixSeconds?0:S.get('lastMix','auto'));renderNP()};if($('#mixPreview'))$('#mixPreview').onclick=previewMix;$('#npql .playing')?.scrollIntoView({block:'center'})}
  refreshAudioOutput();
  $('#np-pp').onclick=toggleAudio;$('#np-next').onclick=()=>next();$('#np-prev').onclick=prev;
  if(t.yt){$('#np-add').onclick=()=>addToNas(t)}else $('#np-fav').onclick=async e=>{const b=e.currentTarget;await api(`/UserFavoriteItems/${t.Id}?${qs({userId:U()})}`,{method:fav?'DELETE':'POST'});t.UserData={...(t.UserData||{}),IsFavorite:!fav};renderNP();toast(fav?'Removed from favourites':'Added to favourites')};

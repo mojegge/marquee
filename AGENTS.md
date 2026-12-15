@@ -45,6 +45,8 @@ on squash merges too.
   too far apart) or `fade`, plus `slowA` (ease A's tempo toward B) and a glide of
   B back to normal speed. Endpoints: `GET /api/mixplan?from=<id>&to=<id>`,
   `GET /api/analyze/<id>`, `GET /api/clip?src=&start=&dur=` (WAV, for loops).
+  `GET /api/mixdemo?from=&to=` renders the planned transition to an mp3
+  (`server/render.py`, mirrors djStart); the queue's "Hear next mix" button uses it.
   Ids are Jellyfin item ids or `yt:<videoId>`.
 - The player side is the "DJ-style Auto Mix" block in `index.html` (djFetchPlan,
   djCheck, djStart). Every deck runs through a Web Audio chain

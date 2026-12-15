@@ -1,0 +1,179 @@
+"""Render an Auto Mix transition to an audio file, the way the app plays it.
+
+Used for /api/mixdemo: you can hear (and keep) what a planned transition sounds like
+without waiting for the song to end. Mirrors djStart() in index.html: the "beat slows"
+ease, the bar loop, equal-power fades, the bass swap, the high-pass sweep and the echo out.
+"""
+import subprocess
+
+import numpy as np
+
+SR = 44100
+PRE = 16.0    # seconds of song A before the transition
+POST = 16.0   # seconds of song B after it
+
+
+def segment(url, start, dur, headers=None):
+    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+    if headers:
+        cmd += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
+    cmd += ["-ss", f"{max(0.0, start):.3f}", "-i", url, "-t", f"{max(0.1, dur):.3f}",
+            "-ac", "2", "-ar", str(SR), "-f", "f32le", "-"]
+    out = subprocess.run(cmd, capture_output=True, timeout=120)
+    if out.returncode != 0 or not out.stdout:
+        raise RuntimeError("decode failed: " + out.stderr.decode(errors="ignore")[-200:])
+    x = np.frombuffer(out.stdout, dtype=np.float32).reshape(-1, 2).copy()
+    if start < 0:  # pad silence before the song starts
+        x = np.vstack([np.zeros((int(-start * SR), 2), np.float32), x])
+    return x
+
+
+def stretch(x, rate):
+    """Change speed without changing pitch (like the browser's preservesPitch)."""
+    if abs(rate - 1) < 1e-3 or len(x) == 0:
+        return x
+    out = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",
+                          "-af", f"atempo={rate:.5f}", "-f", "f32le", "-"],
+                         input=x.astype(np.float32).tobytes(), capture_output=True, timeout=120)
+    if out.returncode != 0:
+        return x
+    return np.frombuffer(out.stdout, dtype=np.float32).reshape(-1, 2).copy()
+
+
+def ramp_chunks(x, r0, r1, steps=6):
+    """Speed glide from r0 to r1 across x, in small constant-speed steps."""
+    if abs(r0 - 1) < 1e-3 and abs(r1 - 1) < 1e-3:
+        return x
+    parts = np.array_split(x, steps)
+    return np.vstack([stretch(p, r0 + (r1 - r0) * (k + 0.5) / steps) for k, p in enumerate(parts) if len(p)])
+
+
+def _sos(kind, hz):
+    from scipy.signal import butter
+    return butter(2, hz, btype=kind, fs=SR, output="sos")
+
+
+def _filt(kind, hz, x):
+    from scipy.signal import sosfilt
+    return sosfilt(_sos(kind, hz), x, axis=0).astype(np.float32)
+
+
+def env(n, points):
+    """Piecewise-linear envelope over n samples from [(seconds, value), ...]."""
+    t = np.arange(n) / SR
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return np.interp(t, xs, ys).astype(np.float32)[:, None]
+
+
+def place(out, x, at):
+    i = int(at * SR)
+    if i >= len(out):
+        return
+    m = min(len(x), len(out) - i)
+    out[i:i + m] += x[:m]
+
+
+def render(plan, a_url, b_url, a_headers=None, b_headers=None):
+    typ = plan["type"]
+    at = plan["bAt"] if typ == "echo" else plan["aStart"]  # A's position when the transition starts
+
+    # ---- song A up to the transition (with the "beat slows" ease)
+    slow = plan.get("slowA") if typ != "echo" else None
+    rateA = 1.0
+    if slow and slow["to"] > slow["from"]:
+        f = max(at - PRE, slow["from"])
+        head = segment(a_url, at - PRE, f - (at - PRE), a_headers) if f > at - PRE else np.zeros((0, 2), np.float32)
+        ease = segment(a_url, f, at - f, a_headers)
+        frac0 = (f - slow["from"]) / (slow["to"] - slow["from"])
+        r0 = 1 + (slow["rate"] - 1) * frac0
+        preA = np.vstack([head, ramp_chunks(ease, r0, slow["rate"])])
+        rateA = slow["rate"]
+    else:
+        preA = segment(a_url, at - PRE, PRE, a_headers)
+    T0 = len(preA) / SR
+
+    bar = plan.get("barA", 2.0) / rateA
+    if typ == "echo":
+        overlap = bar
+    elif typ == "fade":
+        overlap = max(2.0, (plan["aEnd"] - plan["aStart"]) / rateA)
+    else:
+        overlap = max(bar * 2, (plan["aEnd"] - plan["aStart"]) / rateA)
+
+    # ---- song B: plan speed through the overlap, then glides back to normal
+    rateB = 1.0 if typ == "echo" else float(plan.get("rateB") or 1)
+    hold = overlap + (bar * 3 if typ == "echo" else 0)
+    glide = (plan.get("glideBars") or 4) * plan.get("barA", 2.0)
+    b1 = segment(b_url, plan["bStart"], hold * rateB, b_headers)
+    b2 = segment(b_url, plan["bStart"] + hold * rateB, glide * (rateB + 1) / 2, b_headers)
+    b3 = segment(b_url, plan["bStart"] + hold * rateB + glide * (rateB + 1) / 2, POST, b_headers)
+    B = np.vstack([stretch(b1, rateB), ramp_chunks(b2, rateB, 1.0), b3])
+
+    total = T0 + len(B) / SR
+    out = np.zeros((int(total * SR) + SR, 2), np.float32)
+    out[:len(preA)] += preA
+
+    # ---- song A after the transition point
+    tail_len = overlap + bar * 4
+    if typ == "loop" and plan.get("loop"):
+        lp = plan["loop"]
+        clip = stretch(segment(a_url, lp["start"], lp["len"], a_headers), rateA)
+        reps = int(np.ceil(tail_len * SR / max(1, len(clip))))
+        At = np.tile(clip, (reps, 1))[:int(tail_len * SR)]
+    else:
+        At = stretch(segment(a_url, at, tail_len * rateA, a_headers), rateA)
+    n = len(At)
+
+    if typ == "echo":
+        q = bar / 4
+        dry = env(n, [(0, 1), (q, 1), (q + 0.08, 0), (tail_len, 0)])
+        send = env(n, [(0, 0), (0.03, 0.8), (q, 0.8), (q + 0.05, 0), (tail_len, 0)])
+        wet_in = At * send
+        hpw = env(n, [(0, 0), (q, 1), (tail_len, 1)])  # high-pass rises 150 -> 1800 Hz
+        wet_in = _filt("high", 150, wet_in) * (1 - hpw) + _filt("high", 1800, wet_in) * hpw
+        d = int(min(1.5, plan.get("barA", 2.0) / 4 * 0.75 / rateA) * SR)
+        wet = np.zeros_like(wet_in)
+        g = 1.0
+        for k in range(1, 9):  # feedback 0.5
+            if k * d >= n:
+                break
+            wet[k * d:] += wet_in[:n - k * d] * g
+            g *= 0.5
+        place(out, At * dry + wet, T0)
+        place(out, B, T0)
+    else:
+        # bass swap on a downbeat halfway, B's lows cut before it, A's after it
+        swap = round(overlap / bar / 2) * bar
+        sw = min(0.3, bar / 8)
+        cut = 10 ** (-30 / 20)
+        gA = env(n, [(0, 1), (overlap * 0.45, 1)] + [(overlap * 0.45 + overlap * 0.55 * k / 12, float(np.cos(k / 12 * np.pi / 2))) for k in range(1, 13)] + [(tail_len, 0)])
+        lowA = _filt("low", 220, At)
+        shA = env(n, [(0, 1), (swap, 1), (swap + sw, cut), (tail_len, cut)])
+        A2 = At - lowA * (1 - shA)
+        hpw = env(n, [(0, 0), (overlap * 0.5, 0), (overlap, 1), (tail_len, 1)])
+        A2 = A2 * (1 - hpw) + _filt("high", 700, A2) * hpw
+        place(out, A2 * gA, T0)
+
+        nb = len(B)
+        up = [(overlap * 0.55 * k / 12, float(np.sin(k / 12 * np.pi / 2))) for k in range(13)]
+        gB = env(nb, up + [(nb / SR, 1)])
+        lowB = _filt("low", 220, B)
+        shB = env(nb, [(0, cut), (swap, cut), (swap + sw, 1), (nb / SR, 1)])
+        place(out, (B - lowB * (1 - shB)) * gB, T0)
+
+    out = out[:int(total * SR)]
+    # gentle fade in/out at the edges, then keep peaks under 0 dB
+    out *= env(len(out), [(0, 0), (0.4, 1), (len(out) / SR - 1.0, 1), (len(out) / SR, 0)])
+    peak = float(np.abs(out).max() or 1)
+    if peak > 0.98:
+        out *= 0.98 / peak
+    return out, T0
+
+
+def to_mp3(x, path):
+    out = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",
+                          "-c:a", "libmp3lame", "-b:a", "192k", path], input=x.astype(np.float32).tobytes(),
+                         capture_output=True, timeout=120)
+    if out.returncode != 0:
+        raise RuntimeError("encode failed: " + out.stderr.decode(errors="ignore")[-200:])

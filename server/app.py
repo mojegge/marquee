@@ -24,6 +24,11 @@ PORT = int(os.environ.get("PORT", "8080"))
 CODE_MTIME = os.path.getmtime(__file__)
 MIXER_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mixer.py")
 MIXER_MTIME = os.path.getmtime(MIXER_FILE)
+RENDER_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render.py")
+def _mt(f):
+    try: return os.path.getmtime(f)
+    except OSError: return 0
+RENDER_MTIME = _mt(RENDER_FILE)
 WRAPPED_DIR = os.environ.get("WRAPPED_DIR", "/app/data/wrapped")
 
 ytm = YTMusic()
@@ -215,6 +220,36 @@ def analyze_src(src, token):
         headers = None
     with _analysis_slots:
         return mixer.analyze(src, url_fn, headers)
+
+def src_url(src, token):
+    if src.startswith("yt:"):
+        return resolve(src[3:])[1], {"User-Agent": "Mozilla/5.0"}
+    return f"{JF}/Audio/{src}/stream?static=true&api_key={urllib.parse.quote(token)}", None
+
+DEMO_DIR = os.environ.get("DEMO_DIR", "/app/data/demos")
+
+def mix_demo(a, b, tok):
+    """Render the planned A -> B transition to an mp3 (cached). Returns (path, plan)."""
+    import render
+    A, B = analyze_src(a, tok), analyze_src(b, tok)
+    plan = mixer.plan(A, B)
+    os.makedirs(DEMO_DIR, exist_ok=True)
+    key = re.sub(r"[^\w-]", "_", f"{a}__{b}__v{mixer.VERSION}")
+    path = os.path.join(DEMO_DIR, key + ".mp3")
+    if not os.path.exists(path):
+        au, ah = src_url(a, tok)
+        bu, bh = src_url(b, tok)
+        with _analysis_slots:
+            x, _ = render.render(plan, au, bu, ah, bh)
+            render.to_mp3(x, path + ".tmp.mp3")
+            del x
+        os.replace(path + ".tmp.mp3", path)
+        # keep the folder small
+        files = sorted((os.path.join(DEMO_DIR, f) for f in os.listdir(DEMO_DIR)), key=os.path.getmtime)
+        for f in files[:-40]:
+            try: os.remove(f)
+            except OSError: pass
+    return path, plan
 
 def summary(d):
     return {k: d.get(k) for k in ("bpm", "key", "duration", "beat", "took")}
@@ -700,6 +735,23 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json({"error": "bad ids"}, 400)
                 A, B = analyze_src(a, tok), analyze_src(b, tok)
                 return self.send_json({"plan": mixer.plan(A, B), "a": summary(A), "b": summary(B)})
+            if path == "/mixdemo" and method == "GET":
+                a, b = (qs.get("from") or [""])[0], (qs.get("to") or [""])[0]
+                if not (re.fullmatch(r"(?:yt:)?[\w-]+", a) and re.fullmatch(r"(?:yt:)?[\w-]+", b)):
+                    return self.send_json({"error": "bad ids"}, 400)
+                f, plan = mix_demo(a, b, tok)
+                with open(f, "rb") as fh:
+                    data = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Disposition", 'inline; filename="marquee-mix.mp3"')
+                self.send_header("X-Mix-Type", plan.get("type", ""))
+                self.send_header("Cache-Control", "private, max-age=3600")
+                self.cors()
+                self.end_headers()
+                self.wfile.write(data)
+                return
             m = re.fullmatch(r"/wrapped/(\d{4})", path)
             if m:
                 return self.wrapped(m.group(1), method, user)
@@ -839,7 +891,7 @@ def watchdog():
     while True:
         time.sleep(30)
         try:
-            if os.path.getmtime(__file__) != CODE_MTIME or os.path.getmtime(MIXER_FILE) != MIXER_MTIME:
+            if os.path.getmtime(__file__) != CODE_MTIME or os.path.getmtime(MIXER_FILE) != MIXER_MTIME or _mt(RENDER_FILE) != RENDER_MTIME:
                 log("code changed, restarting"); os._exit(3)
         except FileNotFoundError:
             pass
