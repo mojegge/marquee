@@ -295,38 +295,16 @@ button.route.active{color:var(--acc)!important}
 [data-download-status][hidden]{display:none!important}
 #dlProgress{position:fixed;top:calc(10px + var(--safe-t));right:14px;background:var(--panel2);z-index:50;box-shadow:0 3px 16px #0008}
 #np-device{flex:none}
-.demand form,.archivePlayer>div{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.demand form{display:flex;gap:10px;align-items:center;justify-content:space-between}
 .demand form{margin:18px 0}
 .demand input.search{min-width:0;margin:0;flex:1}
 .demand .card{text-align:left;align-self:flex-start}
 .demand .im{display:grid;place-items:center;font-size:32px}
 .demand .im img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.archivePlayer{margin:auto;background:var(--panel);color:var(--ink);width:min(96vw,960px);max-height:95dvh;padding:14px;border:1px solid var(--line);border-radius:18px}
-.archivePlayer::backdrop{background:#000d}
-.archivePlayer iframe{width:100%;aspect-ratio:16/9;max-height:72dvh;border:0;display:block;margin:12px 0;background:black}
-.archivePlayer a,.demand>a{color:var(--dim);font-size:14px}
-.movieSources .sourceHead,.movieSources a{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.movieSources .sourceHead h3{margin:0}
-.movieSources .sourceHead button{border:0;padding:10px}
-.movieSources .meta{margin:10px 0 16px;line-height:1.4}
-.movieSources a{padding:16px 4px;border-top:1px solid var(--line)}
-.movieSources small{color:var(--dim)}
-.movieSources a:focus-visible,.movieSources a:hover{color:var(--acc)}
-.insideMovie{margin:0;padding:0;border:none;background:black;color:white;width:100%;height:100%;max-width:none;max-height:none}
-.insideMovie[open]{display:flex;flex-direction:column}
-.insideMovie::backdrop{background:black}
-.insideMovie header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(var(--safe-t) + 10px) 16px 10px}
-.insideMovie strong{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.insideMovie button{flex:none;color:white}
-.insideMovie iframe,.insideMovie video{width:100%;flex:1;min-height:0;border:none;margin-bottom:var(--safe-b)}
-.insideMovie [role=status]:not(:empty){text-align:center;padding:12px}
-.movieSources{max-height:85dvh;overflow:auto}
-.movieSources small{float:right}
-.movieSources summary{cursor:pointer;padding:14px 0;color:var(--ink)}
-.movieSources .addon input{width:100%;background:var(--panel);border:1px solid var(--line);padding:12px;border-radius:10px;color:white;font-size:16px}
-.movieSources .direct{overflow-wrap:anywhere}
-.movieSources .direct button{color:var(--acc)}
-.movieSources [hidden]{display:none}
+.demand summary{cursor:pointer;padding:12px 0}
+.demand .addon{flex-wrap:wrap}
+.demand .addon input{flex-basis:100%}
+#movieStatus:not(:empty){padding:14px 0;color:var(--ink)}
 </style>
 </head>
 <body>
@@ -1004,136 +982,66 @@ async function movieFeed(url,signal){
  if(!r.ok)throw Error('Catalog unavailable');
  return r.json();
 }
-function archivePlayer(id,title){
- const player=document.createElement('dialog');
- player.className='archivePlayer';
- player.innerHTML=`<div><strong>${esc(title)}</strong><button class="chip">Close</button></div>
- <iframe title="${esc(title)}" src="https://archive.org/embed/${id}" referrerpolicy="no-referrer" allow="fullscreen; picture-in-picture" allowfullscreen></iframe>
- <a href="https://archive.org/details/${id}" target="_blank" rel="noopener noreferrer">Open on Internet Archive ↗</a>`;
- document.body.append(player);
- player.querySelector('button').onclick=()=>player.close();
- player.onclose=()=>player.remove();
- audio.pause();
- player.showModal();
+function directURL(value){
+ try{
+  const url=new URL(value);
+  if(url.protocol==='https:'&&!url.username&&!url.password)return url;
+ }catch{}
 }
-function insideMovie(title,url,frame=false){
- const panel=document.createElement('dialog');
- panel.className='insideMovie';
- panel.innerHTML=`<header><strong>${esc(title)}</strong><button class="chip">Back to sources</button></header><div role="status"></div>`;
- const media=document.createElement(frame?'iframe':'video');
- const status=$('[role=status]',panel);
- let hls;
- if(frame){
-  media.title=title;
-  media.referrerPolicy='no-referrer';
-  media.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms allow-presentation allow-storage-access-by-user-activation');
-  media.allow='fullscreen; autoplay; picture-in-picture; encrypted-media';
-  media.allowFullscreen=true;
- }else{
-  media.controls=true;media.playsInline=true;
-  media.setAttribute('x-webkit-airplay','allow');
-  media.onplaying=()=>status.textContent='';
-  media.onerror=()=>status.textContent='This stream cannot play here. Try another source.';
- }
- panel.append(media);
- document.body.append(panel);
- const back=()=>{if(panel.open)panel.close()};
- $('button',panel).onclick=back;
- window.addEventListener('hashchange',back);
- panel.onclose=()=>{
-  window.removeEventListener('hashchange',back);
-  hls?.destroy();
-  if(!frame){media.pause();media.removeAttribute('src');media.load()}
-  panel.remove();
+async function archiveStreams(id,signal){
+ const {files}=await movieFeed('https://archive.org/metadata/'+id,signal);
+ return files.filter(f=>/\.mp4$/i.test(f.name)&&!f.private&&!f.name.includes('/'))
+  .sort((a,b)=>Number(b.size)-Number(a.size))
+  .map(f=>'https://archive.org/download/'+id+'/'+encodeURIComponent(f.name));
+}
+async function addonStreams(manifest,id,signal){
+ const endpoint=directURL(manifest);
+ if(!endpoint||!endpoint.pathname.endsWith('/manifest.json'))return [];
+ endpoint.pathname=endpoint.pathname.replace(/manifest\.json$/,'stream/movie/'+id+'.json');
+ const {streams}=await movieFeed(endpoint.href,signal);
+ return streams.filter(s=>s?.url&&!s.behaviorHints?.proxyHeaders&&!s.externalUrl&&!s.infoHash)
+  .map(s=>directURL(s.url)?.href).filter(Boolean);
+}
+function playDirect(movie,urls,index=0,position){
+ audio.pause();
+ const key='movieTime:'+auth.userId+':'+movie.id;
+ const session=V={external:true,key,it:{Type:'Movie',Name:movie.title,ProductionYear:movie.year},
+  method:'DirectPlay',ms:{},startSec:position??S.get(key,0)};
+ openVideoUI();
+ const vid=$('#vp video');
+ vid.removeAttribute('crossorigin');
+ $('#v-cc').style.display='none';
+ const url=urls[index];
+ let failed=false;
+ session.retry=()=>playDirect(movie,urls,(index+1)%urls.length,vid.currentTime||session.startSec);
+ session.fail=()=>{
+  if(V!==session||failed)return;
+  failed=true;
+  if(index+1<urls.length)session.retry();
+  else vid.showRecovery();
  };
- audio.pause();panel.showModal();
- if(frame){media.src=url;return}
- const play=()=>media.play().catch(()=>{if(!media.error)status.textContent='Tap Play to start.'});
+ vid.addEventListener('loadedmetadata',()=>{
+  if(V===session&&session.startSec>0&&session.startSec<vid.duration)vid.currentTime=session.startSec;
+ },{once:true});
+ function start(){
+  if(V!==session)return;
+  vid.play().catch(e=>{
+   if(e.name==='NotAllowedError')vid.showRecovery(true);
+   else if(e.name!=='AbortError')session.fail();
+  });
+ }
  if(/\.m3u8(?:[?#]|$)/i.test(url)&&!canNativeHls()){
   loadHls().then(()=>{
-   if(!panel.open)return;
-   if(!window.Hls?.isSupported())throw Error();
-   hls=new Hls();
-   hls.on(Hls.Events.ERROR,(_,e)=>{if(e.fatal)status.textContent='Stream unavailable. Try another source.'});
-   hls.on(Hls.Events.MANIFEST_PARSED,play);
-   hls.loadSource(url);hls.attachMedia(media);
-  }).catch(()=>status.textContent='HLS playback is unavailable in this browser.');
- }else{media.src=url;play()}
+   if(V!==session)return;
+   if(!Hls.isSupported())return session.fail();
+   const h=hlsObj=new Hls();
+   h.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal)session.fail()});
+   h.on(Hls.Events.MANIFEST_PARSED,start);
+   h.loadSource(url);h.attachMedia(vid);
+  }).catch(session.fail);
+ }else{vid.src=url;start()}
 }
-function movieSources(title,year,id){
- const sheet=document.createElement('dialog');
- sheet.className='queueMenu movieSources';
- const detail=/^tt[0-9]+$/.test(id||'');
- sheet.innerHTML=`<div class="sourceHead"><h3>${esc(title)} ${esc(year)}</h3><form method="dialog"><button aria-label="Close">✕</button></form></div>
- <p class="meta">Watch in Marquee</p><div class="direct"></div>
- ${detail?`<details><summary>Stremio · Connect add-on</summary>
- <p class="meta">Use a trusted HTTPS manifest link for direct video streams. Saved in this tab only. The add-on receives the movie ID.</p>
- <form class="addon"><input type="password" autocomplete="off" placeholder="https://…/manifest.json" aria-label="Add-on manifest URL" required><button>Connect</button></form>
- <button class="forget">Disconnect</button></details>`:''}
- <button class="wave">CineWave <small>Browse here</small></button>
- <button class="stremio">Stremio Web <small>Try in app</small></button>
- <p class="meta">If your browser blocks Stremio Web storage, ${detail?'connect an add-on above or try CineWave.':'try CineWave.'}</p>`;
- document.body.append(sheet);
- const controller=new AbortController();
- sheet.onclose=()=>{controller.abort();sheet.remove()};
- sheet.showModal();
- const query=encodeURIComponent(title);
- const web='https://web.stremio.com/#/'+(detail?'detail/movie/'+id:'search?search='+query);
- let wave='https://watch.cinewave.qzz.io/search?q='+query;
- $('.stremio',sheet).onclick=()=>insideMovie(title,web,true);
- $('.wave',sheet).onclick=()=>insideMovie(title,wave,true);
- if(!detail)return;
- movieFeed('https://v3-cinemeta.strem.io/meta/movie/'+id+'.json',controller.signal).then(({meta})=>{
-  const tmdb=Number(meta?.moviedb_id);
-  if(Number.isSafeInteger(tmdb)&&tmdb>0)wave='https://watch.cinewave.qzz.io/details/movie/'+tmdb;
- }).catch(()=>{});
- const slot=$('.direct',sheet),form=$('.addon',sheet),forget=$('.forget',sheet);
- const key='movieAddon:'+auth.userId;
- let pending;
- async function streams(manifest){
-  pending?.abort();
-  const request=pending=new AbortController();
-  controller.signal.addEventListener('abort',()=>request.abort(),{once:true});
-  slot.textContent='Looking for streams…';
-  const timer=setTimeout(()=>request.abort(),12000);
-  try{
-   const endpoint=new URL(manifest);
-   endpoint.pathname=endpoint.pathname.replace(/manifest\.json$/,'stream/movie/'+id+'.json');
-   const data=await movieFeed(endpoint.href,request.signal);
-   if(request!==pending)return;
-   slot.replaceChildren();
-   for(const stream of data.streams||[]){
-    if(!stream?.url||stream.behaviorHints?.proxyHeaders)continue;
-    let url;
-    try{url=new URL(stream.url)}catch{continue}
-    if(url.protocol!=='https:'||url.username||url.password)continue;
-    const button=document.createElement('button');
-    button.textContent='▶ '+(stream.name||stream.title||'Play stream').slice(0,95);
-    button.onclick=()=>insideMovie(title,url.href);
-    slot.append(button);
-   }
-   if(!slot.childElementCount)slot.textContent='No direct video streams for this title.';
-  }catch{if(request===pending)slot.textContent='Add-on unavailable. Check the link or browser access.'}
-  finally{clearTimeout(timer)}
- }
- const saved=sessionStorage.getItem(key);
- forget.hidden=!saved;
- if(saved){
-  $('summary',sheet).textContent='Stremio · Manage add-on';
-  streams(saved);
- }
- form.onsubmit=e=>{
-  e.preventDefault();
-  try{
-   const url=new URL(form.elements[0].value.trim().replace(/^stremio:\/\//i,'https://'));
-   if(url.protocol!=='https:'||url.username||url.password||!url.pathname.endsWith('/manifest.json'))throw Error();
-   sessionStorage.setItem(key,url.href);form.reset();forget.hidden=false;$('summary',sheet).textContent='Stremio · Manage add-on';
-   $('details',sheet).open=false;streams(url.href);
-  }catch{slot.textContent='Enter a valid HTTPS manifest.json link.'}
- };
- forget.onclick=()=>{pending?.abort();pending=null;sessionStorage.removeItem(key);forget.hidden=true;$('summary',sheet).textContent='Stremio · Connect add-on';slot.replaceChildren()};
-}
-function movieResults(box,items,free){
+function movieResults(box,items,free,watch){
  const row=document.createElement('div');row.className='row';
  for(const x of items){
   const id=free?x.identifier:x.imdb_id||x.id;
@@ -1141,9 +1049,9 @@ function movieResults(box,items,free){
   const title=String(free?x.title:x.name),year=String((free?x.year:x.releaseInfo)||'').slice(0,4);
   const card=document.createElement('button');
   card.className='card';
-  card.onclick=()=>free?archivePlayer(id,title):movieSources(title,year,id);
+  card.onclick=()=>watch({id,title,year,free});
   const src=free?'https://archive.org/services/img/'+id:'https://images.metahub.space/poster/small/'+id+'/img';
-  card.innerHTML=`<div class="im"><img alt="" loading="lazy" referrerpolicy="no-referrer" src="${src}"></div><div class="t">${esc(title)}</div><div class="s">${esc(year)}${year?' · ':''}${free?'▶ Watch free':'Choose source'}</div>`;
+  card.innerHTML=`<div class="im"><img alt="" loading="lazy" referrerpolicy="no-referrer" src="${src}"></div><div class="t">${esc(title)}</div><div class="s">${esc(year)}${year?' · ':''}${free?'▶ Watch free':'▶ Play'}</div>`;
   card.querySelector('img').onerror=e=>{e.target.parentNode.textContent=title.slice(0,1)};
   row.append(card);
  }
@@ -1156,16 +1064,67 @@ function onDemandPage(){
  page.innerHTML=`<div class="page demand"><a href="#/movies">‹ Movies</a><h1>Movies on demand</h1>
  <form><input type="search" class="search" aria-label="Movie title" placeholder="Search for a movie" maxlength="120" required><button class="btn acc">Search</button></form>
  <p class="meta">Search your library, Cinemeta and Internet Archive. Choose a movie to watch inside Marquee. Availability varies by source.</p>
- <button class="chip" id="sourceSearch" hidden>Search in player</button><div id="ownedFilms"></div><h2>Free to watch</h2><div id="archiveFilms"></div>
- <h2>Where to watch</h2><div id="otherFilms"></div></div>`;
+ <details id="streamSettings"><summary>Streaming settings</summary>
+ <p class="meta">Connect a trusted Stremio add-on for this tab. It receives the movie’s IMDb ID when you play a catalog title. Requires direct HTTPS video streams.</p>
+ <form class="addon"><input class="search" type="password" autocomplete="off" placeholder="https://…/manifest.json" aria-label="Stremio manifest URL" required><button class="btn">Connect</button><button class="chip" type="button" id="disconnect">Disconnect</button></form></details>
+ <div id="movieStatus" role="status"></div><div id="ownedFilms"></div><h2>Free to watch</h2><div id="archiveFilms"></div>
+ <h2>Movie catalog</h2><div id="otherFilms"></div></div>`;
  const form=$('.demand form'),input=$('input',form);
+ const key='movieAddon:'+auth.userId,settings=$('#streamSettings'),status=$('#movieStatus');
+ const label=()=>{$('summary',settings).textContent=sessionStorage.getItem(key)?'Streaming settings · Add-on connected':'Streaming settings'};
+ label();
+ $('.addon').onsubmit=e=>{
+  e.preventDefault();
+  const field=$('input',e.target),url=directURL(field.value.trim());
+  if(!url||!url.pathname.endsWith('/manifest.json'))return toast('Enter an HTTPS manifest.json URL.');
+  sessionStorage.setItem(key,url.href);field.value='';settings.open=false;label();
+ };
+ $('#disconnect').onclick=()=>{sessionStorage.removeItem(key);label()};
+ let pending,library,archive;
+ const local=$('#ownedFilms');
+ local.onclick=e=>{
+  const card=e.target.closest('.card[data-id]');
+  if(card){e.stopPropagation();pending?.abort();status.textContent='';playVideo(card.dataset.id).catch(()=>toast('Could not play this movie.'))}
+ };
+ async function watch(movie){
+  pending?.abort();
+  const job=pending=new AbortController(),signal=job.signal;
+  const active=()=>pending===job&&status.isConnected&&!signal.aborted;
+  status.textContent='Finding '+movie.title+'…';
+  const timer=setTimeout(()=>{if(active()){job.abort();status.textContent='Stream lookup timed out. Tap the movie to retry.'}},20000);
+  const matches=(name,year)=>movie.year&&String(year)===movie.year&&String(name).trim().toLowerCase()===movie.title.trim().toLowerCase();
+  try{
+   let owned=(await library).find(x=>!movie.free&&x.ProviderIds?.Imdb?x.ProviderIds.Imdb===movie.id:matches(x.Name,x.ProductionYear));
+   if(!active())return;
+   if(!owned&&!movie.free){
+    const exact=await api('/Items?'+qs({userId:U(),Recursive:true,IncludeItemTypes:'Movie',AnyProviderIdEquals:'imdb.'+movie.id,Fields:'ProviderIds',Limit:1}),{signal}).catch(()=>null);
+    if(!active())return;
+    owned=exact?.Items?.find(x=>x.ProviderIds?.Imdb===movie.id);
+   }
+   if(owned){clearTimeout(timer);status.textContent='';return await playVideo(owned.Id)}
+   const manifest=sessionStorage.getItem(key);
+   let urls=[],error=false;
+   if(!movie.free&&manifest){
+    try{urls=await addonStreams(manifest,movie.id,signal)}catch{error=true}
+   }
+   if(!urls.length&&active()){
+    const id=movie.free?movie.id:(await archive).find(x=>matches(x.title,x.year))?.identifier;
+    if(id&&/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,150}$/.test(id))urls=await archiveStreams(id,signal);
+   }
+   if(!active())return;
+   if(urls.length){status.textContent='';playDirect(movie,[...new Set(urls)].slice(0,5))}
+   else{
+    status.textContent=error?'Could not reach your streaming add-on.':'No playable stream for '+movie.title+'.'+(!manifest&&!movie.free?' Connect a direct-stream add-on in Streaming settings.':'');
+    status.scrollIntoView({block:'nearest'});
+   }
+  }catch{if(active())status.textContent='Could not load this movie. Tap it to retry.'}
+  finally{clearTimeout(timer)}
+ }
  let current;
  function searchFilms(){
   const q=input.value.trim();
   if(!q)return;
-  const sources=$('#sourceSearch');
-  sources.hidden=false;
-  sources.onclick=()=>movieSources(q,'');
+  pending?.abort();status.textContent='';
   current?.abort();
   const controller=current=new AbortController(),signal=controller.signal;
   const timer=setTimeout(()=>controller.abort(),12000);
@@ -1177,21 +1136,29 @@ function onDemandPage(){
   const update=(el,request,render)=>request.then(data=>{
    if(current===controller&&el.isConnected)render(data);
   }).catch(()=>{if(current===controller)el.textContent='Could not reach this source. Try searching again.'});
+  const nas=api('/Items?'+qs({userId:U(),searchTerm:q,Recursive:true,IncludeItemTypes:'Movie',Fields:'ProductionYear,ProviderIds',Limit:100}),{signal});
+  const films=words.length?movieFeed('https://archive.org/advancedsearch.php?'+params,signal):Promise.resolve({response:{docs:[]}});
+  library=nas.then(data=>data.Items).catch(()=>[]);
+  archive=films.then(data=>data.response.docs).catch(()=>[]);
   Promise.all([
-   update(local,api('/Items?'+qs({userId:U(),searchTerm:q,Recursive:true,IncludeItemTypes:'Movie',Fields:'ProductionYear',Limit:18}),{signal}),data=>local.innerHTML=rowHtml('In your library',data.Items)),
-   update(free,words.length?movieFeed('https://archive.org/advancedsearch.php?'+params,signal):Promise.resolve({response:{docs:[]}}),data=>movieResults(free,data.response.docs,true)),
-   update(other,movieFeed('https://v3-cinemeta.strem.io/catalog/movie/top/search='+encodeURIComponent(q)+'.json',signal),data=>movieResults(other,data.metas.slice(0,24),false))
+   update(local,nas,data=>local.innerHTML=rowHtml('In your library',data.Items)),
+   update(free,films,data=>movieResults(free,data.response.docs,true,watch)),
+   update(other,movieFeed('https://v3-cinemeta.strem.io/catalog/movie/top/search='+encodeURIComponent(q)+'.json',signal),data=>movieResults(other,data.metas.slice(0,24),false,watch))
   ]).finally(()=>clearTimeout(timer));
  }
- form.onsubmit=e=>{e.preventDefault();input.blur();searchFilms()};
+ form.onsubmit=e=>{
+  e.preventDefault();input.blur();
+  history.replaceState(history.state,'','#/demand?'+new URLSearchParams({q:input.value.trim()}));
+  searchFilms();
+ };
  const initial=new URLSearchParams(location.hash.split('?')[1]).get('q');
  if(initial){input.value=initial.slice(0,120);searchFilms()}
- else{input.value='';$('#archiveFilms').textContent='Try “Night of the Living Dead” or “Nosferatu”.';$('#otherFilms').textContent='Search by title for streaming and rental options.';input.focus()}
+ else{input.value='';$('#archiveFilms').textContent='Try “Night of the Living Dead” or “Nosferatu”.';$('#otherFilms').textContent='Search for a movie to play here.';input.focus()}
 }
 
 async function searchPage(){
  setNav('search');
- main().innerHTML=`<div class="page"><h1>Search</h1><input class="search" id="q" placeholder="Movies, shows, songs, artists… (Enter plays the top song)" autocomplete="off" value="${esc(S.get('lastq',''))}"><button class="chip" id="findMovies">Movies on demand ↗</button><div id="res"></div><div id="ytres"></div></div>`;
+ main().innerHTML=`<div class="page"><h1>Search</h1><input class="search" id="q" placeholder="Movies, shows, songs, artists… (Enter plays the top song)" autocomplete="off" value="${esc(S.get('lastq',''))}"><button class="chip" id="findMovies">Movies on demand</button><div id="res"></div><div id="ytres"></div></div>`;
  const q=$('#q');let t;
  $('#findMovies').onclick=()=>location.hash='#/demand?'+new URLSearchParams({q:q.value.trim()});
  const run=async()=>{
@@ -1888,7 +1855,7 @@ function openVideoUI(){
  if(!history.state?.vp)history.pushState({vp:1},'',location.hash);
  const it=V.it;
  const title=it.Type==='Episode'?it.SeriesName:it.Name;const sub=it.Type==='Episode'?`S${it.ParentIndexNumber}:E${it.IndexNumber} · ${it.Name}`:[it.ProductionYear,T(it.RunTimeTicks)].filter(Boolean).join(' · ');
- const dur=(V.ms.RunTimeTicks||it.RunTimeTicks||0)/1e7;
+ let dur=(V.ms.RunTimeTicks||it.RunTimeTicks||0)/1e7;
  el.innerHTML=`<video playsinline webkit-playsinline x-webkit-airplay="allow" crossorigin="anonymous"></video><div class="center"><div class="spin" id="vspin"></div></div><div class="ov"><div class="top"><button id="v-x">${ic('back','width=28 height=28')}</button><div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div><div style="flex:1"></div><span style="font-size:12px;color:#fff8">${V.method==='Transcode'?'Converting on server':'Direct'}</span></div>
  <div class="bot"><input type="range" id="v-seek" min="0" max="${dur||100}" step="1" value="${V.startSec}" style="width:100%"><div class="row2"><button id="v-rw">${ic('rw')}</button><button id="v-pp">${ic('pause')}</button><button id="v-ff">${ic('ff')}</button><span class="tm" id="v-tm"></span><div class="sp"></div>${routeButton('v-air')}${document.pictureInPictureEnabled?`<button id="v-pip">${ic('pip')}</button>`:''}<button id="v-cc">${ic('cc')}</button><button id="v-fs">${ic('full')}</button></div></div></div><div id="v-extra"></div>`;
  const vid=$('video',el);
@@ -1896,6 +1863,9 @@ function openVideoUI(){
  el.addEventListener('mousemove',ui);el.addEventListener('touchstart',ui,{passive:true});ui();
  vid.addEventListener('click',()=>{if(el.classList.contains('idle')){ui();return}vid.paused?vid.play():vid.pause()});
  const session=V;
+ if(session.external)vid.addEventListener('durationchange',()=>{
+  if(V===session&&Number.isFinite(vid.duration)){dur=vid.duration;$('#v-seek',el).max=dur}
+ });
  const recovery=document.createElement('button');
  recovery.className='btn';recovery.style.cssText='position:absolute;z-index:5;top:50%;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:90%;display:none';
  el.append(recovery);
@@ -1908,10 +1878,11 @@ function openVideoUI(){
  vid.showRecovery=(blocked=false)=>{
   if(V!==session||!el.isConnected)return;
   clearWait();ui();
-  recovery.textContent=blocked?'Tap to play':'Playback stalled · Retry at up to 4 Mbps';
+  recovery.textContent=blocked?'Tap to play':session.external?'Stream unavailable · Retry':'Playback stalled · Retry at up to 4 Mbps';
   recovery.style.display='block';
   recovery.onclick=async()=>{
    if(blocked){try{await vid.play()}catch{vid.showRecovery()}return}
+   if(session.external)return session.retry();
    const pos=vid.currentTime?vTime(vid):session.startSec;
    recovery.disabled=true;recovery.textContent='Retrying…';
    try{await playVideo(session.id,Math.round(pos*1e7),{...session.opts,compat:true,forceTranscode:true,audio:session.curAudio,sub:session.curSub,retryFrom:session})}
@@ -1928,15 +1899,16 @@ function openVideoUI(){
  vid.addEventListener('waiting',waitForStream);
  vid.addEventListener('playing',clearWait);
  vid.addEventListener('pause',()=>{if(vid.readyState>=2)clearWait()});
- vid.addEventListener('play',()=>{$('#v-pp').innerHTML=ic('pause');ui()});vid.addEventListener('pause',()=>{$('#v-pp').innerHTML=ic('play');el.classList.remove('idle');vReport()});
- vid.addEventListener('error',()=>{if(V!==session)return;if(V&&!V.opts.forceTranscode&&V.method!=='Transcode'){toast('Switching to server conversion…');playVideo(V.id,Math.floor(vTime(vid)*1e7),{...V.opts,forceTranscode:true})}else vid.showRecovery()});
+ vid.addEventListener('play',()=>{if(V!==session)return;$('#v-pp').innerHTML=ic('pause');ui()});vid.addEventListener('pause',()=>{if(V!==session)return;$('#v-pp').innerHTML=ic('play');el.classList.remove('idle');vReport()});
+ vid.addEventListener('error',()=>{if(V!==session)return;if(session.external)return session.fail();if(V&&!V.opts.forceTranscode&&V.method!=='Transcode'){toast('Switching to server conversion…');playVideo(V.id,Math.floor(vTime(vid)*1e7),{...V.opts,forceTranscode:true})}else vid.showRecovery()});
  vid.addEventListener('timeupdate',()=>{
+  if(V!==session)return;
   const t=vTime(vid);const sk=$('#v-seek');if(sk&&!sk.dragging)sk.value=t;
   $('#v-tm').textContent=`${clock(t)} / ${clock(dur)}`;
   if(Date.now()-vReportT>10000){vReportT=Date.now();vReport()}
   extras(t,dur);
  });
- vid.addEventListener('ended',()=>{vReport(true);if(V?.next&&S.get('ap','1')==='1')playVideo(V.next.Id,0);else history.back()});
+ vid.addEventListener('ended',()=>{if(V!==session)return;vReport(true);if(V?.next&&S.get('ap','1')==='1')playVideo(V.next.Id,0);else history.back()});
  $('#v-x').onclick=()=>history.back();
  $('#v-pp').onclick=()=>vid.paused?vid.play():vid.pause();
  $('#v-rw').onclick=()=>seekTo(vTime(vid)-10);$('#v-ff').onclick=()=>seekTo(vTime(vid)+30);
@@ -1987,7 +1959,7 @@ function extras(t,dur){
  // up next card in last 30s (or credits)
  if(V.next&&dur&&dur-t<35&&!box.dataset.shown){box.dataset.shown=1;box.innerHTML=`<div class="upnext"><div class="im" style="background-image:url('${epThumb(V.next)}')"></div><div class="b"><div style="color:var(--dim);font-size:12px">Up next</div><div style="font-weight:700">${esc(V.next.Name)}</div><div class="btns" style="margin-top:8px"><button class="btn pri" id="un-go">${ic('play')}Play now</button></div></div></div>`;$('#un-go').onclick=()=>playVideo(V.next.Id,0)}
 }
-function vReport(stopped){const vid=$('#vp video');if(!V||!vid)return;api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:V.id,MediaSourceId:V.ms.Id,PlaySessionId:V.pb.PlaySessionId,PositionTicks:Math.floor(vTime(vid)*1e7),IsPaused:vid.paused,PlayMethod:V.method,AudioStreamIndex:V.curAudio,SubtitleStreamIndex:V.curSub}}).catch(()=>{})}
+function vReport(stopped){const vid=$('#vp video');if(!V||!vid)return;if(V.external){if(vid.readyState)S.set(V.key,vid.ended?0:vid.currentTime);return}api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:V.id,MediaSourceId:V.ms.Id,PlaySessionId:V.pb.PlaySessionId,PositionTicks:Math.floor(vTime(vid)*1e7),IsPaused:vid.paused,PlayMethod:V.method,AudioStreamIndex:V.curAudio,SubtitleStreamIndex:V.curSub}}).catch(()=>{})}
 function closeVideo(silent){
  vReport(true);
  if(V?.method==='Transcode')api(`/Videos/ActiveEncodings?${qs({DeviceId:devId,PlaySessionId:V.pb.PlaySessionId})}`,{method:'DELETE'}).catch(()=>{});
