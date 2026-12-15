@@ -279,9 +279,10 @@ button.route.active{color:var(--acc)!important}
 .queueMenu h3{overflow-wrap:anywhere;margin:6px 10px 14px}
 .queueMenu button{width:100%;padding:15px 10px;text-align:left;border-top:1px solid var(--line)}
 .queueMenu button:hover{background:#ffffff0a}
-.queueTop{display:flex;align-items:center;justify-content:space-between;background:#16161d;position:sticky;top:0;padding:10px;border-radius:12px;z-index:1}
+.queuePanel{display:flex;flex-direction:column;min-height:0;width:100%;max-height:40vh;gap:6px}
+.queueTop{display:flex;align-items:center;justify-content:space-between;background:#16161d;flex:none;padding:10px;border-radius:12px;z-index:1}
 .queueTop button{color:var(--acc);padding:6px}
-#np .queue{display:block;min-height:100px}
+#np .queue{display:block;min-height:0;overscroll-behavior:contain}
 @media(prefers-reduced-motion:no-preference){
  @keyframes revealMusic{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
  .queueMenu[open],.recordShelf,.recordHead,#npql{animation:revealMusic .22s ease-out}
@@ -796,7 +797,19 @@ function settingsPage(){
 /* ---------- music player ---------- */
 const audio=$('#audio');
 // Safari sometimes reports a wrong (e.g. doubled) length for streamed AAC; trust the known length when they disagree.
-function aDur(){const d=audio.duration,t=Q.list[Q.i],k=t?.RunTimeTicks?t.RunTimeTicks/1e7:0;if(k&&(!d||!isFinite(d)||Math.abs(d-k)>Math.max(3,k*0.05)))return k;return d||0}
+function aDur(){
+ const d=audio.duration,k=Q.list[Q.i]?.RunTimeTicks/1e7;
+ const valid=Number.isFinite(d)&&d>0;
+ // Prefer catalog timing for inflated AAC estimates until playback disproves it.
+ if(k>0 && audio.currentTime<=k && (!valid||Math.abs(d-k)>Math.max(3,k*.05)))return k;
+ return valid?d:0;
+}
+function audioProgress(){
+ const duration=aDur();
+ return duration?Math.min(100,audio.currentTime/duration*100):0;
+}
+function audioElapsed(){return clock(Math.min(audio.currentTime,aDur()||Infinity))}
+function audioTotal(){return aDur()?clock(aDur()):'–:––'}
 function routeButton(id){
  return `<button class="route" id="${id}" aria-haspopup="dialog" aria-label="AirPlay and screen mirroring">${ic('air','width=22 height=22')}</button>`;
 }
@@ -881,9 +894,9 @@ function prev(){if(audio.currentTime>4){audio.currentTime=0;return}report(true);
 audio.addEventListener('ended',()=>next(true));
 audio.addEventListener('play',()=>{renderMini();renderNP()});audio.addEventListener('pause',()=>{renderMini();renderNP();report()});
 audio.addEventListener('timeupdate',()=>{
- const p=aDur()?audio.currentTime/aDur()*100:0;
+ const p=audioProgress();
  const pb=$('#mini .pb i');if(pb)pb.style.width=p+'%';
- const sk=$('#np-seek');if(sk&&!sk.dragging){sk.value=p;$('#np-cur').textContent=clock(audio.currentTime);$('#np-dur').textContent=clock(aDur())}
+ const sk=$('#np-seek');if(sk)sk.disabled=!aDur();if(sk&&!sk.dragging){sk.value=p;$('#np-cur').textContent=audioElapsed();$('#np-dur').textContent=audioTotal()}
  if(Date.now()-reportT>10000){reportT=Date.now();report()}
  if('mediaSession' in navigator&&aDur()){try{navigator.mediaSession.setPositionState({duration:aDur(),position:Math.min(audio.currentTime,aDur()),playbackRate:1})}catch{}}
 });
@@ -1031,10 +1044,10 @@ function renderNP(){
  el.classList.toggle('paused',audio.paused);
  const fav=t.UserData?.IsFavorite;
  el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-lyrics" aria-pressed="${npLyrics}">Lyrics</button><button id="np-q" aria-label="Queue">${ic('list','width=24 height=24')}</button></div>
- ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queue tracks withart" id="npql"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="clearQ">Clear queue</button></div>${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
+ ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
  <div style="width:100%;display:flex;align-items:center;gap:10px"><div class="tt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.Name)}</div>${routeButton('np-air')}${t.yt?`<button id="np-add" class="btn" style="padding:7px 12px;font-size:13px">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=24 height=24'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
  <div class="ta" id="np-artist">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div>
- <input type="range" id="np-seek" min="0" max="100" step="0.1" value="${aDur()?audio.currentTime/aDur()*100:0}"><div class="times"><span id="np-cur">${clock(audio.currentTime)}</span><span id="np-dur">${clock(aDur())}</span></div>
+ <input type="range" id="np-seek" ${aDur()?'':'disabled'} min="0" max="100" step="0.1" value="${audioProgress()}"><div class="times"><span id="np-cur">${audioElapsed()}</span><span id="np-dur">${audioTotal()}</span></div>
  <div class="ctl"><button class="sm ${Q.shuffle?'on':''}" id="np-sh">${ic('shuffle')}</button><button id="np-prev">${ic('prev')}</button><button class="pp" id="np-pp">${ic(audio.paused?'play':'pause')}</button><button id="np-next">${ic('next')}</button><button class="sm ${Q.repeat!=='off'?'on':''}" id="np-rep">${ic('repeat')}${Q.repeat==='one'?'<sup style="font-size:10px;color:var(--acc)">1</sup>':''}</button></div></div>`;
  $('#np-x').onclick=()=>history.back();
  $('#np-lyrics').onclick=()=>{npQueue=false;if(!npLyrics)lyricTrack=null;npLyrics=!npLyrics;renderNP()};
