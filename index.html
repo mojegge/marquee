@@ -3812,9 +3812,9 @@ function loginPage(msg){
   auth={servers:[s1,s2].filter(Boolean)};
   err.textContent='Connecting…';
   if(!await pickServer()){err.textContent="Can't reach the server at either address.";return}
-  try{const r=await fetch(base+'/Users/AuthenticateByName',{method:'POST',headers:{'Authorization':hdr(),'Content-Type':'application/json'},body:JSON.stringify({Username:$('#usr').value,Pw:$('#pw').value})});
+  try{const r=await fetch(base+'/Users/AuthenticateByName',{method:'POST',headers:{'Authorization':hdr(),'Content-Type':'application/json'},body:JSON.stringify({Username:$('#usr').value.trim(),Pw:$('#pw').value})});
    if(!r.ok){err.textContent='Wrong username or password.';return}
-   const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',$('#usr').value);start()}
+   const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',j.User.Name);start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
 function logout(){if(auth?.userId)setMovieConversion(false);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
