@@ -1192,6 +1192,8 @@ function setMovieConversion(enabled){
  }else localStorage.removeItem('mq_'+key);
  const checkbox=$('#movieConvert');
  if(checkbox)checkbox.checked=enabled;
+ const infuse=$('#movieInfuse');
+ if(infuse){infuse.disabled=!enabled;infuse.checked=enabled&&moviePreference('infuse',false)}
 }
 function watchDirectStartup(vid,session){
  let deadline,finished=false,extended=false;
@@ -1454,6 +1456,30 @@ function playDirect(movie,urls,index=0,position){
  }
  attach(url,session.startSec);
 }
+// Only pass a temporary Marquee playlist to the external player.
+function infuseLink(source,seconds){
+ const url=directURL(source);
+ if(!url||url.origin!==location.origin||!/^\/api\/movie\/[\w-]{43}\/index\.m3u8$/.test(url.pathname))return null;
+ url.search='';url.hash='';
+ if(seconds>0&&seconds<43200)url.searchParams.set('start',Math.floor(seconds));
+ return 'infuse://x-callback-url/play?url='+encodeURIComponent(url.href);
+}
+function offerInfuse(status,movie,prepared){
+ const link=infuseLink(prepared[0],S.get('movieTime:'+auth.userId+':'+movie.id,0));
+ if(!link)return false;
+ // Safari needs a fresh tap after the asynchronous movie lookup.
+ const open=document.createElement('a'),here=document.createElement('button');
+ open.className='btn';open.textContent='Play in Infuse';open.href=link;
+ open.rel='noreferrer';open.onclick=()=>audio.pause();
+ here.className='chip';here.textContent='Play here';
+ here.onclick=()=>{status.replaceChildren();playDirect(movie,prepared)};
+ const actions=document.createElement('div');
+ actions.style.cssText='display:flex;gap:10px;flex-wrap:wrap;margin-top:10px';
+ actions.append(open,here);
+ status.replaceChildren(movie.title,actions);
+ status.scrollIntoView({block:'nearest'});
+ return true;
+}
 function movieSearch(box,status,compact=false){
  let current,pending;
  function cancel(){current?.abort();current=null;pending?.abort();status.textContent='';box.replaceChildren()}
@@ -1545,6 +1571,7 @@ function movieSearch(box,status,compact=false){
     if(movie.torrentio&&movieConversionEnabled())status.textContent='Preparing video…';
     const prepared=await prepareMovie(movie,await rankKnownFiles(movie,urls).catch(()=>urls),signal);
     if(!active())return;
+    if(movie.converted&&moviePreference('infuse',false)&&offerInfuse(status,movie,prepared))return;
     status.textContent='';playDirect(movie,prepared);
    }
    else toast('This movie is unavailable right now.');
@@ -1583,6 +1610,8 @@ function setupMovies(){
  <h3>Playback</h3>
  <label><input type="checkbox" id="movieConvert"> NAS compatibility mode</label>
  <p class="meta">Remember on this device until disabled, disconnected or signed out. Allow your Marquee server to retry failed movie lookups with your Torrentio configuration (including your token) and convert video to H.264 and AAC up to 1080p. Use only on a trusted server. Playback uses the server’s internet connection.</p>
+ <label><input type="checkbox" id="movieInfuse"> Play in Infuse</label>
+ <p class="meta">Requires NAS compatibility mode. For on-demand movies, tap Play in Infuse after the movie is ready. Infuse receives a temporary link with the selected soundtrack. Progress stays in Infuse.</p>
  <label><input type="checkbox" id="englishOnly"> Only streams labelled English</label>
  <p class="meta">Turn off to allow unlabelled streams when English is missing. Audio labels can be inaccurate.</p>
  <label>Quality <select id="movieQuality" class="chip"><option value="auto">Auto · Quality and speed</option><option value="quality">Highest quality</option><option value="fast">Fast start</option></select></label>
@@ -1598,6 +1627,10 @@ function setupMovies(){
  const quality=$('#movieQuality'),english=$('#englishOnly');
  const convert=$('#movieConvert');
  convert.checked=movieConversionEnabled();
+ const infuse=$('#movieInfuse');
+ infuse.disabled=!convert.checked;
+ infuse.checked=convert.checked&&moviePreference('infuse',false);
+ infuse.onchange=()=>S.set('moviePref:'+auth.userId+':infuse',infuse.checked);
  convert.onchange=()=>setMovieConversion(convert.checked);
  quality.value=moviePreference('quality','auto');
  english.checked=moviePreference('strict',true);

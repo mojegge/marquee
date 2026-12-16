@@ -64,3 +64,15 @@ test('native and HLS audio avoid narration and commentary',()=>{
   assert.equal(pick([alt]),undefined);
  }
 });
+
+test('Infuse receives only a same-origin movie ticket and optional resume time',()=>{
+ const link=vm.runInNewContext(section('function directURL','function movieAddonKey')+
+  section('function infuseLink','function offerInfuse')+'infuseLink',{URL,location:{origin:'https://example.org'}});
+ const playlist='https://example.org/api/movie/'+'a'.repeat(43)+'/index.m3u8';
+ assert.equal(link(playlist+'?private=sensitive#fragment',42.8),
+  'infuse://x-callback-url/play?url='+encodeURIComponent(playlist+'?start=42'));
+ assert.equal(link(playlist,0),'infuse://x-callback-url/play?url='+encodeURIComponent(playlist));
+ for(const url of [playlist.replace('example','other'),playlist.replace('https','http'),
+  playlist.replace('example','user:password@example'),'https://example.org/resolve/private'])
+  assert.equal(link(url),null);
+});
