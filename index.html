@@ -151,6 +151,8 @@ select.chip{appearance:none;-webkit-appearance:none;padding-right:14px}
 .rcUp button{display:flex;align-items:center;gap:10px;text-align:left;padding:6px;border-radius:8px;min-width:0}.rcUp button:hover{background:#ffffff14}
 .rcUp i{width:40px;height:40px;border-radius:6px;background:var(--panel2) center/cover;flex:none}.rcUp button>span{min-width:0;display:flex;flex-direction:column}
 .rcUp .tt{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rcUp .ta{color:#fff9;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ver{font-size:11px;color:var(--dim);font-family:ui-monospace,Menlo,monospace;padding:6px 12px;text-align:left;opacity:.7}.ver.new{color:var(--acc);opacity:1}
+.settings .ver{padding:0}
 /* full player (music) */
 #np{position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column;overflow:hidden}
 #np .in{overflow-y:auto}
@@ -435,7 +437,7 @@ const app=$('#app');
 let views=[];let libs={};
 function shell(){
  const nav=[['home','Home','home'],['movies','Movies','movie'],['shows','Shows','tv'],['music','Music','music'],['search','Search','search']];
- app.innerHTML=`<aside id="side"><div class="logo"><i></i>Marquee</div>${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}<a class="nav" href="#/wrapped" data-n="wrapped">${ic('star')}Wrapped</a><div class="grow"></div><a class="nav" href="#/settings" data-n="settings">${ic('gear')}Settings</a></aside>
+ app.innerHTML=`<aside id="side"><div class="logo"><i></i>Marquee</div>${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}<a class="nav" href="#/wrapped" data-n="wrapped">${ic('star')}Wrapped</a><div class="grow"></div><a class="nav" href="#/settings" data-n="settings">${ic('gear')}Settings</a><button class="ver" data-ver>${verLabel()}</button></aside>
  <button id="dlProgress" class="chip" data-download-status hidden></button><main id="main"></main><nav id="tabs">${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}</nav><div id="miniwrap"></div>`;
 }
 function setNav(n){$$('.nav').forEach(a=>a.classList.toggle('on',a.dataset.n===n))}
@@ -1765,7 +1767,8 @@ function settingsPage(){
  <label>Subtitles</label><select id="sub"><option value="auto">Only for foreign audio / forced</option><option value="always">Always on (English)</option><option value="off">Off</option></select>
  <label>Auto-play next episode</label><select id="ap"><option value="1">On</option><option value="0">Off</option></select>
  <div class="btns" style="margin-top:24px"><button class="btn pri" id="save">Save</button><button class="btn" id="out">Sign out</button></div>
- <p class="meta" style="margin-top:30px">Tip: on iPhone, tap Share → Add to Home Screen to use it like a normal app.</p></div>`;
+ <p class="meta" style="margin-top:30px">Version <button class="ver" data-ver>${verLabel()}</button></p>
+ <p class="meta">Tip: on iPhone, tap Share → Add to Home Screen to use it like a normal app.</p></div>`;
  $('#autoLyrics').value=S.get('autoLyrics',true)?'1':'0';
  $('#crossfade').value=autoMix?'auto':mixSeconds;
  $('#q').value=S.get('vq','140000000');$('#mq').value=S.get('mq','0');$('#sub').value=S.get('sub','auto');$('#ap').value=S.get('ap','1');
@@ -2726,6 +2729,12 @@ function renderNP(){
  const sk=$('#np-seek');sk.oninput=()=>{sk.dragging=true;$('#np-cur').textContent=clock(sk.value/100*aDur())};sk.onchange=()=>{audio.currentTime=sk.value/100*aDur();sk.dragging=false};
 }
 
+/* ---------- version (commit from version.txt; shows when a newer one is live) ---------- */
+const VER={now:'',live:''};
+function verLabel(){const v=VER.now?'v '+VER.now.slice(0,7):'';return VER.live&&VER.now&&VER.live!==VER.now?v+' · update ready, tap':v}
+function verShow(){for(const b of $$('[data-ver]')){b.textContent=verLabel();b.classList.toggle('new',VER.live!==VER.now);b.onclick=()=>{if(VER.live!==VER.now)location.reload()}}}
+async function verCheck(){try{const r=await fetch('version.txt?'+Date.now(),{cache:'no-store'});if(!r.ok)return;const v=(await r.text()).trim().split(/\s/)[0];if(!/^[0-9a-f]{7,40}$/.test(v))return;if(!VER.now)VER.now=v;VER.live=v;verShow()}catch{}}
+verCheck();setInterval(verCheck,300000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')verCheck()});
 /* ---------- remote control (see and control your other Marquee windows) + queue memory ---------- */
 const RC={on:false,ver:-1,devs:[],skew:0,gen:0,ctl:null,view:null,sig:'',beat:0,pushT:0,restored:null};
 const RC_KEYS=['Id','Name','Artists','ArtistItems','AlbumArtist','AlbumArtists','Album','AlbumId','AlbumPrimaryImageTag','ImageTags','RunTimeTicks','Type','MediaType','IndexNumber','ProductionYear','HasLyrics','yt','UserData'];
