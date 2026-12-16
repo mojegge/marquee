@@ -1439,7 +1439,7 @@ function playDirect(movie,urls,index=0,position){
  };
  vid.addEventListener('loadedmetadata',()=>{
   if(V!==session||session.failed)return;
-  if(movie.collection)collectionCaptions(vid,session,movie.id);
+  if(movie.collection||movie.torrentio)collectionCaptions(vid,session,movie.id);
   if(S.get('sub','auto')==='always'){
    const tracks=Array.from(vid.textTracks||[]).filter(t=>t.kind==='subtitles'||t.kind==='captions');
    const english=tracks.find(t=>/^en/i.test(t.language||'')||/english/i.test(t.label||''));
@@ -1515,6 +1515,67 @@ function offerInfuse(status,movie,prepared){
  status.scrollIntoView({block:'nearest'});
  return true;
 }
+function movieImdbId(query){
+ return /^(?:https?:\/\/(?:www\.|m\.)?imdb\.com\/title\/)?(tt\d{5,12})(?:[/?#].*)?$/i.exec(query.trim())?.[1].toLowerCase();
+}
+function browseUrl(filter,skip){
+ const year=/^\d{4}$/.test(filter);
+ const extras=[];
+ if(filter)extras.push('genre='+encodeURIComponent(filter));
+ if(skip)extras.push('skip='+skip);
+ return 'https://v3-cinemeta.strem.io/catalog/movie/'+(year?'year':'top')+
+  (extras.length?'/'+extras.join('&'):'')+'.json';
+}
+function browseMovies(shelf,movies){
+ shelf.innerHTML=`<div class="row" style="align-items:center;margin-top:12px">
+ <button class="chip on">All movies</button><button class="chip">Blockbusters</button></div>
+ <section><div class="bar"><select class="chip" aria-label="Browse movies by genre or year"></select></div>
+ <div class="grid"></div><p role="status" class="meta"></p><button class="chip">Show more</button></section>
+ <section hidden></section>`;
+ const [all,hits]=$$('button',shelf),[catalog,collection]=$$('section',shelf);
+ const select=$('select',catalog),grid=$('.grid',catalog),note=$('p',catalog),more=$('button',catalog);
+ select.add(new Option('Popular · All years',''));
+ const genres=document.createElement('optgroup');genres.label='Genre';
+ for(const g of 'Action Adventure Animation Biography Comedy Crime Documentary Drama Family Fantasy History Horror Mystery Romance Sci-Fi Sport Thriller War Western'.split(' '))genres.append(new Option(g,g));
+ const years=document.createElement('optgroup');years.label='Release year';
+ for(let y=new Date().getFullYear();y>=1920;y--)years.append(new Option(y,y));
+ select.append(genres,years);
+ let request,offset=0;
+ const seen=new Set();
+ async function load(){
+  request?.abort();
+  const job=request=new AbortController(),timer=setTimeout(()=>job.abort(),15000);
+  more.hidden=true;note.textContent='Loading movies…';
+  try{
+   const {metas}=await movieFeed(browseUrl(select.value,offset),job.signal);
+   if(request!==job||!shelf.isConnected)return;
+   const before=seen.size;
+   for(const item of metas){
+    const id=item.imdb_id||item.id;
+    if(!/^tt\d{5,12}$/.test(id)||!item.name||seen.has(id))continue;
+    seen.add(id);
+    grid.append(movies.movieCard({id,title:item.name,year:String(item.releaseInfo||item.year||'').slice(0,4),collection:true}));
+   }
+   offset+=metas.length;
+   note.textContent=seen.size?'':'No movies found. Try another year or genre.';
+   more.textContent='Show more';more.hidden=seen.size===before;
+  }catch{
+   if(request!==job)return;
+   note.textContent='Could not load movies. You can still search by title.';
+   more.textContent='Retry';more.hidden=false;
+  }finally{clearTimeout(timer)}
+ }
+ more.onclick=load;
+ select.onchange=()=>{movies.cancel();seen.clear();offset=0;grid.replaceChildren();load()};
+ function switchView(showHits){
+  movies.cancel();
+  catalog.hidden=showHits;collection.hidden=!showHits;
+  all.classList.toggle('on',!showHits);hits.classList.toggle('on',showHits);
+  if(showHits&&!collection.firstChild)showCollection(collection,movies);
+ }
+ hits.onclick=()=>switchView(true);all.onclick=()=>switchView(false);
+ load();
+}
 function movieSearch(box,status,compact=false){
  let current,pending;
  function cancel(){current?.abort();current=null;pending?.abort();status.textContent='';box.replaceChildren()}
@@ -1562,9 +1623,13 @@ function movieSearch(box,status,compact=false){
     render();
    });
   }
-  update(api('/Items?'+qs({userId:U(),searchTerm:q,Recursive:true,IncludeItemTypes:'Movie',Fields:'ProductionYear,ProviderIds',Limit:100}),{signal}),data=>local=data.Items||[]);
+  const imdb=movieImdbId(q);
+  update(api('/Items?'+qs({userId:U(),...(imdb?{AnyProviderIdEquals:'imdb.'+imdb}:{searchTerm:q}),Recursive:true,IncludeItemTypes:'Movie',Fields:'ProductionYear,ProviderIds',Limit:100}),{signal}),data=>local=data.Items||[]);
   const online=savedMovieAddon()&&navigator.onLine;
-  update(online?indexedMovies({q},signal,'https://v3-cinemeta.strem.io/catalog/movie/top/search='+encodeURIComponent(q)+'.json'):Promise.resolve({metas:[]}),data=>remote=data.metas.slice(0,36));
+  const lookup=()=>imdb?movieFeed('https://v3-cinemeta.strem.io/meta/movie/'+imdb+'.json',signal)
+   .then(({meta})=>({metas:meta?[meta]:[]})):
+   indexedMovies({q},signal,'https://v3-cinemeta.strem.io/catalog/movie/top/search='+encodeURIComponent(q)+'.json');
+  update(online?lookup():Promise.resolve({metas:[]}),data=>remote=data.metas);
  }
  async function watch(movie){
   pending?.abort();
@@ -1970,13 +2035,13 @@ function showCollection(box,movies){
 }
 function setupMovies(){
  const page=$('#movieFinder');page.className='demand';
- page.innerHTML=`<form><input type="search" class="search" aria-label="Movie title" placeholder="Search movies" maxlength="120"><button class="btn acc">Search</button></form>
+ page.innerHTML=`<form><input type="search" class="search" aria-label="Movie title" placeholder="Title or IMDb link" maxlength="512"><button class="btn acc">Search</button></form>
  <details id="streamSettings"><summary>Playback settings</summary>
  <h3>Playback</h3>
  <label><input type="checkbox" id="movieConvert"> NAS compatibility mode</label>
  <p class="meta">Remember on this device until disabled, disconnected or signed out. Allow your Marquee server to retry failed movie lookups with your Torrentio configuration (including your token) and convert video to H.264 and AAC up to 1080p. Use only on a trusted server. Playback uses the server’s internet connection.</p>
  <label><input type="checkbox" id="movieInfuse"> Play in Infuse</label>
- <p class="meta">Requires NAS compatibility mode. For on-demand movies, tap Play in Infuse after the movie is ready. Infuse receives a temporary link with the selected soundtrack. Progress stays in Infuse. Blockbusters always play here. For missing English captions, Marquee sends the movie ID to OpenSubtitles via Stremio unless subtitles are off.</p>
+ <p class="meta">Requires NAS compatibility mode. For on-demand movies, tap Play in Infuse after the movie is ready. Infuse receives a temporary link with the selected soundtrack. Progress stays in Infuse. Movies opened from All movies or Blockbusters always play here. For missing English captions, Marquee sends the movie ID to OpenSubtitles via Stremio unless subtitles are off.</p>
  <label><input type="checkbox" id="englishOnly"> Only streams labelled English</label>
  <p class="meta">Turn off to allow unlabelled streams when English is missing. Audio labels can be inaccurate.</p>
  <label>Quality <select id="movieQuality" class="chip"><option value="auto">Auto · Quality and speed</option><option value="quality">Highest quality</option><option value="fast">Fast start</option></select></label>
@@ -2028,18 +2093,18 @@ function setupMovies(){
  const movies=movieSearch($('#films'),status);
  function run(){
   clearTimeout(debounce);
-  const q=input.value.trim();
+  const q=movieImdbId(input.value)||input.value.trim();
   history.replaceState({...history.state,movieQuery:q},'',location.href);
   page.classList.toggle('searching',!!q);
   movies.search(q);
   const shelf=$('#blockbusters',page);
   shelf.hidden=!!q||!savedMovieAddon();
-  if(!shelf.hidden&&!shelf.firstChild)showCollection(shelf,movies);
+  if(!shelf.hidden&&!shelf.firstChild)browseMovies(shelf,movies);
  }
  input.oninput=()=>{clearTimeout(debounce);movies.cancel();debounce=setTimeout(run,250)};
  form.onsubmit=e=>{e.preventDefault();input.blur();run()};
  const initial=history.state?.movieQuery??new URLSearchParams(location.hash.split('?')[1]).get('q');
- if(initial){input.value=initial.slice(0,120);run()}else run()
+ if(initial){input.value=initial.slice(0,512);run()}else run()
 }
 
 async function searchPage(){

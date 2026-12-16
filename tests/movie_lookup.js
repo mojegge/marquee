@@ -93,3 +93,13 @@ test('convert timed English subtitles to browser cues',()=>{
  assert.equal(convert('invalid'),'');
  assert.equal(convert('1\r\n00:00:01,200 --> 00:00:02,500\r\nHello'),'WEBVTT\n\n1\n00:00:01.200 --> 00:00:02.500\nHello');
 });
+
+test('live catalogue supports pagination, genre, year and precise IMDb searches',()=>{
+ const {browseUrl,movieImdbId}=vm.runInNewContext(section('function movieImdbId','function browseMovies')+'({browseUrl,movieImdbId})');
+ assert.equal(new URL(browseUrl('',0)).pathname,'/catalog/movie/top.json');
+ assert.equal(new URL(browseUrl('Sci-Fi',50)).pathname,'/catalog/movie/top/genre=Sci-Fi&skip=50.json');
+ assert.equal(new URL(browseUrl('1930',0)).pathname,'/catalog/movie/year/genre=1930.json');
+ assert.equal(movieImdbId('https://www.imdb.com/title/tt4633694/?ref_=abc'),'tt4633694');
+ assert.equal(movieImdbId('TT0000001'),'tt0000001');
+ assert.equal(movieImdbId('https://example.org/title/tt4633694/'),undefined);
+});
