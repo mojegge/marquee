@@ -1964,7 +1964,14 @@ function djCheck(){
   if(plan.type==='loop')djClip(Q.list[Q.i].Id,plan.loop.start,plan.loop.len).then(b=>{if(djJob&&djJob.plan===plan)djJob.loopBuf=b}).catch(()=>{});
  }
  const job=djJob;
- if(job.started||job.deck.readyState<3)return;
+ if(job.started)return;
+ // iPhone doesn't buffer a paused player: start it silently for a moment ~12 s ahead so it's ready
+ if(job.deck.readyState<3&&!job.primed&&t>=at-12&&job.deck.src){
+  job.primed=true;const f=fxChain(job.deck);
+  if(f){f.gain.gain.setValueAtTime(0,ctx.currentTime);
+   job.deck.play().then(()=>setTimeout(()=>{if(djJob===job&&!job.started){job.deck.pause();try{job.deck.currentTime=plan.bStart}catch{}}},250)).catch(()=>{});}
+ }
+ if(job.deck.readyState<2)return;
  if(plan.type==='loop'&&!job.loopBuf&&t<at-.5)return;
  const delay=(at-t)/(A.playbackRate||1);
  if(delay>.6)return;
@@ -1985,45 +1992,50 @@ function djStart(job){
  job.started=true;
  const rateA=A.playbackRate||1;
  const bar=plan.barA/rateA;                       // real seconds per bar of A right now
- const now=ctx.currentTime+.02;
+ const at=plan.type==='echo'?plan.bAt:plan.aStart;
  B.preservesPitch=true;
  B.playbackRate=plan.type==='echo'?1:(plan.rateB||1);
- // Correct B's start position for the few ms we are late
- const late=Math.max(0,(A.currentTime-(plan.type==='echo'?plan.bAt:plan.aStart))/rateA);
- try{B.currentTime=plan.bStart+late*B.playbackRate}catch{}
  resetFx(B);
- let loopSrc=null;
- const overlap=plan.type==='echo'?bar*1:plan.type==='fade'?Math.max(2,(plan.aEnd-plan.aStart)/rateA):Math.max(bar*2,(plan.aEnd-plan.aStart)/rateA);
- if(plan.type==='echo'){
-  // A rings out through the echo and a rising high-pass, B drops in full on the downbeat
-  fb.gain.gain.setValueAtTime(1,now);
-  fa.delay.delayTime.setValueAtTime(Math.min(1.5,(plan.barA/4)*.75/rateA),now);
-  // feed the last beat into the echo, then close it and let the repeats ring out
-  ramp(fa.echo.gain,0,.8,now-.01,.03);
-  ramp(fa.echo.gain,.8,0,now+bar/4,.05);
-  ramp(fa.gain.gain,1,0,now+bar/4,.08);
-  ramp(fa.hp.frequency,150,1800,now,bar/4,'exp');
- }else{
-  if(plan.type==='loop'&&job.loopBuf){
-   // Repeat A's last bar (vocals and all) while B comes in on top
-   loopSrc=ctx.createBufferSource();loopSrc.buffer=job.loopBuf;loopSrc.loop=true;
-   loopSrc.playbackRate.value=rateA;loopSrc.connect(fa.ls);
-   loopSrc.start(now);
-   fa.mute.gain.setValueAtTime(0,now); // silence A's own stream under the loop
-   job.loopSrc=loopSrc;
-  }
-  // B: fades in with its bass cut, A: fades out; bass swaps halfway on a downbeat
-  ramp(fb.ls.gain,-30,-30,now,.01);
-  eqPower(fb.gain.gain,true,now,overlap*.55);
-  const swap=now+Math.round(overlap/bar/2)*bar;
-  ramp(fb.ls.gain,-30,0,swap,Math.min(.3,bar/8));
-  ramp(fa.ls.gain,0,-30,swap,Math.min(.3,bar/8));
-  ramp(fa.hp.frequency,20,700,now+overlap*.5,overlap*.5,'exp');
-  fa.gain.gain.setValueAtTime(1,now+overlap*.45);
-  eqPower(fa.gain.gain,false,now+overlap*.45,overlap*.55);
- }
+ fb.gain.gain.setValueAtTime(0,ctx.currentTime); // silent until the transition is scheduled
+ const late0=Math.max(0,(A.currentTime-at)/rateA);
+ try{if(Math.abs(B.currentTime-(plan.bStart+late0*B.playbackRate))>.05)B.currentTime=plan.bStart+late0*B.playbackRate}catch{}
+ // Start B first; only touch A once B is really playing, so a refused play() never leaves A silent
  B.play().then(()=>{
-  if(djJob!==job)return;
+  if(djJob!==job||audio!==A||A.paused){B.pause();resetFx(B);if(djJob===job){job.started=false}return}
+  const now=ctx.currentTime+.02;
+  // keep B on A's grid: correct for the time play() took
+  const late=Math.max(0,(A.currentTime-at)/rateA);
+  const want=plan.bStart+late*B.playbackRate;
+  if(Math.abs(B.currentTime-want)>.08){try{B.currentTime=want}catch{}}
+  let loopSrc=null;
+  const overlap=plan.type==='echo'?bar*1:plan.type==='fade'?Math.max(2,(plan.aEnd-plan.aStart)/rateA):Math.max(bar*2,(plan.aEnd-plan.aStart)/rateA);
+  if(plan.type==='echo'){
+   // A rings out through the echo and a rising high-pass, B drops in full on the downbeat
+   fb.gain.gain.setValueAtTime(1,now);
+   fa.delay.delayTime.setValueAtTime(Math.min(1.5,(plan.barA/4)*.75/rateA),now);
+   ramp(fa.echo.gain,0,.8,now-.01,.03);
+   ramp(fa.echo.gain,.8,0,now+bar/4,.05);
+   ramp(fa.gain.gain,1,0,now+bar/4,.08);
+   ramp(fa.hp.frequency,150,1800,now,bar/4,'exp');
+  }else{
+   if(plan.type==='loop'&&job.loopBuf){
+    // Repeat A's last bar (vocals and all) while B comes in on top
+    loopSrc=ctx.createBufferSource();loopSrc.buffer=job.loopBuf;loopSrc.loop=true;
+    loopSrc.playbackRate.value=rateA;loopSrc.connect(fa.ls);
+    loopSrc.start(now);
+    fa.mute.gain.setValueAtTime(0,now); // silence A's own stream under the loop
+    job.loopSrc=loopSrc;
+   }
+   // B: fades in with its bass cut, A: fades out; bass swaps halfway on a downbeat
+   ramp(fb.ls.gain,-30,-30,now,.01);
+   eqPower(fb.gain.gain,true,now,overlap*.55);
+   const swap=now+Math.round(overlap/bar/2)*bar;
+   ramp(fb.ls.gain,-30,0,swap,Math.min(.3,bar/8));
+   ramp(fa.ls.gain,0,-30,swap,Math.min(.3,bar/8));
+   ramp(fa.hp.frequency,20,700,now+overlap*.5,overlap*.5,'exp');
+   fa.gain.gain.setValueAtTime(1,now+overlap*.45);
+   eqPower(fa.gain.gain,false,now+overlap*.45,overlap*.55);
+  }
   report(true);
   const tail=A,index=job.index;
   djJob=null;djPlan=null;mix=null;
@@ -2048,7 +2060,11 @@ function djStart(job){
    }
   },50);
   announceTrack(job.track);updateLockScreen();djFetchPlan();
- }).catch(()=>{job.started=false;resetFx(B)});
+ }).catch(()=>{
+  // iPhone refused to start the second player: give up on this mix, A keeps playing untouched
+  resetFx(B);
+  if(djJob===job){djJob=null;job.started=false;djPlan&&(djPlan.failed=true,djPlan.plan=null)}
+ });
 }
 
 function checkMix(){
