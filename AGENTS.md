@@ -5,7 +5,7 @@
 the newest `main` within about 2 minutes. No workflow, token or server access is
 needed, and none should be added to this public repo.
 
-- After pushing, wait ~2 minutes, then check the live page's `version.txt`
+- After pushing, wait ~30 seconds, then check the live page's `version.txt`
   (it holds the deployed commit SHA) or hard-refresh the app.
 - Only files in the repo root are served. Keep the app static (no build step).
 - `config.js` is NOT in the repo on purpose: it holds the owner's server
