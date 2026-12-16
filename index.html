@@ -1989,7 +1989,8 @@ function djCheck(){
  if(job.deck.readyState<3&&!job.primed&&t>=at-12&&job.deck.src){
   job.primed=true;const f=fxChain(job.deck);
   if(f){f.gain.gain.setValueAtTime(0,ctx.currentTime);
-   job.deck.play().then(()=>setTimeout(()=>{if(djJob===job&&!job.started){job.deck.pause();try{job.deck.currentTime=plan.bStart}catch{}}},250)).catch(()=>{});}
+   const c0=ctx.currentTime;
+   job.deck.play().then(()=>{job.lat=Math.min(.5,Math.max(.02,ctx.currentTime-c0));setTimeout(()=>{if(djJob===job&&!job.started){job.deck.pause();try{job.deck.currentTime=plan.bStart}catch{}}},250)}).catch(()=>{});}
  }
  if(job.deck.readyState<2)return;
  if(plan.loop&&!job.loopBuf&&t<at-.5)return;
@@ -2144,35 +2145,39 @@ function djExtend(job,fa,fb){
   job.extending=false;clearTimeout(job.timer);
   clearInterval(glide);try{loopSrc?.stop()}catch{}
   fa.mute.gain.cancelScheduledValues(ctx.currentTime);fa.mute.gain.setValueAtTime(1,ctx.currentTime);
-  A.playbackRate=1;resetFx(B);
+  A.playbackRate=1;resetFx(B);resetFx(A);
   if(djJob===job){djJob=null;djPlan&&(djPlan.failed=true,djPlan.plan=null)}
   if(!aborting&&(A.ended||!A.src)){Q.i=job.index;startTrack()}
  };
  job.undo=undo;
  B.preservesPitch=true;B.playbackRate=plan.rateB||1;
- try{B.currentTime=plan.bStart}catch{}
+ try{if(Math.abs(B.currentTime-plan.bStart)>.02)B.currentTime=plan.bStart}catch{}
+ // Everything audible is scheduled on the audio clock now, so B's entrance lands exactly on A's
+ // downbeat. play() is called early by iPhone's measured start-up delay instead of seeking B afterwards
+ // (a seek right after starting is what made the hiccup).
+ const tIn=now+T,barB=plan.barA/r,fl=(ex.fadeBars||2)*barB;
+ fb.gain.gain.cancelScheduledValues(now);fb.gain.gain.setValueAtTime(0,now);
+ eqPower(fb.gain.gain,true,tIn,Math.max(.06,barB/16));
+ fb.ls.gain.setValueAtTime(0,now);
+ ramp(fa.ls.gain,0,-30,tIn,Math.min(.25,barB/8));
+ ramp(fa.hp.frequency,20,700,tIn,fl,'exp');
+ fa.gain.gain.setValueAtTime(1,tIn);
+ eqPower(fa.gain.gain,false,tIn,fl);
+ const lat=job.lat??.12;
  job.timer=setTimeout(()=>{
   if(djJob!==job||audio!==A){undo();return}
   B.play().then(()=>{
    if(djJob!==job||audio!==A){B.pause();undo();return}
    job.extending=false;
-   const t=ctx.currentTime,lateBy=Math.max(0,t-(now+T));
-   const want=plan.bStart+lateBy*B.playbackRate;
-   if(Math.abs(B.currentTime-want)>.08){try{B.currentTime=want}catch{}}
-   const barB=plan.barA/r;                          // A's bar at its new tempo = B's bar
-   fb.ls.gain.setValueAtTime(0,t);
-   eqPower(fb.gain.gain,true,t,Math.max(.08,barB/8));
-   ramp(fa.ls.gain,0,-30,t,Math.min(.3,barB/8));
-   const fl=(ex.fadeBars||2)*barB;
-   ramp(fa.hp.frequency,20,700,t,fl,'exp');
-   fa.gain.gain.setValueAtTime(1,t);
-   eqPower(fa.gain.gain,false,t,fl);
+   // only a big miss is corrected (seeking costs a stutter)
+   const want=plan.bStart+Math.max(0,ctx.currentTime-tIn)*B.playbackRate;
+   if(B.currentTime-want<-.3){try{B.currentTime=want}catch{}}
    clearInterval(glide);
    report(true);
    const tail=A,index=job.index;
    djJob=null;djPlan=null;mix=null;
    audio=B;Q.i=index;sourceIndex=job.source;playAttempt++;
-   const run=fade={tail,start:t,entry:B.currentTime,dj:true,cleanup(){
+   const run=fade={tail,start:tIn,entry:B.currentTime,dj:true,cleanup(){
     try{loopSrc?.stop()}catch{}
     const f=fx.get(tail);if(f)f.mute.gain.setValueAtTime(1,ctx.currentTime);
     tail.playbackRate=1;resetFx(tail);resetFx(audio);
@@ -2181,17 +2186,17 @@ function djExtend(job,fa,fb){
    run.timer=setInterval(()=>{
     if(fade!==run)return;
     const el=ctx.currentTime-run.start;
-    if(el>=fl){
+    if(el>=fl+.1){
      if(tail.src){tail.pause();tail.removeAttribute('src');tail.load();tail.playbackRate=1}
      try{loopSrc?.stop()}catch{}loopSrc=null;
      const g=Math.min(1,(el-fl)/glideLen),rr=glideFrom+(1-glideFrom)*g;
-     if(Math.abs(audio.playbackRate-rr)>.002)audio.playbackRate=rr;
+     if(Math.abs(audio.playbackRate-rr)>.004)audio.playbackRate=rr;
      if(g>=1){clearInterval(run.timer);audio.playbackRate=1;fade=null;resetFx(audio)}
     }
    },50);
    announceTrack(job.track);updateLockScreen();djFetchPlan();
   }).catch(()=>undo());
- },Math.max(0,T*1000-40));
+ },Math.max(0,(T-lat)*1000-10));
 }
 function checkMix(){
  if(fade||!mixSeconds||audio.paused||audio.seeking||audio.ended)return;
