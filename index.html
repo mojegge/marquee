@@ -1547,11 +1547,7 @@ async function searchPage(){
   if(so.Items?.length)bindTracks($('#st'),so.Items);
  };
  q.oninput=()=>{if(MUSIC_API&&/^\s*(https?:\/\/(open\.spotify\.com|spotify\.link|spotify\.app\.link)\/|spotify:(playlist|album):)/.test(q.value)){S.set('spimpUrl',q.value.trim());S.set('spimpAuto',1);q.value='';S.set('lastq','');location.hash='#/import';return}movies.cancel();clearTimeout(t);t=setTimeout(run,250);clearTimeout(ytT);ytT=setTimeout(()=>ytSearch(q.value.trim()),200)};run();ytSearch(q.value.trim());
- q.onkeydown=async e=>{if(e.key!=='Enter')return;e.preventDefault();q.blur();const v=q.value.trim();if(v.length<2)return;
-  const film=$$('#films .card').find(card=>norm($('.t',card).textContent)===norm(v));
-  if(film){film.click();return}
-  const loc=lastLocalSongs.find(x=>norm(x.Name)===norm(v)||norm(v).includes(norm(x.Name)));if(loc){playTracks(lastLocalSongs,lastLocalSongs.indexOf(loc));return}
-  const r=lastYt.q===v?lastYt.items:await ytFetch(v);if(r?.length){playTracks(r,0);toast('Playing '+r[0].Name)}else if(lastLocalSongs.length)playTracks(lastLocalSongs,0);else toast('Nothing found')};
+ q.onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();q.blur()};
  if(matchMedia('(min-width:821px)').matches)q.focus();
 }
 
@@ -2188,8 +2184,42 @@ const Q={list:[],i:-1,shuffle:false,repeat:'off',orig:null};
 let sourceIndex=0,playAttempt=0;
 function playbackUrl(t,attempt){
  const row=savedSongs.get(t.Id);
- return row?savedUrl(row):audioUrl(t,attempt);
+ if(row)return savedUrl(row);
+ const full=fullCache.get(t.Id);
+ return full?.url&&attempt<2?full.url:audioUrl(t,attempt);
 }
+// Whole-song copies in memory: the playing song and the next one download in full in the background,
+// so a dropped connection doesn't stop the music and the next song starts instantly.
+const fullCache=new Map();
+function cacheFull(t){
+ if(!t||t.Id==null||savedSongs.has(t.Id)||fullCache.has(t.Id)||localMode||!navigator.onLine||navigator.connection?.saveData)return;
+ const ctl=new AbortController(),entry={ctl,url:null};fullCache.set(t.Id,entry);
+ fetch(audioUrl(t,t.yt?0:(+S.get('mq','0')?1:0)),{signal:ctl.signal}).then(r=>{
+  if(!r.ok||+(r.headers.get('content-length')||0)>80e6)throw new Error('skip');return r.blob();
+ }).then(b=>{if(fullCache.get(t.Id)===entry&&b.size>1e4)entry.url=URL.createObjectURL(b);else if(fullCache.get(t.Id)===entry)fullCache.delete(t.Id)})
+ .catch(()=>{if(fullCache.get(t.Id)===entry)fullCache.delete(t.Id)});
+}
+function trimFull(){
+ const keep=new Set([Q.list[Q.i-1],Q.list[Q.i],Q.list[Q.i+1],Q.list[mixIndex()]].filter(Boolean).map(x=>x.Id));
+ for(const [id,e] of fullCache){
+  if(keep.has(id))continue;
+  if(e.url&&decks.some(d=>d.src===e.url))continue; // still playing (e.g. the tail of a mix)
+  e.ctl.abort();if(e.url)URL.revokeObjectURL(e.url);fullCache.delete(id);
+ }
+}
+// If the stream stalls (bad signal, tunnel) and the whole song is already here, carry on from the copy
+function useFullCopy(){
+ const t=Q.list[Q.i],e=t&&fullCache.get(t.Id);
+ if(!e?.url||audio.src===e.url||audio.src.startsWith('blob:')||fade)return false;
+ const at=audio.currentTime,wasPlaying=!audio.paused;
+ audio.src=e.url;
+ audio.addEventListener('loadedmetadata',()=>{try{audio.currentTime=at}catch{}if(wasPlaying)playAudio()},{once:true});
+ return true;
+}
+let stallT;
+onAudio('waiting',()=>{clearTimeout(stallT);stallT=setTimeout(()=>{if(audio.readyState<3)useFullCopy()},1500)});
+onAudio('stalled',()=>{if(audio.readyState<3)useFullCopy()});
+onAudio('playing',()=>clearTimeout(stallT));
 function audioUrl(t,attempt){
  if(t.yt)return `${MUSIC_API}/stream/${t.yt.videoId}?api_key=${encodeURIComponent(auth.token)}${attempt>=2?`&retry=1&q=${encodeURIComponent((t.Name||'')+' '+((t.Artists||[])[0]||''))}`:''}`;
  const stream=`${base}/Audio/${t.Id}/stream`;
@@ -2230,6 +2260,7 @@ function announceTrack(t){
  djFetchPlan();
  // prefetch next art
  const n=Q.list[Q.i+1];if(n?.yt&&!savedSongs.has(n.Id)&&navigator.onLine)prepareYt(n.yt.videoId);if(n){const im=new Image();im.src=img(n,'Primary',600)}
+ trimFull();cacheFull(t);setTimeout(()=>{const m=Q.list[mixIndex()];if(m&&Q.list[Q.i]===t)cacheFull(m)},4000);
 }
 function report(stopped){const t=Q.list[Q.i];if(!t||!audio.src||t.yt||localMode||!navigator.onLine)return;api(stopped?'/Sessions/Playing/Stopped':'/Sessions/Playing/Progress',{method:'POST',body:{ItemId:t.Id,PositionTicks:Math.floor(audio.currentTime*1e7),IsPaused:audio.paused,PlayMethod:'DirectStream'}}).catch(()=>{})}
 function next(auto){
@@ -2286,6 +2317,9 @@ function toggleAudio(){
 onAudio('error',()=>{
  const t=Q.list[Q.i];
  if(!t || !audio.error || audio.error.code===1)return;
+ const full=fullCache.get(t.Id);
+ if(full?.url&&audio.src===full.url){URL.revokeObjectURL(full.url);fullCache.delete(t.Id);sourceIndex=Math.max(sourceIndex,0);audio.src=audioUrl(t,sourceIndex);playAudio();return}
+ if(audio.src.startsWith(location.origin)||audio.src.startsWith('http')){if(useFullCopy())return}
  if(audio.src.startsWith('blob:')){
   toast('This download cannot play. Remove it and download again.');return;
  }

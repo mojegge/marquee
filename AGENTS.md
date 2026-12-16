@@ -18,6 +18,11 @@ needed, and none should be added to this public repo.
   iPhone Safari (home-screen web app), desktop Safari, Chrome and Edge.
 - Talks to the Jellyfin REST API with the user's token; test against a real
   server where possible.
+- Music: the playing song and the next one are downloaded in full in the
+  background (`fullCache`, memory only, ~3 songs). Playback starts from the
+  stream; if it stalls or errors, it switches to the full copy at the same
+  position, and a song that's already cached starts from the copy.
+- Search: Enter only closes the keyboard. It must not auto-play anything.
 
 ## Music service (`server/`)
 - `server/app.py` is a small Python service on the NAS (instant YouTube Music
