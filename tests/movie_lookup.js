@@ -54,3 +54,13 @@ test('exclude 3D releases before ranking, including encoded filenames and retrie
   assert.deepEqual(Array.from(urls),['https://example.org/Film.1080p.mp4']);
  }
 });
+
+test('native and HLS audio avoid narration and commentary',()=>{
+ const pick=vm.runInNewContext(section('function standardAudio','function englishStream')+'standardAudio');
+ const main={language:'eng',kind:'main'};
+ for(const alt of [{language:'en',kind:'main-desc'},{lang:'en',name:'English AD'},
+  {lang:'en',characteristics:'public.accessibility.describes-video'},{label:'English commentary'}]){
+  assert.equal(pick([alt,main]),main);
+  assert.equal(pick([alt]),undefined);
+ }
+});

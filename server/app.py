@@ -542,7 +542,7 @@ def movie_probe(source, strict, key=None):
     if cached:
         return (url, *cached)
     probe = json.loads(movie_process(url, ["ffprobe", "-show_entries",
-        "format=duration:stream=index,codec_type,height:stream_tags=language,stereo_mode:stream_side_data=side_data_type,type", "-of", "json", "INPUT"], 18))
+        "format=duration:stream=index,codec_type,height,channels:stream_tags=language,title,handler_name,stereo_mode:stream_disposition:stream_side_data=side_data_type,type", "-of", "json", "INPUT"], 18))
     for stream in probe["streams"]:
         if stream.get("codec_type") != "video":
             continue
@@ -555,17 +555,12 @@ def movie_probe(source, strict, key=None):
     duration = float(probe["format"]["duration"])
     if not 60 < duration < 43200:
         raise ValueError()
-    audio = [s for s in probe["streams"] if s["codec_type"] == "audio"]
-    def language(s):
-        return s.get("tags", {}).get("language", "und").lower()
-    tracks = [s for s in audio if language(s) in ("eng", "en")]
-    if not tracks:
-        tracks = [s for s in audio if language(s) == "und"] if strict else audio
-    if not tracks:
+    selected = movie_index.select_audio(probe["streams"], strict)
+    if selected is None:
         raise MovieError("audio")
+    audio_index, lang = selected
     height = max((s.get("height", 0) for s in probe["streams"] if s["codec_type"] == "video"), default=0)
-    lang = language(tracks[0])
-    return url, duration, tracks[0]["index"], height, lang if re.fullmatch("[a-z]{2,3}", lang) else "und"
+    return url, duration, audio_index, height, lang if re.fullmatch("[a-z]{2,3}", lang) else "und"
 
 # One encoder per active playback. Publish complete segments atomically and
 # keep a small sliding window so duplicate requests do not restart FFmpeg.
@@ -866,7 +861,7 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send_json({"code":"conversion"}, 422)
         if path == "/health":
-            return self.send_json({"ok": True, "movieApi": 8, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieApi": 9, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:

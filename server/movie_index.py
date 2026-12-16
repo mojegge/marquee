@@ -144,6 +144,45 @@ def warm():
         time.sleep(3600)
 
 
+def playback_owner(user):
+    # Recheck cached stream indices and playback rankings after audio policy changes.
+    return digest("audio-v2:" + user["Id"])
+
+
+def select_audio(streams, strict):
+    def lang(s):
+        return (s.get("tags", {}).get("language") or "und").lower().split("-")[0]
+
+    def flags(s):
+        return s.get("disposition", {})
+
+    normal = []
+    for s in streams:
+        if s.get("codec_type") != "audio":
+            continue
+        if any(flags(s).get(k) for k in ("visual_impaired", "visually_impaired", "descriptions", "comment")):
+            continue
+        label = " ".join(s.get("tags", {}).get(k, "") for k in ("title", "handler_name"))
+        if re.search(r"\b(ad|dvs|audio[ -]?description[s]?|descriptive|described|visually impaired|commentary|narration)\b",
+                     label.replace("_", " "), re.I):
+            continue
+        normal.append(s)
+    english = [s for s in normal if lang(s) in ("eng", "en")]
+    candidates = english or ([s for s in normal if lang(s) == "und"] if strict else normal)
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda s: (s.get("channels", 0), flags(s).get("original", 0), flags(s).get("default", 0)))
+    # A generic secondary stereo mix alongside a foreign surround default
+    # can be unmarked narration. In strict mode try another release.
+    if (strict and english and 0 < best.get("channels", 0) <= 2
+            and not flags(best).get("original")
+            and best.get("tags", {}).get("title", "").strip().lower() in ("", "stereo", "2.0")
+            and any(flags(s).get("default") and s.get("channels", 0) >= 6
+                    and lang(s) not in ("eng", "en", "und") for s in normal)):
+        return None
+    return best["index"], lang(best)
+
+
 def identity(user, film, strict, source):
     if not isinstance(user, dict) or not user.get("Id") or not re.fullmatch(r'tt[0-9]{5,12}', str(film)):
         return None
@@ -151,7 +190,7 @@ def identity(user, film, strict, source):
     parts = urllib.parse.urlsplit(source).path.split("/", 4)
     if len(parts) != 5 or parts[1:3] != ["resolve", "realdebrid"]:
         return None
-    return digest(user["Id"]), film, int(bool(strict)), digest(parts[4])
+    return playback_owner(user), film, int(bool(strict)), digest(parts[4])
 
 
 def observe(key, state, duration=0, audio=-1, height=0, language=""):
@@ -180,7 +219,7 @@ def details(user, film, strict):
     with database() as db:
         rows = db.execute("""SELECT fingerprint,state FROM files WHERE owner=? AND film=? AND strict=?
              AND updated > ? - CASE WHEN state='played' THEN 86400 ELSE 1800 END""",
-             (digest(user["Id"]), film, int(strict), time.time())).fetchall()
+             (playback_owner(user), film, int(strict), time.time())).fetchall()
         row = db.execute("SELECT metadata FROM films WHERE id=?", (film,)).fetchone()
     meta = json.loads(row[0]) if row else {}
     if not meta.get("runtime"):

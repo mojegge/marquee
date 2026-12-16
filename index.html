@@ -1067,6 +1067,13 @@ function movieAddonURL(value=savedMovieAddon()){
 function moviePreference(name,fallback){
  return S.get('moviePref:'+auth.userId+':'+name,fallback);
 }
+function standardAudio(tracks){
+ const normal=tracks.filter(t=>!(/\b(descriptions?|descriptive|described|main-desc|commentary|narration|ad|dvs|describes-video)\b/i.test(
+  [t.kind,t.label,t.name,t.characteristics].join(' ').replaceAll('_',' '))));
+ const lang=t=>t.language||t.lang||'und';
+ return normal.find(t=>/^en(g)?(-|$)/i.test(lang(t))||/english/i.test(t.label||t.name))||
+  normal.find(t=>lang(t)==='und');
+}
 function englishStream(stream){
  const text=[stream.name,stream.title,stream.description,stream.behaviorHints?.filename].join(' ').replaceAll('_',' ');
  const audio=text.replace(/\b(?:eng|english)[ .-]*(?:sub(?:s|titles?)?|cc)\b|\b(?:subs?|subtitles?)[: .-]+(?:english|eng)\b/ig,'');
@@ -1392,11 +1399,9 @@ function playDirect(movie,urls,index=0,position){
   if(V!==session||session.failed)return;
   if(movie.torrentio&&vid.audioTracks){
    const tracks=Array.from(vid.audioTracks);
-   const english=tracks.find(t=>/^en(g)?(-|$)/i.test(t.language)||/english/i.test(t.label));
-   if(english)for(const t of tracks)t.enabled=t===english;
-   else if(tracks.length&&tracks.every(t=>t.language&&t.language!=='und')){
-    return session.fail('English audio unavailable');
-   }
+   const english=standardAudio(tracks);
+   if(tracks.length&&!english)return session.fail('English audio unavailable');
+   for(const t of tracks)t.enabled=t===english;
   }
   if(V===session&&session.startSec>0&&session.startSec<vid.duration)vid.currentTime=session.startSec;
  },{once:true});
@@ -1415,6 +1420,12 @@ function playDirect(movie,urls,index=0,position){
     if(!Hls.isSupported())return session.fail();
     const h=hlsObj=new Hls({...(movie.torrentio?{audioPreference:{lang:'en'}}:{}),startPosition:position||-1});
     h.on(Hls.Events.ERROR,(_,data)=>{if(h===hlsObj&&data.fatal)session.fail()});
+    if(movie.torrentio)h.on(Hls.Events.AUDIO_TRACKS_UPDATED,()=>{
+     if(h!==hlsObj||!h.audioTracks.length)return;
+     const track=standardAudio(h.audioTracks);
+     if(!track)return session.fail('English audio unavailable');
+     h.audioTrack=h.audioTracks.indexOf(track);
+    });
     h.on(Hls.Events.MANIFEST_PARSED,start);
     h.loadSource(src);h.attachMedia(vid);
    }).catch(session.fail);

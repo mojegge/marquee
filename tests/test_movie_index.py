@@ -41,3 +41,19 @@ class MovieIndexTest(unittest.TestCase):
             with patch.object(idx.time, "time", return_value=idx.time.time()+1801):
                 self.assertEqual(idx.details(user, film, True)["history"], {})
         self.assertNotIn(b"secret-value", Path(idx.DB).read_bytes())
+
+    def test_audio_selection(self):
+        def track(i, title, channels=2, language="eng", **flags):
+            return dict(index=i, codec_type="audio", channels=channels,
+                        tags=dict(title=title, language=language), disposition=flags)
+        stereo = track(1, "Stereo")
+        surround = track(2, "English", 6)
+        for alt in (track(3, "Audio Description", 6), track(4, "Director Commentary"),
+                    track(5, "Stereo", visual_impaired=1), track(6, "AD", default=1)):
+            self.assertEqual(idx.select_audio([alt, stereo], True), (1, "eng"))
+            self.assertIsNone(idx.select_audio([alt], False))
+        self.assertEqual(idx.select_audio([stereo, surround], True), (2, "eng"))
+        foreign = track(7, "Surround", 6, "pol", default=1)
+        self.assertIsNone(idx.select_audio([foreign, stereo], True))
+        self.assertEqual(idx.select_audio([foreign, stereo], False), (1, "eng"))
+        self.assertEqual(idx.select_audio([foreign, surround], True), (2, "eng"))
