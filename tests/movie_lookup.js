@@ -33,3 +33,24 @@ test('disabled compatibility mode keeps private configuration on device',async()
  await assert.rejects(run(),/compatibility mode/);
  assert.deepEqual(calls,[]);
 });
+
+test('exclude 3D releases before ranking, including encoded filenames and retries',async()=>{
+ const entries=[
+  {name:'[RD+] English 1080p 3D HSBS'},
+  {title:'Example.1080p.HOU.English'},
+  {description:'English Half Side-by-Side'},
+  {behaviorHints:{filename:'Film_1080p_3D.mkv'}},
+  {url:'https://example.org/Film%20SBS.mp4'},
+  {url:'https://example.org/Film.1080p.mp4',title:'Stereo audio 2.0'}
+ ].map((entry,i)=>({name:'[RD+] English',url:'https://example.org/'+i,...entry}));
+ const context={URL,AbortController,setTimeout,clearTimeout,navigator:{userAgent:'iPhone'},
+  location:{protocol:'https:'},moviePreference:(k,d)=>d,norm:v=>v||'',
+  movieFeed:async()=>({streams:entries})};
+ vm.runInNewContext(code,context);
+ for(const enabled of [false,true]){
+  context.movieConversionEnabled=()=>enabled;
+  const urls=await context.addonStreams('https://torrentio.strem.fun/manifest.json',
+   'tt4633694',new AbortController().signal,{torrentio:true});
+  assert.deepEqual(Array.from(urls),['https://example.org/Film.1080p.mp4']);
+ }
+});

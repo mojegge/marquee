@@ -542,7 +542,16 @@ def movie_probe(source, strict, key=None):
     if cached:
         return (url, *cached)
     probe = json.loads(movie_process(url, ["ffprobe", "-show_entries",
-        "format=duration:stream=index,codec_type,height:stream_tags=language", "-of", "json", "INPUT"], 18))
+        "format=duration:stream=index,codec_type,height:stream_tags=language,stereo_mode:stream_side_data=side_data_type,type", "-of", "json", "INPUT"], 18))
+    for stream in probe["streams"]:
+        if stream.get("codec_type") != "video":
+            continue
+        mode = stream.get("tags", {}).get("stereo_mode", "mono").lower()
+        if mode not in ("mono", "2d", "0") or any(
+            side.get("side_data_type") == "Stereo 3D" and side.get("type") != "2D"
+            for side in stream.get("side_data_list", [])
+        ):
+            raise MovieError("stereo")
     duration = float(probe["format"]["duration"])
     if not 60 < duration < 43200:
         raise ValueError()
@@ -744,7 +753,7 @@ def movie_route(handler, method, path):
                 if abs(media[1] - minutes*60) > max(600, minutes*12):
                     raise MovieError("runtime")
         except MovieError as exc:
-            if str(exc) in ("audio", "runtime", "archive", "unavailable"):
+            if str(exc) in ("audio", "runtime", "archive", "unavailable", "stereo"):
                 movie_index.observe(identity, "failed")
             raise
         finally:
@@ -857,7 +866,7 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send_json({"code":"conversion"}, 422)
         if path == "/health":
-            return self.send_json({"ok": True, "movieApi": 7, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieApi": 8, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:

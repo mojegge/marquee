@@ -1074,6 +1074,15 @@ function englishStream(stream){
  if(/[🇦-🇿]{2}|\b(?:french|spanish|hindi|german|italian|russian|japanese|korean|portuguese|tamil|telugu|chinese|turkish|arabic|latino|castellano|ita|rus|fra|fre|ger|spa|hin)\b/iu.test(audio))return -1;
  return 0;
 }
+// A stereoscopic file can decode successfully and still show two images.
+// Reject it before quality scoring, playback history and retry selection.
+function stereoscopicStream(stream){
+ let filename='';
+ try{filename=decodeURIComponent(new URL(stream.url).pathname.split('/').pop())}catch{}
+ const tags=[stream.name,stream.title,stream.description,stream.behaviorHints?.filename,filename]
+  .join(' ').replaceAll('_',' ');
+ return /\b(?:3d(?:rip|sbs|hsbs|hou|mvc|blu-?ray)?|(?:half|full|h|f)?[ .-]?(?:sbs|ou3d|tab3d)|hou|fou|mvc|side[ .-]*by[ .-]*side|over[ .-]*under|top[ .-]*(?:and[ .-]*)?bottom|(?:half|full)[ .-]*(?:ou|tab)|anaglyph|stereoscopic)\b/i.test(tags);
+}
 function streamScore(stream,mode){
  const text=[stream.name,stream.title,stream.description,stream.behaviorHints?.filename,stream.url.split('?')[0]].join(' ');
  const size=text.match(/(\d+(?:\.\d+)?)\s*(GB|MB)\b/i);
@@ -1152,6 +1161,7 @@ async function addonStreams(manifest,id,signal,movie){
  }
  const mode=moviePreference('quality','auto'),strict=moviePreference('strict',true);
  return streams.filter(s=>typeof s?.url==='string'&&!s.behaviorHints?.proxyHeaders&&!s.externalUrl&&!s.infoHash)
+  .filter(s=>!stereoscopicStream(s))
   .filter(s=>!torrentio||/\[RD\+\]/i.test(s.name))
   .filter(s=>!torrentio||![s.behaviorHints?.filename,s.title,s.url.split(/[?#]/)[0]].some(value=>/\.(?:rar|r\d\d|zip|7z)(?:\s|$)/i.test(value)))
   .filter(s=>!torrentio||englishStream(s)>=(strict?1:0))
@@ -1198,6 +1208,7 @@ const playbackErrors={
  link:'Unsupported playback link.',
  audio:'No matching audio track found.',
  connection:'The server could not reach the video service.',
+ stereo:'No compatible 2D edition was found.',
  runtime:'The available files do not match the movie length.',
  conversion:'The server could not read the video.',
  busy:'The server is busy. Try again shortly.',
