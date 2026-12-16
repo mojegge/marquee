@@ -147,6 +147,8 @@ def match_youtube(t, search):
             s += 1.5
         elif norm(t["title"]) and norm(t["title"]) in norm(r.get("title")):
             s += 0.5
+        if r.get("explicit"):
+            s += 0.3  # prefer the explicit version over the clean edit
         if t["duration"] and r.get("duration"):
             d = abs(t["duration"] - r["duration"])
             s += 1 if d <= 3 else 0.5 if d <= 8 else -1 if d > 30 else 0

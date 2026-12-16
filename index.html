@@ -127,6 +127,7 @@ select.chip{appearance:none;-webkit-appearance:none;padding-right:14px}
 .tr:hover{background:var(--panel)}
 .tr .n{color:var(--dim);text-align:center;font-variant-numeric:tabular-nums}
 .tr .tt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.ex{display:inline-block;font-size:9px;font-weight:800;line-height:13px;padding:0 3px;margin-right:5px;border-radius:3px;background:var(--dim);color:#000;vertical-align:1px}
 .tr .ta{color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tr .d{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
 .tr.playing .tt,.tr.playing .n{color:var(--acc)}
@@ -814,7 +815,7 @@ function clearQueue(){
 }
 function trackRow(t,i,art,inQueue=false){
  const cur=inQueue?Q.i===i:Q.list[Q.i]?.Id===t.Id;
- return `<div class="tr ${art?'withart':''} ${cur?'playing':''}" data-i="${i}" data-tid="${t.Id}">${art?`<div class="th" style="background-image:url('${img(t,'Primary',100)}')"></div>`:`<div class="n">${t.IndexNumber??i+1}</div>`}<div style="min-width:0"><div class="tt">${savedSongs.has(t.Id)?'<span aria-label="Downloaded" style="color:var(--acc)">↓ </span>':''}${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}${art&&t.Album?' · '+esc(t.Album):''}</div></div><div class="d">${t.RunTimeTicks?clock(t.RunTimeTicks/1e7):''}</div>${t.yt?addBtn(t):`<button class="fav" data-fav="${t.Id}" title="Favourite">${ic(t.UserData?.IsFavorite?'heartf':'heart','width=17 height=17'+(t.UserData?.IsFavorite?' style="color:var(--acc)"':' style="opacity:.5"'))}</button>`}<button class="moreTrack" aria-label="Queue options for ${esc(t.Name)}" data-more>•••</button></div>`;
+ return `<div class="tr ${art?'withart':''} ${cur?'playing':''}" data-i="${i}" data-tid="${t.Id}">${art?`<div class="th" style="background-image:url('${img(t,'Primary',100)}')"></div>`:`<div class="n">${t.IndexNumber??i+1}</div>`}<div style="min-width:0"><div class="tt">${savedSongs.has(t.Id)?'<span aria-label="Downloaded" style="color:var(--acc)">↓ </span>':''}${esc(t.Name)}</div><div class="ta">${t.yt?.explicit?'<span class="ex" title="Explicit">E</span>':''}${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}${art&&t.Album?' · '+esc(t.Album):''}</div></div><div class="d">${t.RunTimeTicks?clock(t.RunTimeTicks/1e7):''}</div>${t.yt?addBtn(t):`<button class="fav" data-fav="${t.Id}" title="Favourite">${ic(t.UserData?.IsFavorite?'heartf':'heart','width=17 height=17'+(t.UserData?.IsFavorite?' style="color:var(--acc)"':' style="opacity:.5"'))}</button>`}<button class="moreTrack" aria-label="Queue options for ${esc(t.Name)}" data-more>•••</button></div>`;
 }
 function bindTracks(root,list,inQueue=false){root.trackList=list;root.onclick=e=>{
  const more=e.target.closest('[data-more]');

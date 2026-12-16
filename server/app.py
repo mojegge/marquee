@@ -150,6 +150,13 @@ def search(q):
             "thumb": thumb(r),
             "explicit": bool(r.get("isExplicit")),
         })
+    # When a song comes as both explicit and clean, the explicit one comes first
+    def _k(x):
+        return (re.sub(r"\W", "", (x["title"] or "").lower()), (x["artists"] or [""])[0].lower())
+    groups = {}
+    for x in out:
+        groups.setdefault(_k(x), []).append(x)
+    out = [y for g in groups.values() for y in sorted(g, key=lambda y: not y["explicit"])]
     _search_cache[key] = (time.time() + 3600, out)
     if len(_search_cache) > 2000:
         _search_cache.clear()
