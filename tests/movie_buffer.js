@@ -48,3 +48,23 @@ for(const event of ['pause','seeking','ended','error','emptied','playing']){
  assert.deepEqual(changes,[]);
 }
 console.log('Buffer timing and cancellation passed');
+
+// Direct startup should allow extra decode time once metadata has arrived.
+for(const hasData of [true,false]){
+ const vid=Object.assign(new EventTarget(),{readyState:hasData?1:0,buffered:{length:0}});
+ const failures=[],scheduled=[];
+ const session={fail:reason=>failures.push(reason)};
+ const context={V:session,document:{hidden:false},clearTimeout(){},
+  setTimeout(fn,delay){scheduled.push({fn,delay})}};
+ vm.runInNewContext(html.slice(html.indexOf('function watchDirectStartup'),html.indexOf('class PlaybackError')),context);
+ context.watchDirectStartup(vid,session);
+ assert.equal(scheduled[0].delay,7000);
+ scheduled.shift().fn();
+ assert.equal(failures.length,hasData?0:1);
+ if(hasData){
+  assert.equal(scheduled[0].delay,10000);
+  vid.dispatchEvent(new Event('playing'));
+  scheduled.shift().fn();
+  assert.equal(failures.length,0);
+ }
+}

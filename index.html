@@ -1130,7 +1130,7 @@ async function addonStreams(manifest,id,signal,movie){
   if(signal?.aborted)throw signal.reason;
   if(!navigator.onLine)throw new PlaybackError(playbackErrors.offline);
   if(!allowServer)throw new PlaybackError(torrentio?
-   'This browser couldn’t load movie options. Enable iPhone compatibility mode in Playback settings to try through your server.':
+   'This browser couldn’t load movie options. Enable NAS compatibility mode in Playback settings to try through your server.':
    'The connected service didn’t return playback options.');
   try{
    const r=await fetch('/api/movie/options',{method:'POST',signal,redirect:'error',cache:'no-store',
@@ -1159,7 +1159,32 @@ async function addonStreams(manifest,id,signal,movie){
   .map(s=>directURL(s.url)?.href).filter(Boolean);
 }
 function movieConversionEnabled(){
- return sessionStorage.getItem('movieConvert:'+auth.userId)==='yes';
+ return sessionStorage.getItem('movieConvert:'+auth.userId)==='yes'||S.get('convert:'+movieAddonKey(),false)===true;
+}
+function setMovieConversion(enabled){
+ const key='convert:'+movieAddonKey();
+ sessionStorage.removeItem('movieConvert:'+auth.userId);
+ if(enabled){
+  try{S.set(key,true)}catch{sessionStorage.setItem('movieConvert:'+auth.userId,'yes')}
+ }else localStorage.removeItem('mq_'+key);
+ const checkbox=$('#movieConvert');
+ if(checkbox)checkbox.checked=enabled;
+}
+function watchDirectStartup(vid,session){
+ let deadline,finished=false,extended=false;
+ function stop(){finished=true;clearTimeout(deadline)}
+ function check(){
+  if(finished||V!==session||session.failed)return;
+  if(document.hidden){deadline=setTimeout(check,2000);return}
+  // Give a stream that has delivered metadata or bytes time to decode.
+  if(!extended&&(vid.readyState>0||vid.buffered.length)){
+   extended=true;deadline=setTimeout(check,10000);return;
+  }
+  session.fail('Playback timed out');
+ }
+ deadline=setTimeout(check,7000);
+ vid.addEventListener('playing',stop,{once:true});
+ return stop;
 }
 class PlaybackError extends Error {}
 const playbackErrors={
@@ -1275,7 +1300,7 @@ function playDirect(movie,urls,index=0,position){
   };
  }
  if(!index)movie.batchStart=Date.now();
- let deadline;
+ let stopStartup=()=>{};
  // Some failed resolutions return a playable 30-second error video with HTTP 200.
  if(movie.torrentio){
   vid.style.opacity='0';
@@ -1287,17 +1312,32 @@ function playDirect(movie,urls,index=0,position){
   vid.addEventListener('durationchange',checkDuration);
   vid.addEventListener('loadedmetadata',checkDuration);
  }
- if(movie.torrentio&&index+1<urls.length){
-  deadline=setTimeout(()=>{if(V===session&&!document.hidden)session.fail('Playback timed out')},7000);
-  vid.addEventListener('playing',()=>clearTimeout(deadline),{once:true});
+ if(movie.torrentio&&!movie.converted){
+  stopStartup=watchDirectStartup(vid,session);
+  session.useServer=async()=>{
+   if(V!==session)return;
+   setMovieConversion(true);
+   stopStartup();
+   const request=new AbortController();
+   session.cancelPreparation=()=>request.abort();
+   const timer=setTimeout(session.cancelPreparation,60000);
+   try{
+    // Direct failures can be codec issues. Reuse those links for conversion.
+    const prepared=await prepareMovie(movie,urls,request.signal);
+    if(V===session&&!request.signal.aborted)playDirect(movie,prepared,0,session.retryTime??session.startSec);
+   }catch(err){
+    session.reason=err instanceof PlaybackError?err.message:'Could not start NAS playback';
+   }finally{clearTimeout(timer)}
+  };
  }
  session.retry=async()=>{
   const position=session.retryTime??(vid.currentTime||session.startSec);
+  if(session.useServer&&movieConversionEnabled())return session.useServer();
   if(index+1<urls.length&&!session.failed)return playDirect(movie,urls,index+1,position);
   const manifest=movieAddonURL();
   if(!manifest){session.reason='Reconnect in Movies settings';return}
   const request=new AbortController();
-  const timeout=setTimeout(()=>request.abort(),movie.converted?60000:12000);
+  const timeout=setTimeout(()=>request.abort(),movieConversionEnabled()?60000:12000);
   try{
    const fresh=[...new Set(await addonStreams(manifest,movie.id,request.signal,movie))];
    if(V!==session)return;
@@ -1313,7 +1353,7 @@ function playDirect(movie,urls,index=0,position){
  };
  session.fail=(reason)=>{
   if(V!==session||session.failed)return;
-  session.failed=true;clearTimeout(deadline);
+  session.failed=true;stopStartup();
   session.reason=typeof reason==='string'?reason:({2:'Network error',3:'Video decoding failed',4:'Video could not load'}[vid.error?.code]||'Playback failed');
   session.retryTime=vid.currentTime||session.startSec;
   vid.pause();
@@ -1352,7 +1392,7 @@ function playDirect(movie,urls,index=0,position){
  function start(){
   if(V!==session)return;
   vid.play().catch(e=>{
-   if(e.name==='NotAllowedError'&&!session.failed){clearTimeout(deadline);vid.showRecovery(true)}
+   if(e.name==='NotAllowedError'&&!session.failed){stopStartup();vid.showRecovery(true)}
    else if(e.name!=='AbortError')session.fail();
   });
  }
@@ -1508,8 +1548,8 @@ function setupMovies(){
  page.innerHTML=`<form><input type="search" class="search" aria-label="Movie title" placeholder="Search movies" maxlength="120"><button class="btn acc">Search</button></form>
  <details id="streamSettings"><summary>Playback settings</summary>
  <h3>Playback</h3>
- <label><input type="checkbox" id="movieConvert"> iPhone compatibility mode</label>
- <p class="meta">For this tab, allow your Marquee server to retry failed movie lookups with your Torrentio configuration (including your token) and convert video to H.264 and AAC up to 1080p. Use only on a trusted server. Playback uses the server’s internet connection.</p>
+ <label><input type="checkbox" id="movieConvert"> NAS compatibility mode</label>
+ <p class="meta">Remember on this device until disabled, disconnected or signed out. Allow your Marquee server to retry failed movie lookups with your Torrentio configuration (including your token) and convert video to H.264 and AAC up to 1080p. Use only on a trusted server. Playback uses the server’s internet connection.</p>
  <label><input type="checkbox" id="englishOnly"> Only streams labelled English</label>
  <p class="meta">Turn off to allow unlabelled streams when English is missing. Audio labels can be inaccurate.</p>
  <label>Quality <select id="movieQuality" class="chip"><option value="auto">Auto · Quality and speed</option><option value="quality">Highest quality</option><option value="fast">Fast start</option></select></label>
@@ -1525,7 +1565,7 @@ function setupMovies(){
  const quality=$('#movieQuality'),english=$('#englishOnly');
  const convert=$('#movieConvert');
  convert.checked=movieConversionEnabled();
- convert.onchange=()=>sessionStorage.setItem('movieConvert:'+auth.userId,convert.checked?'yes':'no');
+ convert.onchange=()=>setMovieConversion(convert.checked);
  quality.value=moviePreference('quality','auto');
  english.checked=moviePreference('strict',true);
  quality.onchange=()=>S.set('moviePref:'+auth.userId+':quality',quality.value);
@@ -1550,7 +1590,7 @@ function setupMovies(){
   fillMovieConnection();settings.open=false;run();
  };
  $('#disconnect').onclick=()=>{
-  sessionStorage.removeItem('movieConvert:'+auth.userId);convert.checked=false;
+  setMovieConversion(false);
   saveMovieAddon('');fillMovieConnection();run();
  };
  let debounce;
@@ -2919,19 +2959,35 @@ function openVideoUI(){
   if(V===session&&Number.isFinite(vid.duration)){dur=vid.duration;$('#v-seek',el).max=dur}
  });
  const recovery=document.createElement('button');
- recovery.className='btn';recovery.style.cssText='position:absolute;z-index:5;top:50%;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:90%;display:none';
- el.append(recovery);
+ recovery.className='btn';
+ const options=document.createElement('div');
+ options.style.cssText='position:absolute;z-index:5;top:50%;left:50%;transform:translate(-50%,-50%);width:min(90%,380px);text-align:center;display:none';
+ recovery.style.cssText='max-width:100%;white-space:normal';
+ const nas=document.createElement('button');
+ nas.className='btn acc';nas.textContent='Use NAS playback';
+ const note=document.createElement('div');
+ note.style.cssText='font-size:13px;line-height:1.4;color:#ddd;margin:8px 0 14px';
+ note.textContent='Send private links and your token to your Marquee server for conversion and lookup. Remember on this device until disabled or signed out.';
+ options.append(nas,note,recovery);el.append(options);
  let timer;
  function clearWait(){
   clearTimeout(timer);timer=null;
-  recovery.style.display='none';
+  options.style.display='none';
   $('#vspin',el).classList.add('hidden');
  }
  vid.showRecovery=(blocked=false)=>{
   if(V!==session||!el.isConnected)return;
   clearWait();ui();
   recovery.textContent=blocked?'Tap to play':session.external?(session.reason||'Playback stalled')+' · Retry':'Playback stalled · Retry at up to 4 Mbps';
-  recovery.style.display='block';
+  const offer=!blocked&&session.useServer&&!movieConversionEnabled();
+  nas.style.display=note.style.display=offer?'':'none';
+  options.style.display='block';
+  nas.onclick=async()=>{
+   nas.disabled=recovery.disabled=true;
+   nas.textContent='Preparing video…';
+   try{await session.useServer()}
+   finally{nas.disabled=recovery.disabled=false;nas.textContent='Use NAS playback';vid.showRecovery()}
+  };
   recovery.onclick=async()=>{
    if(blocked){try{await vid.play()}catch{vid.showRecovery()}return}
    if(session.external){
@@ -2947,7 +3003,7 @@ function openVideoUI(){
   };
  };
  function waitForStream(){
-  if(timer||recovery.style.display==='block')return;
+  if(timer||options.style.display==='block')return;
   $('#vspin',el).classList.remove('hidden');
   timer=setTimeout(()=>vid.showRecovery(),session.converted?45000:15000);
  }
@@ -3131,7 +3187,7 @@ function loginPage(msg){
    const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',$('#usr').value);start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
-function logout(){sessionStorage.removeItem('movieConvert:'+auth?.userId);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
+function logout(){if(auth?.userId)setMovieConversion(false);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];loginPage()}
 
 /* ---------- router ---------- */
 async function route(){
