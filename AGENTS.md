@@ -64,7 +64,11 @@ on squash merges too.
   beat starts early under A's last lines, B's lyrics land where A's end (bass
   swap there), both beats ride together, then A fades; `loop.at` stretches A by
   looping its last instrumental bar when its outro is short (`plan.mix` holds
-  the timings, in A-seconds after `aStart`). Bump `PLAN_VERSION` when plans change. Endpoints: `GET /api/mixplan?from=<id>&to=<id>`,
+  the timings, in A-seconds after `aStart`). When B starts rapping straight away, `_extend` is used
+  instead (`plan.ext`): A finishes every word, its beat carries on 2-4 bars
+  (looping if the song runs out) while its speed glides to B's tempo, then B
+  drops in from its first beat (client: `djExtend`, preview: `render_extend`).
+  The app sends synced-lyrics timings as `av`/`bv` on `/api/mixplan`. Bump `PLAN_VERSION` when plans change. Endpoints: `GET /api/mixplan?from=<id>&to=<id>`,
   `GET /api/analyze/<id>`, `GET /api/clip?src=&start=&dur=` (WAV, for loops).
   `GET /api/mixdemo?from=&to=` renders the planned transition to an mp3
   (`server/render.py`, mirrors djStart); the queue's "Hear next mix" button uses it.

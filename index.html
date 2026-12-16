@@ -1999,6 +1999,7 @@ function djCheck(){
 }
 function djAbort(){
  if(!djJob)return;
+ if(djJob.extending){const j=djJob;djJob=null;j.undo(true);return}
  clearTimeout(djJob.timer);
  if(!djJob.started){const d=djJob.deck;if(d!==audio){d.pause();d.removeAttribute('src');d.load()}}
  djJob=null;
@@ -2010,6 +2011,7 @@ function djStart(job){
  const fa=fxChain(A),fb=fxChain(B);
  if(!fa||!fb){djAbort();return}
  job.started=true;
+ if(plan.ext){djExtend(job,fa,fb);return}
  const rateA=A.playbackRate||1;
  const bar=plan.barA/rateA;                       // real seconds per bar of A right now
  const at=plan.type==='echo'?plan.bAt:plan.aStart;
@@ -2110,6 +2112,87 @@ function djStart(job){
  });
 }
 
+// "Extend" mix: A has finished its lyrics. Its beat carries on (looping its last instrumental bar if
+// the song runs out) while its tempo glides to B's, then B drops in from its first beat on the downbeat.
+function djExtend(job,fa,fb){
+ const plan=job.plan,ex=plan.ext,A=audio,B=job.deck;
+ const now=ctx.currentTime,r=ex.rate||1,r0=A.playbackRate||1;
+ const T=ex.bIn*2/(r0+r);                          // real seconds until B: A-time bIn at a linear speed glide
+ const aReal=a=>{                                   // real seconds until A reaches A-time a (from now)
+  if(a>=ex.bIn)return T+(a-ex.bIn)/r;
+  const k=(r-r0)/(2*T);if(Math.abs(k)<1e-6)return a/r0;
+  return (-r0+Math.sqrt(r0*r0+4*k*a))/(2*k);
+ };
+ resetFx(B);fb.gain.gain.setValueAtTime(0,now);
+ A.preservesPitch=true;
+ let loopSrc=null;
+ if(plan.loop&&job.loopBuf){
+  const startAt=now+Math.max(0,aReal(plan.loop.at)-.01);
+  loopSrc=ctx.createBufferSource();loopSrc.buffer=job.loopBuf;loopSrc.loop=true;
+  loopSrc.playbackRate.setValueAtTime(r0,now);loopSrc.playbackRate.linearRampToValueAtTime(r,now+T);
+  loopSrc.connect(fa.ls);loopSrc.start(startAt);
+  fa.mute.gain.setValueAtTime(1,now);fa.mute.gain.setValueAtTime(0,startAt);
+  job.loopSrc=loopSrc;
+ }
+ const glide=setInterval(()=>{
+  const el=ctx.currentTime-now,x=Math.min(1,el/T),rate=r0+(r-r0)*x;
+  if(!A.ended&&Math.abs(A.playbackRate-rate)>.002)A.playbackRate=rate;
+  if(x>=1)clearInterval(glide);
+ },40);
+ job.extending=true;
+ const undo=(aborting)=>{
+  job.extending=false;clearTimeout(job.timer);
+  clearInterval(glide);try{loopSrc?.stop()}catch{}
+  fa.mute.gain.cancelScheduledValues(ctx.currentTime);fa.mute.gain.setValueAtTime(1,ctx.currentTime);
+  A.playbackRate=1;resetFx(B);
+  if(djJob===job){djJob=null;djPlan&&(djPlan.failed=true,djPlan.plan=null)}
+  if(!aborting&&(A.ended||!A.src)){Q.i=job.index;startTrack()}
+ };
+ job.undo=undo;
+ B.preservesPitch=true;B.playbackRate=plan.rateB||1;
+ try{B.currentTime=plan.bStart}catch{}
+ job.timer=setTimeout(()=>{
+  if(djJob!==job||audio!==A){undo();return}
+  B.play().then(()=>{
+   if(djJob!==job||audio!==A){B.pause();undo();return}
+   job.extending=false;
+   const t=ctx.currentTime,lateBy=Math.max(0,t-(now+T));
+   const want=plan.bStart+lateBy*B.playbackRate;
+   if(Math.abs(B.currentTime-want)>.08){try{B.currentTime=want}catch{}}
+   const barB=plan.barA/r;                          // A's bar at its new tempo = B's bar
+   fb.ls.gain.setValueAtTime(0,t);
+   eqPower(fb.gain.gain,true,t,Math.max(.08,barB/8));
+   ramp(fa.ls.gain,0,-30,t,Math.min(.3,barB/8));
+   const fl=(ex.fadeBars||2)*barB;
+   ramp(fa.hp.frequency,20,700,t,fl,'exp');
+   fa.gain.gain.setValueAtTime(1,t);
+   eqPower(fa.gain.gain,false,t,fl);
+   clearInterval(glide);
+   report(true);
+   const tail=A,index=job.index;
+   djJob=null;djPlan=null;mix=null;
+   audio=B;Q.i=index;sourceIndex=job.source;playAttempt++;
+   const run=fade={tail,start:t,entry:B.currentTime,dj:true,cleanup(){
+    try{loopSrc?.stop()}catch{}
+    const f=fx.get(tail);if(f)f.mute.gain.setValueAtTime(1,ctx.currentTime);
+    tail.playbackRate=1;resetFx(tail);resetFx(audio);
+   }};
+   const glideFrom=B.playbackRate,glideLen=(plan.glideBars||8)*barB;
+   run.timer=setInterval(()=>{
+    if(fade!==run)return;
+    const el=ctx.currentTime-run.start;
+    if(el>=fl){
+     if(tail.src){tail.pause();tail.removeAttribute('src');tail.load();tail.playbackRate=1}
+     try{loopSrc?.stop()}catch{}loopSrc=null;
+     const g=Math.min(1,(el-fl)/glideLen),rr=glideFrom+(1-glideFrom)*g;
+     if(Math.abs(audio.playbackRate-rr)>.002)audio.playbackRate=rr;
+     if(g>=1){clearInterval(run.timer);audio.playbackRate=1;fade=null;resetFx(audio)}
+    }
+   },50);
+   announceTrack(job.track);updateLockScreen();djFetchPlan();
+  }).catch(()=>undo());
+ },Math.max(0,T*1000-40));
+}
 function checkMix(){
  if(fade||!mixSeconds||audio.paused||audio.seeking||audio.ended)return;
  if(autoMix){
@@ -2178,7 +2261,7 @@ function checkMix(){
 }
 onAudio('seeking',()=>{if(!fade||audio.currentTime>fade.entry+.4||audio.currentTime<fade.entry-.1)cancelMix()});
 onAudio('playing',resumeMixer);
-onAudio('pause',cancelMix);
+onAudio('pause',()=>{if(audio.ended&&djJob?.extending)return;cancelMix()});
 onAudio('webkitcurrentplaybacktargetiswirelesschanged',cancelMix);
 
 // Safari sometimes reports a wrong (e.g. doubled) length for streamed AAC; trust the known length when they disagree.
@@ -2341,7 +2424,7 @@ function updateLockScreen(){
  }catch{}
 }
 for(const event of ['loadedmetadata','durationchange','playing','pause','seeked','ratechange'])onAudio(event,updateLockScreen);
-onAudio('ended',()=>{if(audio.ended)next(true)});
+onAudio('ended',()=>{if(djJob?.extending)return;if(audio.ended)next(true)});
 onAudio('play',()=>{renderMini();renderNP()});onAudio('pause',()=>{renderMini();renderNP();report()});
 onAudio('timeupdate',()=>{
  if(!audio.paused&&!audio.seeking&&!audio.ended&&doubledStreamLength()&&audio.currentTime>=aDur()+0.5){

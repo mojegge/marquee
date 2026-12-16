@@ -74,7 +74,58 @@ def place(out, x, at):
     out[i:i + m] += x[:m]
 
 
+def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None):
+    """A finishes, its beat carries on (looping if needed) while gliding to B's tempo, B drops in."""
+    ex, barA = plan["ext"], plan.get("barA", 2.0)
+    r = ex.get("rate", 1.0)
+    at = plan["aStart"]
+    preA = segment(a_url, at - PRE, PRE, a_headers)
+    T0 = len(preA) / SR
+    fadeA = (ex.get("fadeBars") or 2) * barA            # A-time of A's fade under B
+    need = ex["bIn"] + fadeA + barA                       # A-time needed after the mix starts
+    lp = plan.get("loop")
+    if lp:
+        own = segment(a_url, at, lp["at"], a_headers)[:int(lp["at"] * SR)]
+        clip = segment(a_url, lp["start"], lp["len"], a_headers)
+        rest = max(0, int((need - len(own) / SR) * SR))
+        src = np.vstack([own, np.tile(clip, (rest // max(1, len(clip)) + 2, 1))[:rest]])
+    else:
+        src = segment(a_url, at, need, a_headers)
+    cut_i = int(ex["bIn"] * SR)
+    A1 = ramp_chunks(src[:cut_i], 1.0, r, steps=8)       # the tempo glide
+    A2 = stretch(src[cut_i:], r)                           # at B's tempo while B comes in
+    T = len(A1) / SR
+    fl = fadeA / r
+    n2 = len(A2)
+    gA = env(n2, [(fl * j / 12, float(np.cos(j / 12 * np.pi / 2))) for j in range(13)] + [(max(n2 / SR, fl + 0.01), 0)])
+    cut = 10 ** (-30 / 20)
+    A2 = A2 - _filt("low", 220, A2) * (1 - env(n2, [(0, 1), (0.2, cut), (max(n2 / SR, 0.21), cut)]))
+    hpw = env(n2, [(0, 0), (fl, 1), (max(n2 / SR, fl + 0.01), 1)])
+    A2 = (A2 * (1 - hpw) + _filt("high", 700, A2) * hpw) * gA
+    rateB = float(plan.get("rateB") or 1)
+    glide = (plan.get("glideBars") or 8) * barA / r
+    b1 = segment(b_url, plan["bStart"], (fl) * rateB, b_headers)
+    b2 = segment(b_url, plan["bStart"] + fl * rateB, glide * (rateB + 1) / 2, b_headers)
+    b3 = segment(b_url, plan["bStart"] + fl * rateB + glide * (rateB + 1) / 2, POST, b_headers)
+    B = np.vstack([stretch(b1, rateB), ramp_chunks(b2, rateB, 1.0), b3])
+    total = T0 + T + len(B) / SR
+    out = np.zeros((int(total * SR) + SR, 2), np.float32)
+    place(out, preA, 0)
+    place(out, A1, T0)
+    place(out, A2, T0 + T)
+    nb = len(B)
+    place(out, B * env(nb, [(0, 0), (0.08, 1), (max(nb / SR, 0.09), 1)]), T0 + T)
+    out = out[:int(total * SR)]
+    out *= env(len(out), [(0, 0), (0.4, 1), (len(out) / SR - 1.0, 1), (len(out) / SR, 0)])
+    peak = float(np.abs(out).max() or 1)
+    if peak > 0.98:
+        out *= 0.98 / peak
+    return out, T0
+
+
 def render(plan, a_url, b_url, a_headers=None, b_headers=None):
+    if plan.get("ext"):
+        return render_extend(plan, a_url, b_url, a_headers, b_headers)
     typ = plan["type"]
     at = plan["bAt"] if typ == "echo" else plan["aStart"]  # A's position when the transition starts
 
