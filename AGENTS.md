@@ -60,7 +60,11 @@ on squash merges too.
   `plan(A, B)` picks the handover: `blend` (beat-matched, bass swap, high-pass),
   `loop` (repeat A's last bar while B comes in), `echo` (echo-out when tempos are
   too far apart) or `fade`, plus `slowA` (ease A's tempo toward B) and a glide of
-  B back to normal speed. Endpoints: `GET /api/mixplan?from=<id>&to=<id>`,
+  B back to normal speed. When tempos match, `_long_blend` is used first: B's intro
+  beat starts early under A's last lines, B's lyrics land where A's end (bass
+  swap there), both beats ride together, then A fades; `loop.at` stretches A by
+  looping its last instrumental bar when its outro is short (`plan.mix` holds
+  the timings, in A-seconds after `aStart`). Bump `PLAN_VERSION` when plans change. Endpoints: `GET /api/mixplan?from=<id>&to=<id>`,
   `GET /api/analyze/<id>`, `GET /api/clip?src=&start=&dur=` (WAV, for loops).
   `GET /api/mixdemo?from=&to=` renders the planned transition to an mp3
   (`server/render.py`, mirrors djStart); the queue's "Hear next mix" button uses it.

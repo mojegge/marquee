@@ -1961,7 +1961,7 @@ function djCheck(){
   djJob={key:djPlan.key,deck,index,track,source,plan};
   deck.src=playbackUrl(track,source);deck.preload='auto';deck.load();
   deck.addEventListener('loadedmetadata',()=>{try{deck.currentTime=plan.bStart}catch{}},{once:true});
-  if(plan.type==='loop')djClip(Q.list[Q.i].Id,plan.loop.start,plan.loop.len).then(b=>{if(djJob&&djJob.plan===plan)djJob.loopBuf=b}).catch(()=>{});
+  if(plan.loop)djClip(Q.list[Q.i].Id,plan.loop.start,plan.loop.len).then(b=>{if(djJob&&djJob.plan===plan)djJob.loopBuf=b}).catch(()=>{});
  }
  const job=djJob;
  if(job.started)return;
@@ -1972,7 +1972,7 @@ function djCheck(){
    job.deck.play().then(()=>setTimeout(()=>{if(djJob===job&&!job.started){job.deck.pause();try{job.deck.currentTime=plan.bStart}catch{}}},250)).catch(()=>{});}
  }
  if(job.deck.readyState<2)return;
- if(plan.type==='loop'&&!job.loopBuf&&t<at-.5)return;
+ if(plan.loop&&!job.loopBuf&&t<at-.5)return;
  const delay=(at-t)/(A.playbackRate||1);
  if(delay>.6)return;
  if(!job.timer)job.timer=setTimeout(()=>{job.timer=null;djStart(job)},Math.max(0,delay*1000-15));
@@ -2009,6 +2009,7 @@ function djStart(job){
   if(Math.abs(B.currentTime-want)>.08){try{B.currentTime=want}catch{}}
   let loopSrc=null;
   const overlap=plan.type==='echo'?bar*1:plan.type==='fade'?Math.max(2,(plan.aEnd-plan.aStart)/rateA):Math.max(bar*2,(plan.aEnd-plan.aStart)/rateA);
+  const m=plan.mix;
   if(plan.type==='echo'){
    // A rings out through the echo and a rising high-pass, B drops in full on the downbeat
    fb.gain.gain.setValueAtTime(1,now);
@@ -2017,6 +2018,28 @@ function djStart(job){
    ramp(fa.echo.gain,.8,0,now+bar/4,.05);
    ramp(fa.gain.gain,1,0,now+bar/4,.08);
    ramp(fa.hp.frequency,150,1800,now,bar/4,'exp');
+  }else if(m){
+   // Long blend: B's intro beat rides under A's last lines (bass cut), B's lyrics land where A's end,
+   // the bass swaps there, both beats run together for a moment, then A fades out.
+   // A runs past its own ending on a loop of its last instrumental bar when its outro is short.
+   const k=1/rateA;
+   if(plan.loop&&job.loopBuf){
+    const startAt=now+Math.max(0,plan.loop.at*k-.01);
+    loopSrc=ctx.createBufferSource();loopSrc.buffer=job.loopBuf;loopSrc.loop=true;
+    loopSrc.playbackRate.value=rateA;loopSrc.connect(fa.ls);
+    loopSrc.start(startAt);
+    fa.mute.gain.setValueAtTime(1,now);fa.mute.gain.setValueAtTime(0,startAt);
+    job.loopSrc=loopSrc;
+   }
+   ramp(fb.ls.gain,-30,-30,now,.01);
+   eqPower(fb.gain.gain,true,now,Math.max(.3,m.fadeIn*k));
+   const swap=now+m.swap*k;
+   ramp(fb.ls.gain,-30,0,swap,Math.min(.3,bar/8));
+   ramp(fa.ls.gain,0,-30,swap,Math.min(.3,bar/8));
+   const fo=now+m.fadeOutStart*k,fl=Math.max(.3,(m.fadeOutEnd-m.fadeOutStart)*k);
+   ramp(fa.hp.frequency,20,700,fo,fl,'exp');
+   fa.gain.gain.setValueAtTime(1,fo);
+   eqPower(fa.gain.gain,false,fo,fl);
   }else{
    if(plan.type==='loop'&&job.loopBuf){
     // Repeat A's last bar (vocals and all) while B comes in on top

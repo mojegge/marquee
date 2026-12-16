@@ -115,8 +115,18 @@ def render(plan, a_url, b_url, a_headers=None, b_headers=None):
     out[:len(preA)] += preA
 
     # ---- song A after the transition point
+    mix = plan.get("mix") if typ != "echo" else None
     tail_len = overlap + bar * 4
-    if typ == "loop" and plan.get("loop"):
+    if mix and plan.get("loop"):
+        # A plays on, then its last instrumental bar loops from loop.at to stretch the ending
+        lp = plan["loop"]
+        at_real = lp["at"] / rateA
+        own = stretch(segment(a_url, at, lp["at"], a_headers), rateA)[:int(at_real * SR)]
+        clip = stretch(segment(a_url, lp["start"], lp["len"], a_headers), rateA)
+        rest = max(0, int((tail_len - len(own) / SR) * SR))
+        reps = int(np.ceil(rest / max(1, len(clip)))) + 1
+        At = np.vstack([own, np.tile(clip, (reps, 1))[:rest]])
+    elif typ == "loop" and plan.get("loop"):
         lp = plan["loop"]
         clip = stretch(segment(a_url, lp["start"], lp["len"], a_headers), rateA)
         reps = int(np.ceil(tail_len * SR / max(1, len(clip))))
@@ -142,6 +152,22 @@ def render(plan, a_url, b_url, a_headers=None, b_headers=None):
             g *= 0.5
         place(out, At * dry + wet, T0)
         place(out, B, T0)
+    elif mix:
+        k = 1 / rateA
+        swap, sw, cut = mix["swap"] * k, min(0.3, bar / 8), 10 ** (-30 / 20)
+        fo, fe = mix["fadeOutStart"] * k, max(mix["fadeOutStart"] * k + 0.3, mix["fadeOutEnd"] * k)
+        gA = env(n, [(0, 1), (fo, 1)] + [(fo + (fe - fo) * j / 12, float(np.cos(j / 12 * np.pi / 2))) for j in range(1, 13)] + [(max(tail_len, fe + 0.01), 0)])
+        lowA = _filt("low", 220, At)
+        A2 = At - lowA * (1 - env(n, [(0, 1), (swap, 1), (swap + sw, cut), (max(tail_len, swap + sw + 0.01), cut)]))
+        hpw = env(n, [(0, 0), (fo, 0), (fe, 1), (max(tail_len, fe + 0.01), 1)])
+        A2 = A2 * (1 - hpw) + _filt("high", 700, A2) * hpw
+        place(out, A2 * gA, T0)
+        nb = len(B)
+        fi = max(0.3, mix["fadeIn"] * k)
+        gB = env(nb, [(fi * j / 12, float(np.sin(j / 12 * np.pi / 2))) for j in range(13)] + [(max(nb / SR, fi + 0.01), 1)])
+        lowB = _filt("low", 220, B)
+        shB = env(nb, [(0, cut), (swap, cut), (swap + sw, 1), (max(nb / SR, swap + sw + 0.01), 1)])
+        place(out, (B - lowB * (1 - shB)) * gB, T0)
     else:
         # bass swap on a downbeat halfway, B's lows cut before it, A's after it
         swap = round(overlap / bar / 2) * bar

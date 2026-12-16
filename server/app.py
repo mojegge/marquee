@@ -274,7 +274,7 @@ def mix_demo(a, b, tok):
     A, B = analyze_src(a, tok), analyze_src(b, tok)
     plan = mixer.plan(A, B)
     os.makedirs(DEMO_DIR, exist_ok=True)
-    key = re.sub(r"[^\w-]", "_", f"{a}__{b}__v{mixer.VERSION}")
+    key = re.sub(r"[^\w-]", "_", f"{a}__{b}__v{mixer.VERSION}.{mixer.PLAN_VERSION}")
     path = os.path.join(DEMO_DIR, key + ".mp3")
     if not os.path.exists(path):
         au, ah = src_url(a, tok)
