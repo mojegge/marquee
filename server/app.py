@@ -444,12 +444,16 @@ import math, secrets, subprocess, shutil
 _movie_sessions = {}
 _movie_slots = threading.BoundedSemaphore(2)
 _movie_lock = threading.Lock()
-_SEG = 4
-_AHEAD = 8
-_WINDOW = _AHEAD + 4
+_SEG = 2
+_AHEAD = 32 // _SEG
+_WINDOW = _AHEAD + 16 // _SEG
 
 class MovieError(Exception):
     """Only fixed public error codes may cross the playback API."""
+    pass
+
+class ResolvedMovie(Exception):
+    # Internal control flow only. Never log the signed destination.
     pass
 
 class MovieRedirect(urllib.request.HTTPRedirectHandler):
@@ -465,6 +469,9 @@ class MovieRedirect(urllib.request.HTTPRedirectHandler):
             raise MovieError("unavailable")
         if dest.scheme != "https" or not re.fullmatch(r"(?:[a-zA-Z0-9-]+\.)*real-debrid\.com(?::443)?", dest.netloc):
             raise MovieError("redirect")
+        if req.host == "torrentio.strem.fun":
+            fp.close()
+            raise ResolvedMovie(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 def movie_open(url, headers):
@@ -523,10 +530,14 @@ def movie_process(url, args, timeout, pump=None):
 def movie_probe(source, strict, key=None):
     if not re.fullmatch(r"https://torrentio\.strem\.fun/resolve/realdebrid/[^\s#]+", source):
         raise MovieError("link")
-    with movie_open(source, {"Range": "bytes=0-"}) as r:
-        url = r.geturl()
-        if url == source or not urllib.parse.urlsplit(url).hostname.endswith(".real-debrid.com"):
-            raise ValueError()
+    # Let the probe or encoder open the video once, without a throwaway range download.
+    try:
+        with movie_open(source, {"Range": "bytes=0-"}) as r:
+            url = r.geturl()
+    except ResolvedMovie as result:
+        url = result.args[0]
+    if url == source or not urllib.parse.urlsplit(url).hostname.endswith(".real-debrid.com"):
+        raise MovieError("unavailable")
     cached = movie_index.cached_probe(key)
     if cached:
         return (url, *cached)
@@ -610,10 +621,10 @@ class MovieWindow:
         try:
             with tempfile.TemporaryDirectory(prefix="mq-hls-") as temp:
                 args = ["ffmpeg", "-nostdin", "-threads", "3", "-ss", str(index*_SEG),
-                        "-readrate", "3", "-i", "INPUT", "-map", "0:V:0", "-map", "0:"+str(self.audio),
+                        "-readrate", "3", "-analyzeduration", "1200000", "-probesize", "2000000", "-i", "INPUT", "-map", "0:V:0", "-map", "0:"+str(self.audio),
                         "-vf", f"scale=w='min({width},iw)':h='min({height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
                         "-c:v", "libx264", "-threads", "4", "-preset", preset, "-pix_fmt", "yuv420p",
-                        "-profile:v", "main", "-crf", "21", "-maxrate", rate, "-bufsize", buffer,
+                        "-profile:v", "main", "-rc-lookahead", "4", "-crf", "21", "-maxrate", rate, "-bufsize", buffer,
                         "-force_key_frames", "expr:gte(t,n_forced*%d)" % _SEG, "-flags", "+cgop",
                         "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k",
                         "-output_ts_offset", str(index*_SEG), "-f", "hls", "-hls_time", str(_SEG),
@@ -695,7 +706,7 @@ def movie_route(handler, method, path):
                 window = item[2]
                 window.close()
         return handler.send_json({"ok": True})
-    if path == "/movie" and method == "POST":
+    if path in ("/movie", "/movie/options") and method == "POST":
         token = handler.headers.get("X-Emby-Token")
         user = check_token(token)
         if not user:
@@ -706,6 +717,21 @@ def movie_route(handler, method, path):
             handler.close_connection = True
             return handler.send_json({"error":"Invalid request"}, 400)
         body = json.loads(handler.rfile.read(size))
+        if path == "/movie/options":
+            # Only accept a fixed provider path. No arbitrary URLs or forwarded request headers.
+            config, film = body.get("config", ""), body.get("film", "")
+            if not re.fullmatch(r"tt[0-9]{5,12}", film) or not re.fullmatch(
+                    r"[a-zA-Z0-9_=,%|.:-]{1,4096}", config) or not re.search(r"realdebrid(?:=|%3[dD])", config):
+                raise MovieError("link")
+            endpoint = "https://torrentio.strem.fun/" + config + "/stream/movie/" + film + ".json"
+            try:
+                with movie_open(endpoint, {"Accept":"application/json"}) as r:
+                    payload = json.loads(r.read(4000000))
+            except (ResolvedMovie, ValueError):
+                raise MovieError("unavailable") from None
+            if not isinstance(payload.get("streams"), list):
+                raise MovieError("unavailable")
+            return handler.send_json({"streams":payload["streams"]})
         if not _movie_slots.acquire(timeout=2):
             return handler.send_json({"error":"Server busy"}, 503)
         identity = None
@@ -831,7 +857,7 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send_json({"code":"conversion"}, 422)
         if path == "/health":
-            return self.send_json({"ok": True, "movieApi": 6, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieApi": 7, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:

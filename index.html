@@ -1013,7 +1013,7 @@ async function indexedMovies(params,signal,fallback){
  return movieFeed(fallback,signal);
 }
 async function rankKnownFiles(movie,urls){
- if(!movie.history||!Object.keys(movie.history).length||!crypto.subtle)return urls;
+ if(!movie.history||!Object.keys(movie.history).length||!globalThis.crypto?.subtle)return urls;
  const ranked=await Promise.all(urls.map(async url=>{
   const path=new URL(url).pathname.split('/').slice(4).join('/');
   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(path));
@@ -1115,8 +1115,41 @@ async function addonStreams(manifest,id,signal,movie){
  const endpoint=directURL(manifest);
  if(!endpoint||!endpoint.pathname.endsWith('/manifest.json'))return [];
  endpoint.pathname=endpoint.pathname.replace(/manifest\.json$/,'stream/movie/'+id+'.json');
- const {streams}=await movieFeed(endpoint.href,signal);
  const torrentio=endpoint.hostname==='torrentio.strem.fun';
+ const allowServer=converting&&endpoint.origin==='https://torrentio.strem.fun'&&location.protocol==='https:';
+ const direct=new AbortController();
+ const cancel=()=>direct.abort();
+ if(signal?.aborted)throw signal.reason;
+ signal?.addEventListener('abort',cancel,{once:true});
+ const timeout=setTimeout(cancel,allowServer?3500:10000);
+ let streams;
+ try{
+  ({streams}=await movieFeed(endpoint.href,direct.signal));
+  if(!Array.isArray(streams))throw Error('Invalid response');
+ }catch{
+  if(signal?.aborted)throw signal.reason;
+  if(!navigator.onLine)throw new PlaybackError(playbackErrors.offline);
+  if(!allowServer)throw new PlaybackError(torrentio?
+   'This browser couldn’t load movie options. Enable iPhone compatibility mode in Playback settings to try through your server.':
+   'The connected service didn’t return playback options.');
+  try{
+   const r=await fetch('/api/movie/options',{method:'POST',signal,redirect:'error',cache:'no-store',
+    headers:{'Content-Type':'application/json','X-Emby-Token':auth.token},
+    body:JSON.stringify({film:id,config:endpoint.pathname.split('/')[1]})});
+   const data=await r.json();
+   if(!r.ok||!Array.isArray(data.streams)){
+    const code=Object.hasOwn(playbackErrors,data.code)?data.code:r.status===401?'login':'connection';
+    throw new PlaybackError(playbackErrors[code]);
+   }
+   streams=data.streams;
+  }catch(err){
+   if(signal?.aborted||err instanceof PlaybackError)throw err;
+   throw new PlaybackError('Movie lookup failed on both the device and the server.');
+  }
+ }finally{
+  clearTimeout(timeout);
+  signal?.removeEventListener('abort',cancel);
+ }
  const mode=moviePreference('quality','auto'),strict=moviePreference('strict',true);
  return streams.filter(s=>typeof s?.url==='string'&&!s.behaviorHints?.proxyHeaders&&!s.externalUrl&&!s.infoHash)
   .filter(s=>!torrentio||/\[RD\+\]/i.test(s.name))
@@ -1437,7 +1470,7 @@ function movieSearch(box,status,compact=false){
    if(!active())return;
    if(urls.length){
     if(movie.torrentio&&movieConversionEnabled())status.textContent='Preparing video…';
-    const prepared=await prepareMovie(movie,await rankKnownFiles(movie,urls),signal);
+    const prepared=await prepareMovie(movie,await rankKnownFiles(movie,urls).catch(()=>urls),signal);
     if(!active())return;
     status.textContent='';playDirect(movie,prepared);
    }
@@ -1476,7 +1509,7 @@ function setupMovies(){
  <details id="streamSettings"><summary>Playback settings</summary>
  <h3>Playback</h3>
  <label><input type="checkbox" id="movieConvert"> iPhone compatibility mode</label>
- <p class="meta">For this tab, send private Torrentio video links (which can include your token) to your Marquee server for conversion to H.264 and AAC up to 1080p. Use only on a trusted server. Playback uses the server’s internet connection.</p>
+ <p class="meta">For this tab, allow your Marquee server to retry failed movie lookups with your Torrentio configuration (including your token) and convert video to H.264 and AAC up to 1080p. Use only on a trusted server. Playback uses the server’s internet connection.</p>
  <label><input type="checkbox" id="englishOnly"> Only streams labelled English</label>
  <p class="meta">Turn off to allow unlabelled streams when English is missing. Audio labels can be inaccurate.</p>
  <label>Quality <select id="movieQuality" class="chip"><option value="auto">Auto · Quality and speed</option><option value="quality">Highest quality</option><option value="fast">Fast start</option></select></label>
