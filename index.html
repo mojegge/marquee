@@ -203,7 +203,8 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 #vp .row2{display:flex;align-items:center;gap:8px;margin-top:10px}
 #vp .row2 button{width:44px;height:44px;display:grid;place-items:center;border-radius:50%}
 #vp .row2 button svg{width:26px;height:26px}
-#vp .row2 .sp{flex:1}
+#vp .row2 .sp{flex:1;min-width:0}
+@media(max-width:480px){#vp .row2{gap:3px}#vp .row2 button{flex:0 0 34px;width:34px;height:44px}#vp .row2 button svg{width:23px;height:23px}#vp .bot{padding-left:10px;padding-right:10px}#vp .tm{min-width:0;font-size:11px}}
 #vp .tm{font-variant-numeric:tabular-nums;color:#fffc;font-size:13px}
 #vp .center{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
 #vp .spin{width:46px;height:46px;border:4px solid #fff3;border-top-color:#fff;border-radius:50%;animation:sp 1s linear infinite}
@@ -1310,7 +1311,7 @@ function playDirect(movie,urls,index=0,position){
  openVideoUI();
  const vid=$('#vp video');
  vid.removeAttribute('crossorigin');
- $('#v-cc').style.display='none';
+ // Keep subtitle controls available for external playback.
  const url=urls[index];
  if(movie.converted){
   const reportFile=state=>fetch(url.replace(/index[.]m3u8$/,state),{
@@ -1402,6 +1403,11 @@ function playDirect(movie,urls,index=0,position){
  };
  vid.addEventListener('loadedmetadata',()=>{
   if(V!==session||session.failed)return;
+  if(S.get('sub','auto')==='always'){
+   const tracks=Array.from(vid.textTracks||[]).filter(t=>t.kind==='subtitles'||t.kind==='captions');
+   const english=tracks.find(t=>/^en/i.test(t.language||'')||/english/i.test(t.label||''));
+   if(english)for(const t of tracks)t.mode=t===english?'showing':'disabled';
+  }
   if(movie.torrentio&&vid.audioTracks){
    const tracks=Array.from(vid.audioTracks);
    const english=standardAudio(tracks);
@@ -2983,7 +2989,7 @@ function openVideoUI(){
  const title=it.Type==='Episode'?it.SeriesName:it.Name;const sub=it.Type==='Episode'?`S${it.ParentIndexNumber}:E${it.IndexNumber} · ${it.Name}`:[it.ProductionYear,T(it.RunTimeTicks)].filter(Boolean).join(' · ');
  let dur=(V.ms.RunTimeTicks||it.RunTimeTicks||0)/1e7;
  el.innerHTML=`<video playsinline webkit-playsinline x-webkit-airplay="allow" crossorigin="anonymous"></video><div class="center"><div class="spin" id="vspin"></div></div><div class="ov"><div class="top"><button id="v-x">${ic('back','width=28 height=28')}</button><div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div><div style="flex:1"></div><span style="font-size:12px;color:#fff8">${V.external?'':V.method==='Transcode'?'Converting on server':'Direct'}</span></div>
- <div class="bot"><input type="range" id="v-seek" min="0" max="${dur||100}" step="1" value="${V.startSec}" style="width:100%"><div class="row2"><button id="v-rw">${ic('rw')}</button><button id="v-pp">${ic('pause')}</button><button id="v-ff">${ic('ff')}</button><span class="tm" id="v-tm"></span><div class="sp"></div>${routeButton('v-air')}${document.pictureInPictureEnabled?`<button id="v-pip">${ic('pip')}</button>`:''}<button id="v-cc">${ic('cc')}</button><button id="v-fs">${ic('full')}</button></div></div></div><div id="v-extra"></div>`;
+ <div class="bot"><input type="range" id="v-seek" min="0" max="${dur||100}" step="1" value="${V.startSec}" style="width:100%"><div class="row2"><button id="v-rw">${ic('rw')}</button><button id="v-pp">${ic('pause')}</button><button id="v-ff">${ic('ff')}</button><span class="tm" id="v-tm"></span><div class="sp"></div>${routeButton('v-air')}${document.pictureInPictureEnabled?`<button id="v-pip">${ic('pip')}</button>`:''}<button id="v-cc" aria-label="Subtitles and playback settings">${ic('cc')}</button><button id="v-fs">${ic('full')}</button></div></div></div><div id="v-extra"></div>`;
  const vid=$('video',el);
  const ui=()=>{el.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>{if(!vid.paused&&!$('#vp .menu'))el.classList.add('idle')},3200)};
  el.addEventListener('mousemove',ui);el.addEventListener('touchstart',ui,{passive:true});ui();
@@ -3068,6 +3074,35 @@ function openVideoUI(){
  function menu(){
   const ex=$('#vp .menu');if(ex){ex.remove();return}
   const m=document.createElement('div');m.className='menu';
+  if(V.external){
+   const session=V;
+   const tracks=()=>Array.from(vid.textTracks||[]).filter(t=>t.kind==='subtitles'||t.kind==='captions');
+   function choose(track){for(const t of tracks())t.mode=t===track?'showing':'disabled'}
+   const list=tracks();
+   m.innerHTML='<h4>Subtitles</h4><button data-track="-1">Off</button>';
+   m.querySelector('button').classList.toggle('on',!list.some(t=>t.mode==='showing'));
+   list.forEach((t,i)=>{const b=document.createElement('button');b.textContent=t.label||t.language||'Track '+(i+1);b.dataset.track=i;b.classList.toggle('on',t.mode==='showing');m.append(b)});
+   if(!list.length){const note=document.createElement('small');note.textContent='No embedded subtitles available. Import an SRT or VTT file.';m.append(note)}
+   m.querySelectorAll('[data-track]').forEach(b=>b.onclick=()=>{choose(list[Number(b.dataset.track)]);m.remove()});
+   const input=document.createElement('input');input.type='file';input.accept='.srt,.vtt,text/vtt';input.style.display='none';
+   const b=document.createElement('button');b.textContent='Import subtitle file…';b.onclick=()=>input.click();m.append(b,input);
+   input.onchange=async()=>{
+    const file=input.files?.[0];if(!file)return;
+    try{
+     if(file.size>5*1024*1024)throw Error('File too large');
+     let body=(await file.text()).replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+     if(/\.srt$/i.test(file.name))body='WEBVTT\n\n'+body.replace(/^(\d{2,}:\d{2}:\d{2}),(\d{3})(\s+-->\s+\d{2,}:\d{2}:\d{2}),(\d{3})/gm,'$1.$2$3.$4');
+     if(!/^WEBVTT(?:\s|$)/.test(body)||!body.includes('-->'))throw Error('Invalid subtitle file');
+     if(V!==session||!vid.isConnected)return;
+     const track=document.createElement('track');track.kind='subtitles';track.label=file.name;track.srclang='en';
+     const url=URL.createObjectURL(new Blob([body],{type:'text/vtt'}));
+     track.onload=()=>{URL.revokeObjectURL(url);if(V===session&&track.isConnected)choose(track.track)};
+     track.onerror=()=>{URL.revokeObjectURL(url);track.remove();toast('Could not load subtitle file')};
+     track.src=url;vid.append(track);choose(track.track);m.remove();
+    }catch{toast('Could not read subtitle file. Use a valid SRT or VTT file.')}
+   };
+   el.appendChild(m);return;
+  }
   m.innerHTML=`<h4>Subtitles</h4><button data-burn class="${V.burn?'on':''}" ${V.subs.length?'':'disabled'}>${V.burn?'✓ Burn in for TV · Switch back':'Burn in for TV'}</button>${V.subs.length?'':'<small>No subtitle tracks available</small>'}<button data-s="-1" class="${V.curSub===-1?'on':''}">Off</button>${V.subs.map(s=>`<button data-s="${s.Index}" class="${V.curSub===s.Index?'on':''}">${esc(s.DisplayTitle||s.Language||'Track '+s.Index)}</button>`).join('')}${V.auds.length>1?`<h4>Audio</h4>${V.auds.map(a=>`<button data-a="${a.Index}" class="${V.curAudio===a.Index?'on':''}">${esc(a.DisplayTitle||a.Language)}</button>`).join('')}`:''}<h4>Quality</h4>${[['140000000','Original'],['20000000','20 Mbps'],['8000000','8 Mbps'],['3000000','3 Mbps']].map(([v,l])=>`<button data-q="${v}" class="${S.get('vq','140000000')===v?'on':''}">${l}</button>`).join('')}`;
   el.appendChild(m);
   m.onclick=e=>{const b=e.target.closest('button');if(!b)return;const pos=Math.floor(vTime(vid)*1e7);
