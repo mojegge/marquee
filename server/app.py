@@ -183,8 +183,34 @@ def resolve(vid):
                 _inflight.pop(vid, None)
             ev.set()
 
-def _resolve(vid):
-    with yt_dlp.YoutubeDL(YDL_STREAM) as ydl:
+# Other YouTube player clients to try when the default one is refused for a video
+YDL_STREAM_ALT = dict(YDL_STREAM, extractor_args={"youtube": {"player_client": ["tv", "web_safari", "mweb", "android_vr"]}})
+_alt_cache = {}  # videoId -> a stand-in videoId of the same song that does stream
+
+def resolve_hard(vid, q=""):
+    """Used when a stream failed: fresh link, then other player clients, then another upload of the same song."""
+    _url_cache.pop(vid, None)
+    for opts in (YDL_STREAM, YDL_STREAM_ALT):
+        try:
+            return _resolve(vid, opts)
+        except Exception as e:
+            log("resolve failed", vid, "alt" if opts is YDL_STREAM_ALT else "default", str(e)[:200])
+    alt = _alt_cache.get(vid)
+    cands = ([alt] if alt else []) + [r["videoId"] for r in (search(q) if q else [])[:5] if r["videoId"] not in (vid, alt)]
+    for c in cands[:4]:
+        try:
+            hit = _resolve(c, YDL_STREAM)
+        except Exception as e:
+            log("stand-in failed", c, str(e)[:120])
+            continue
+        log("streaming stand-in", c, "for", vid)
+        _alt_cache[vid] = c
+        _url_cache[vid] = hit
+        return hit
+    return None
+
+def _resolve(vid, opts=YDL_STREAM):
+    with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
     # Some YouTube clients hand out links that only start working at "available_at"
     # (yt-dlp's own downloader sleeps for this too).
@@ -859,7 +885,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             m = re.fullmatch(r"/stream/([\w-]{11})", path)
             if m and method in ("GET", "HEAD"):
-                return self.stream(m.group(1), method)
+                return self.stream(m.group(1), method, qs)
             if path == "/add" and method == "POST":
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
@@ -977,8 +1003,21 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(body)
         return self.send_json({"error": "method"}, 405)
 
-    def stream(self, vid, method):
-        exp, url, mime, size = resolve(vid)
+    def stream(self, vid, method, qs=None):
+        qs = qs or {}
+        retry = (qs.get("retry") or ["0"])[0] not in ("", "0")
+        q = (qs.get("q") or [""])[0][:200]
+        hit = None
+        if not retry:
+            try:
+                hit = resolve(vid)
+            except Exception as e:
+                log("resolve failed", vid, str(e)[:200])
+        if hit is None:
+            hit = resolve_hard(vid, q)
+        if hit is None:
+            return self.send_json({"error": "YouTube won't stream this song right now"}, 502)
+        exp, url, mime, size = hit
         headers = {"User-Agent": "Mozilla/5.0"}
         rng = self.headers.get("Range")
         if rng:

@@ -2191,7 +2191,7 @@ function playbackUrl(t,attempt){
  return row?savedUrl(row):audioUrl(t,attempt);
 }
 function audioUrl(t,attempt){
- if(t.yt)return `${MUSIC_API}/stream/${t.yt.videoId}?api_key=${encodeURIComponent(auth.token)}`;
+ if(t.yt)return `${MUSIC_API}/stream/${t.yt.videoId}?api_key=${encodeURIComponent(auth.token)}${attempt>=2?`&retry=1&q=${encodeURIComponent((t.Name||'')+' '+((t.Artists||[])[0]||''))}`:''}`;
  const stream=`${base}/Audio/${t.Id}/stream`;
  const common={DeviceId:devId,api_key:auth.token};
  const mq=+S.get('mq','0');
