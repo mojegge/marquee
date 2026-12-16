@@ -77,3 +77,13 @@ on squash merges too.
   djCheck, djStart). Every deck runs through a Web Audio chain
   (mute → low-shelf → high-pass → gain, plus an echo send) when Auto Mix is on.
   The older simple crossfade remains the fallback when no plan is available.
+
+## Remote control + queue memory
+- Every signed-in Marquee window reports what it's playing (`POST /api/remote/state`)
+  and long-polls `GET /api/remote/poll?dev=&ver=` for commands (`server/remote.py`,
+  in memory, per Jellyfin user). Other windows show it: a bar in place of the mini
+  player when idle, a devices button in the mini/full player, and a remote screen
+  (play/pause, skip, seek, Up next, "Play here" to move the queue to this device).
+  Commands: `POST /api/remote/cmd {dev, cmd:{do:toggle|play|pause|next|prev|seek|skip|jump}}`.
+- The queue, current song and position are kept in localStorage (`lastQ:<userId>`)
+  and come back paused when the app is opened again; Play resumes at that spot.

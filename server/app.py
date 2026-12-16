@@ -920,12 +920,45 @@ class H(BaseHTTPRequestHandler):
                                      "album": body.get("album"), "state": "queued", "message": "Queued", "at": time.time()}
                 threading.Thread(target=run_add, args=(j, tok), daemon=True).start()
                 return self.send_json(j)
+            if path.startswith("/remote/"):
+                return self.remote(path[8:], method, qs, user)
             if path == "/jobs":
                 return self.send_json({"jobs": sorted(jobs.values(), key=lambda j: -j["at"])[:50]})
             self.send_json({"error": "not found"}, 404)
         except Exception as e:
             traceback.print_exc()
             self.send_json({"error": str(e)[:300]}, 500)
+
+    def remote(self, what, method, qs, user):
+        """Phone <-> laptop remote control between one user's Marquee windows."""
+        import remote
+        uid = user["Id"]
+        if what == "poll" and method == "GET":
+            dev = (qs.get("dev") or [""])[0][:80]
+            try:
+                ver = int((qs.get("ver") or ["-1"])[0])
+            except ValueError:
+                ver = -1
+            return self.send_json(remote.poll(uid, dev, ver))
+        if method != "POST":
+            return self.send_json({"error": "not found"}, 404)
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(min(n, 200000)) or b"{}")
+        dev = str(body.get("dev") or "")[:80]
+        if not dev:
+            return self.send_json({"error": "no device"}, 400)
+        if what == "state":
+            return self.send_json({"ver": remote.report(uid, dev, body.get("name"), body.get("state"), bool(body.get("bump", True)))})
+        if what == "leave":
+            remote.leave(uid, dev)
+            return self.send_json({"ok": True})
+        if what == "cmd":
+            cmd = body.get("cmd")
+            if not isinstance(cmd, dict) or not cmd.get("do"):
+                return self.send_json({"error": "bad command"}, 400)
+            cmd["from"] = str(body.get("from") or "")[:80]
+            return self.send_json({"ok": remote.command(uid, dev, cmd)})
+        return self.send_json({"error": "not found"}, 404)
 
     def clip(self, qs, tok):
         """A short WAV cut of a song (used to loop a bar during a DJ transition)."""
