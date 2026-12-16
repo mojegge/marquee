@@ -1172,7 +1172,7 @@ async function addonStreams(manifest,id,signal,movie){
   clearTimeout(timeout);
   signal?.removeEventListener('abort',cancel);
  }
- const mode=moviePreference('quality','auto'),strict=moviePreference('strict',true);
+ const mode=moviePreference('quality','auto'),strict=movie?.collection||moviePreference('strict',true);
  return streams.filter(s=>typeof s?.url==='string'&&!s.behaviorHints?.proxyHeaders&&!s.externalUrl&&!s.infoHash)
   .filter(s=>!stereoscopicStream(s))
   .filter(s=>!torrentio||/\[RD\+\]/i.test(s.name))
@@ -1249,7 +1249,7 @@ async function prepareMovie(movie,urls,signal){
   try{
    r=await fetch('/api/movie',{method:'POST',signal,redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Emby-Token':auth.token},
-    body:JSON.stringify({source:candidates[i],quality:moviePreference('quality','auto'),film:movie.id,runtime:movie.runtime,strict:moviePreference('strict',true)})});
+    body:JSON.stringify({source:candidates[i],quality:moviePreference('quality','auto'),film:movie.id,runtime:movie.runtime,strict:movie.collection||moviePreference('strict',true)})});
   }catch{
    if(signal.aborted)throw signal.reason;
    if(!navigator.onLine)throw new PlaybackError(playbackErrors.offline);
@@ -1304,6 +1304,40 @@ function monitorMovieBuffer(vid,session,reduce){
    },4000);
   },2000);
  });
+}
+function englishVtt(text){
+ const body=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+ if(!/^\d{2,}:\d\d:\d\d[,.]\d{3}\s+-->/m.test(body))return '';
+ return 'WEBVTT\n\n'+body.replace(/^(\d{2,}:\d\d:\d\d),(\d{3})(\s+-->\s+\d{2,}:\d\d:\d\d),(\d{3})/gm,'$1.$2$3.$4');
+}
+async function collectionCaptions(vid,session,id){
+ const active=()=>V===session&&vid.isConnected&&!session.failed&&!session.manualSubs;
+ if(!active()||S.get('sub','auto')==='off')return;
+ const embedded=Array.from(vid.textTracks||[]).find(t=>/^en/i.test(t.language)&&['subtitles','captions'].includes(t.kind));
+ if(embedded){embedded.mode='showing';return}
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+ try{
+  const signal=controller.signal;
+  const {subtitles}=await movieFeed('https://opensubtitles-v3.strem.io/subtitles/movie/'+id+'.json',signal);
+  const choices=subtitles.filter(s=>s.lang==='eng'&&/^https:\/\/subs\d*\.strem\.io\/en\/download\//.test(s.url));
+  for(const sub of choices.slice(0,3)){
+   if(!active())return;
+   try{
+    const r=await fetch(sub.url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
+    if(!r.ok||Number(r.headers.get('content-length'))>5242880)continue;
+    const body=englishVtt(await r.text());
+    if(!body||body.length>5242880)continue;
+    if(!active())return;
+    const track=document.createElement('track');
+    track.kind='subtitles';track.label='English';track.srclang='en';
+    const src=URL.createObjectURL(new Blob([body],{type:'text/vtt'}));
+    track.onload=()=>URL.revokeObjectURL(src);
+    track.onerror=()=>{URL.revokeObjectURL(src);track.remove();if(active())toast('English subtitles unavailable')};
+    track.src=src;vid.append(track);track.track.mode='showing';return;
+   }catch{}
+  }
+ }catch{}finally{clearTimeout(timer)}
+ if(active())toast('English subtitles unavailable');
 }
 function playDirect(movie,urls,index=0,position){
  audio.pause();
@@ -1405,6 +1439,7 @@ function playDirect(movie,urls,index=0,position){
  };
  vid.addEventListener('loadedmetadata',()=>{
   if(V!==session||session.failed)return;
+  if(movie.collection)collectionCaptions(vid,session,movie.id);
   if(S.get('sub','auto')==='always'){
    const tracks=Array.from(vid.textTracks||[]).filter(t=>t.kind==='subtitles'||t.kind==='captions');
    const english=tracks.find(t=>/^en/i.test(t.language||'')||/english/i.test(t.label||''));
@@ -1516,16 +1551,7 @@ function movieSearch(box,status,compact=false){
    const query=norm(q);
    films.sort((a,b)=>Number(norm(b.title)===query)-Number(norm(a.title)===query));
    for(const movie of films){
-    const button=document.createElement('button');button.className='card';
-    button.onclick=()=>watch(movie);
-    const src=movie.owned?img(movie.owned,'Primary',320):'https://images.metahub.space/poster/small/'+movie.id+'/img';
-    button.innerHTML=`<div class="im"></div><div class="t">${esc(movie.title)}</div><div class="s">${esc(String(movie.year))}</div>`;
-    const im=$('.im',button);im.textContent=movie.title.slice(0,1);
-    if(src){
-     const poster=new Image();poster.alt='';poster.loading='lazy';poster.referrerPolicy='no-referrer';
-     poster.onerror=()=>poster.remove();poster.src=src;im.append(poster);
-    }
-    row.append(button);
+    row.append(movieCard(movie));
    }
    box.replaceChildren(row);
    if(compact){const heading=document.createElement('h2');heading.textContent='Movies';box.prepend(heading)}
@@ -1561,7 +1587,7 @@ function movieSearch(box,status,compact=false){
     const lookup=new AbortController();
     const stop=setTimeout(()=>lookup.abort(),2000);
     signal.addEventListener('abort',()=>lookup.abort(),{once:true});
-    runtimeLookup=indexedMovies({id:movie.id,strict:moviePreference('strict',true)?'1':'0'},lookup.signal,'https://v3-cinemeta.strem.io/meta/movie/'+movie.id+'.json')
+    runtimeLookup=indexedMovies({id:movie.id,strict:movie.collection||moviePreference('strict',true)?'1':'0'},lookup.signal,'https://v3-cinemeta.strem.io/meta/movie/'+movie.id+'.json')
      .then(({meta,history})=>{movie.history=history;movie.runtime=Number(/^(\d+)\s*min/i.exec(meta?.runtime)?.[1])||movie.runtime})
      .catch(()=>{}).finally(()=>clearTimeout(stop));
    }
@@ -1571,7 +1597,7 @@ function movieSearch(box,status,compact=false){
     if(movie.torrentio&&movieConversionEnabled())status.textContent='Preparing video…';
     const prepared=await prepareMovie(movie,await rankKnownFiles(movie,urls).catch(()=>urls),signal);
     if(!active())return;
-    if(movie.converted&&moviePreference('infuse',false)&&offerInfuse(status,movie,prepared))return;
+    if(!movie.collection&&movie.converted&&moviePreference('infuse',false)&&offerInfuse(status,movie,prepared))return;
     status.textContent='';playDirect(movie,prepared);
    }
    else toast('This movie is unavailable right now.');
@@ -1584,7 +1610,19 @@ function movieSearch(box,status,compact=false){
   }
   finally{clearTimeout(timer)}
  }
- return {cancel,search};
+ function movieCard(movie){
+    const button=document.createElement('button');button.className='card';
+    button.onclick=()=>watch(movie);
+    const src=movie.owned?img(movie.owned,'Primary',320):'https://images.metahub.space/poster/small/'+movie.id+'/img';
+    button.innerHTML=`<div class="im"></div><div class="t">${esc(movie.title)}</div><div class="s">${esc(String(movie.year))}</div>`;
+    const im=$('.im',button);im.textContent=movie.title.slice(0,1);
+    if(src){
+     const poster=new Image();poster.alt='';poster.loading='lazy';poster.referrerPolicy='no-referrer';
+     poster.onerror=()=>poster.remove();poster.src=src;im.append(poster);
+    }
+    return button;
+ }
+ return {cancel,search,movieCard};
 }
 function onDemandPage(){
  setNav('movies');
@@ -1603,6 +1641,333 @@ window.addEventListener('storage',e=>{
  if(auth?.userId&&e.key==='mq_'+movieAddonKey())fillMovieConnection();
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)fillMovieConnection()});
+// Worldwide lifetime gross >= $300M (Box Office Mojo, Dec 2026).
+// Release dates and genre tags from Cinemeta. No playback URLs are stored.
+function collectionMovies(rows,genre,now=new Date()){
+ const cutoff=new Date(now);
+ cutoff.setUTCFullYear(now.getUTCFullYear()-15);
+ const start=cutoff.toISOString().slice(0,10),end=now.toISOString().slice(0,10);
+ return rows.filter(([id,title,date,tags])=>date>=start&&date<=end&&(!genre||tags.includes(genre)))
+  .map(([id,title,date])=>({id,title,year:date.slice(0,4),collection:true}));
+}
+function showCollection(box,movies){
+ const rows=[
+["tt32558705", "The Hunger Games: Sunrise on the Reaping", "2026-11-20", ["Action", "Adventure"]],
+["tt35538033", "Resident Evil", "2026-09-18", ["Action", "Sci-Fi"]],
+["tt22084616", "Spider-Man: Brand New Day", "2026-07-31", ["Action", "Adventure"]],
+["tt33764258", "The Odyssey", "2026-07-17", ["Action", "Adventure"]],
+["tt27419466", "Moana", "2026-07-10", ["Action", "Adventure", "Comedy"]],
+["tt32890033", "Minions & Monsters", "2026-07-01", ["Adventure", "Animation", "Comedy"]],
+["tt29355505", "Toy Story 5", "2026-06-19", ["Adventure", "Animation", "Comedy"]],
+["tt26657236", "Backrooms", "2026-05-29", ["Sci-Fi", "Thriller"]],
+["tt30825738", "Star Wars: The Mandalorian and Grogu", "2026-05-22", ["Action", "Adventure"]],
+["tt37287335", "Obsession", "2026-05-15", ["Thriller"]],
+["tt33612209", "The Devil Wears Prada 2", "2026-05-01", ["Comedy"]],
+["tt28650488", "The Super Mario Galaxy Movie", "2026-04-01", ["Adventure", "Animation", "Comedy"]],
+["tt12042730", "Project Hail Mary", "2026-03-20", ["Adventure", "Comedy", "Sci-Fi"]],
+["tt26443616", "Hoppers", "2026-03-06", ["Adventure", "Animation", "Comedy"]],
+["tt1757678", "Avatar: Fire and Ash", "2025-12-19", ["Action", "Adventure"]],
+["tt27543632", "The Housemaid", "2025-12-19", ["Thriller"]],
+["tt26443597", "Zootopia 2", "2025-11-26", ["Adventure", "Animation", "Comedy"]],
+["tt22898462", "The Conjuring: Last Rites", "2025-09-05", ["Thriller"]],
+["tt10676052", "The Fantastic Four: First Steps", "2025-07-25", ["Action", "Adventure", "Sci-Fi"]],
+["tt5950044", "Superman", "2025-07-11", ["Action", "Adventure", "Sci-Fi"]],
+["tt31036941", "Jurassic World: Rebirth", "2025-07-02", ["Action", "Adventure", "Sci-Fi"]],
+["tt26743210", "How to Train Your Dragon", "2025-06-13", ["Action", "Adventure", "Comedy"]],
+["tt11655566", "Lilo & Stitch", "2025-05-23", ["Action", "Adventure", "Comedy"]],
+["tt9603208", "Mission: Impossible - The Final Reckoning", "2025-05-23", ["Action", "Adventure", "Thriller"]],
+["tt9619824", "Final Destination: Bloodlines", "2025-05-16", ["Thriller"]],
+["tt20969586", "Thunderbolts*", "2025-05-02", ["Action", "Adventure"]],
+["tt3566834", "A Minecraft Movie", "2025-04-04", ["Action", "Adventure", "Comedy"]],
+["tt14513804", "Captain America: Brave New World", "2025-02-14", ["Action", "Adventure", "Sci-Fi"]],
+["tt13186482", "Mufasa: The Lion King", "2024-12-20", ["Adventure", "Animation"]],
+["tt18259086", "Sonic the Hedgehog 3", "2024-12-20", ["Action", "Adventure", "Comedy"]],
+["tt13622970", "Moana 2", "2024-11-27", ["Adventure", "Animation", "Comedy"]],
+["tt9218128", "Gladiator II", "2024-11-22", ["Adventure"]],
+["tt16366836", "Venom: The Last Dance", "2024-10-25", ["Action"]],
+["tt29623480", "The Wild Robot", "2024-09-27", ["Adventure", "Animation"]],
+["tt2049403", "Beetlejuice Beetlejuice", "2024-09-06", ["Comedy"]],
+["tt18412256", "Alien: Romulus", "2024-08-16", ["Sci-Fi", "Thriller"]],
+["tt6263850", "Deadpool & Wolverine", "2024-07-26", ["Action", "Adventure", "Comedy"]],
+["tt12584954", "Twisters", "2024-07-19", ["Action", "Adventure", "Thriller"]],
+["tt7510222", "Despicable Me 4", "2024-07-03", ["Adventure", "Animation", "Comedy"]],
+["tt22022452", "Inside Out 2", "2024-06-14", ["Adventure", "Animation", "Comedy"]],
+["tt4919268", "Bad Boys: Ride or Die", "2024-06-07", ["Action", "Adventure", "Comedy"]],
+["tt11389872", "Kingdom of the Planet of the Apes", "2024-05-10", ["Action", "Adventure"]],
+["tt14539740", "Godzilla X Kong: The New Empire", "2024-03-29", ["Action", "Adventure"]],
+["tt21692408", "Kung Fu Panda 4", "2024-03-08", ["Action", "Adventure", "Animation"]],
+["tt15239678", "Dune: Part Two", "2024-03-01", ["Action", "Adventure"]],
+["tt9663764", "Aquaman and the Lost Kingdom", "2023-12-22", ["Action", "Adventure"]],
+["tt6495056", "Migration", "2023-12-22", ["Adventure", "Animation", "Comedy"]],
+["tt6166392", "Wonka", "2023-12-15", ["Adventure", "Comedy"]],
+["tt10545296", "The Hunger Games: The Ballad of Songbirds & Snakes", "2023-11-17", ["Action", "Adventure", "Sci-Fi"]],
+["tt9224104", "Meg 2: The Trench", "2023-08-04", ["Action", "Adventure"]],
+["tt1517268", "Barbie", "2023-07-21", ["Adventure", "Comedy"]],
+["tt9603212", "Mission: Impossible - Dead Reckoning Part One", "2023-07-12", ["Action", "Adventure", "Thriller"]],
+["tt1462764", "Indiana Jones and the Dial of Destiny", "2023-06-30", ["Action", "Adventure", "Sci-Fi"]],
+["tt15789038", "Elemental", "2023-06-16", ["Adventure", "Animation", "Comedy"]],
+["tt5090568", "Transformers: Rise of the Beasts", "2023-06-09", ["Action", "Adventure", "Sci-Fi"]],
+["tt9362722", "Spider-Man: Across the Spider-Verse", "2023-06-02", ["Action", "Adventure", "Animation"]],
+["tt5971474", "The Little Mermaid", "2023-05-26", ["Adventure"]],
+["tt5433140", "Fast X", "2023-05-19", ["Action", "Adventure"]],
+["tt6791350", "Guardians of the Galaxy Vol. 3", "2023-05-05", ["Action", "Adventure", "Comedy"]],
+["tt6718170", "The Super Mario Bros. Movie", "2023-04-05", ["Adventure", "Animation", "Comedy"]],
+["tt10366206", "John Wick: Chapter 4", "2023-03-24", ["Action", "Thriller"]],
+["tt10954600", "Ant-Man and the Wasp: Quantumania", "2023-02-17", ["Action", "Adventure", "Comedy"]],
+["tt3915174", "Puss in Boots: The Last Wish", "2022-12-21", ["Action", "Adventure", "Animation"]],
+["tt1630029", "Avatar: The Way of Water", "2022-12-16", ["Action", "Adventure"]],
+["tt9114286", "Black Panther: Wakanda Forever", "2022-11-11", ["Action", "Adventure"]],
+["tt6443346", "Black Adam", "2022-10-21", ["Action", "Adventure"]],
+["tt10648342", "Thor: Love and Thunder", "2022-07-08", ["Action", "Adventure", "Comedy"]],
+["tt5113044", "Minions: The Rise of Gru", "2022-07-01", ["Adventure", "Animation", "Comedy"]],
+["tt8041270", "Jurassic World: Dominion", "2022-06-10", ["Action", "Adventure", "Sci-Fi"]],
+["tt1745960", "Top Gun: Maverick", "2022-05-27", ["Action"]],
+["tt9419884", "Doctor Strange in the Multiverse of Madness", "2022-05-06", ["Action", "Adventure"]],
+["tt4123432", "Fantastic Beasts: The Secrets of Dumbledore", "2022-04-15", ["Adventure"]],
+["tt12412888", "Sonic the Hedgehog 2", "2022-04-08", ["Action", "Adventure", "Comedy"]],
+["tt1877830", "The Batman", "2022-03-04", ["Action"]],
+["tt1464335", "Uncharted", "2022-02-18", ["Action", "Adventure"]],
+["tt6467266", "Sing 2", "2021-12-22", ["Adventure", "Animation", "Comedy"]],
+["tt10872600", "Spider-Man: No Way Home", "2021-12-17", ["Action", "Adventure"]],
+["tt9032400", "Eternals", "2021-11-05", ["Action", "Adventure"]],
+["tt1160419", "Dune", "2021-10-22", ["Action", "Adventure"]],
+["tt2382320", "No Time to Die", "2021-10-08", ["Action", "Adventure", "Thriller"]],
+["tt7097896", "Venom: Let There Be Carnage", "2021-10-01", ["Action", "Adventure"]],
+["tt9376612", "Shang-Chi and the Legend of the Ten Rings", "2021-09-03", ["Action", "Adventure"]],
+["tt6264654", "Free Guy", "2021-08-13", ["Action", "Adventure", "Comedy"]],
+["tt3480822", "Black Widow", "2021-07-09", ["Action", "Adventure", "Sci-Fi"]],
+["tt5433138", "F9: The Fast Saga", "2021-06-25", ["Action", "Thriller"]],
+["tt5034838", "Godzilla vs. Kong", "2021-03-31", ["Action", "Sci-Fi", "Thriller"]],
+["tt6723592", "Tenet", "2020-09-03", ["Action", "Sci-Fi", "Thriller"]],
+["tt3794354", "Sonic the Hedgehog", "2020-02-14", ["Action", "Adventure", "Comedy"]],
+["tt1502397", "Bad Boys for Life", "2020-01-17", ["Action", "Comedy"]],
+["tt2527338", "Star Wars: Episode IX - The Rise of Skywalker", "2019-12-20", ["Action", "Adventure"]],
+["tt7975244", "Jumanji: The Next Level", "2019-12-13", ["Action", "Adventure", "Comedy"]],
+["tt8946378", "Knives Out", "2019-11-27", ["Comedy"]],
+["tt4520988", "Frozen II", "2019-11-22", ["Adventure", "Animation", "Comedy"]],
+["tt4777008", "Maleficent: Mistress of Evil", "2019-10-18", ["Adventure"]],
+["tt6806448", "Fast & Furious Presents: Hobbs & Shaw", "2019-08-02", ["Action", "Adventure", "Comedy"]],
+["tt7131622", "Once Upon a Time in... Hollywood", "2019-07-26", ["Comedy"]],
+["tt6105098", "The Lion King", "2019-07-19", ["Adventure", "Animation"]],
+["tt6320628", "Spider-Man: Far from Home", "2019-07-02", ["Action", "Adventure", "Comedy"]],
+["tt1979376", "Toy Story 4", "2019-06-21", ["Adventure", "Animation", "Comedy"]],
+["tt5113040", "The Secret Life of Pets 2", "2019-06-07", ["Adventure", "Animation", "Comedy"]],
+["tt3741700", "Godzilla: King of the Monsters", "2019-05-31", ["Action", "Adventure"]],
+["tt6139732", "Aladdin", "2019-05-24", ["Adventure", "Comedy"]],
+["tt6146586", "John Wick: Chapter 3 - Parabellum", "2019-05-17", ["Action", "Thriller"]],
+["tt5884052", "Pokémon: Detective Pikachu", "2019-05-10", ["Adventure", "Comedy"]],
+["tt4154796", "Avengers: Endgame", "2019-04-26", ["Action", "Adventure", "Sci-Fi"]],
+["tt0448115", "Shazam!", "2019-04-05", ["Action", "Adventure", "Comedy"]],
+["tt3861390", "Dumbo", "2019-03-29", ["Adventure"]],
+["tt4154664", "Captain Marvel", "2019-03-08", ["Action", "Adventure", "Sci-Fi"]],
+["tt2386490", "How to Train Your Dragon: The Hidden World", "2019-02-22", ["Action", "Adventure", "Animation"]],
+["tt0437086", "Alita: Battle Angel", "2019-02-14", ["Action", "Adventure", "Sci-Fi"]],
+["tt1477834", "Aquaman", "2018-12-21", ["Action", "Adventure"]],
+["tt4701182", "Bumblebee", "2018-12-21", ["Action", "Adventure", "Sci-Fi"]],
+["tt5028340", "Mary Poppins Returns", "2018-12-19", ["Adventure", "Comedy"]],
+["tt4633694", "Spider-Man: Into the Spider-Verse", "2018-12-14", ["Action", "Adventure", "Animation"]],
+["tt5848272", "Ralph Breaks the Internet", "2018-11-21", ["Adventure", "Animation", "Comedy"]],
+["tt4123430", "Fantastic Beasts: The Crimes of Grindelwald", "2018-11-16", ["Adventure"]],
+["tt6966692", "Green Book", "2018-11-16", ["Comedy"]],
+["tt2709692", "The Grinch", "2018-11-09", ["Animation", "Comedy"]],
+["tt1270797", "Venom", "2018-10-05", ["Action", "Adventure", "Sci-Fi"]],
+["tt5814060", "The Nun", "2018-09-07", ["Thriller"]],
+["tt4779682", "The Meg", "2018-08-10", ["Action", "Adventure"]],
+["tt4912910", "Mission: Impossible - Fallout", "2018-07-27", ["Action", "Adventure", "Thriller"]],
+["tt6911608", "Mamma Mia! Here We Go Again", "2018-07-20", ["Comedy"]],
+["tt5220122", "Hotel Transylvania 3: Summer Vacation", "2018-07-13", ["Adventure", "Animation", "Comedy"]],
+["tt5758778", "Skyscraper", "2018-07-13", ["Action", "Adventure", "Thriller"]],
+["tt5095030", "Ant-Man and the Wasp", "2018-07-06", ["Action", "Adventure", "Comedy"]],
+["tt4881806", "Jurassic World: Fallen Kingdom", "2018-06-22", ["Action", "Adventure", "Sci-Fi"]],
+["tt3606756", "Incredibles 2", "2018-06-15", ["Action", "Adventure", "Animation"]],
+["tt3778644", "Solo: A Star Wars Story", "2018-05-25", ["Action", "Adventure", "Sci-Fi"]],
+["tt5463162", "Deadpool 2", "2018-05-18", ["Action", "Adventure", "Comedy"]],
+["tt4154756", "Avengers: Infinity War", "2018-04-27", ["Action", "Adventure", "Sci-Fi"]],
+["tt2231461", "Rampage", "2018-04-13", ["Action", "Adventure", "Sci-Fi"]],
+["tt6644200", "A Quiet Place", "2018-04-06", ["Sci-Fi"]],
+["tt1677720", "Ready Player One", "2018-03-29", ["Action", "Adventure", "Sci-Fi"]],
+["tt1825683", "Black Panther", "2018-02-16", ["Action", "Adventure", "Sci-Fi"]],
+["tt5117670", "Peter Rabbit", "2018-02-09", ["Adventure", "Animation", "Comedy"]],
+["tt2283362", "Jumanji: Welcome to the Jungle", "2017-12-20", ["Action", "Adventure", "Comedy"]],
+["tt2527336", "Star Wars: Episode VIII - The Last Jedi", "2017-12-15", ["Action", "Adventure"]],
+["tt2380307", "Coco", "2017-11-22", ["Adventure", "Animation"]],
+["tt0974015", "Justice League", "2017-11-17", ["Sci-Fi"]],
+["tt3402236", "Murder on the Orient Express", "2017-11-10", ["Comedy"]],
+["tt3501632", "Thor: Ragnarok", "2017-11-03", ["Action", "Adventure", "Comedy"]],
+["tt4649466", "Kingsman: The Golden Circle", "2017-09-22", ["Action", "Adventure", "Comedy"]],
+["tt5140878", "Annabelle: Creation", "2017-08-11", ["Thriller"]],
+["tt5013056", "Dunkirk", "2017-07-21", ["Action"]],
+["tt3450958", "War for the Planet of the Apes", "2017-07-14", ["Action", "Adventure"]],
+["tt2250912", "Spider-Man: Homecoming", "2017-07-07", ["Action", "Adventure", "Sci-Fi"]],
+["tt3469046", "Despicable Me 3", "2017-06-30", ["Adventure", "Animation", "Comedy"]],
+["tt3371366", "Transformers: The Last Knight", "2017-06-21", ["Action", "Adventure", "Comedy"]],
+["tt3606752", "Cars 3", "2017-06-16", ["Adventure", "Animation", "Comedy"]],
+["tt2345759", "The Mummy", "2017-06-09", ["Action", "Adventure"]],
+["tt0451279", "Wonder Woman", "2017-06-02", ["Action", "Adventure"]],
+["tt1790809", "Pirates of the Caribbean: Dead Men Tell No Tales", "2017-05-26", ["Action", "Adventure"]],
+["tt3896198", "Guardians of the Galaxy: Vol. 2", "2017-05-05", ["Action", "Adventure", "Comedy"]],
+["tt4630562", "The Fate of the Furious", "2017-04-14", ["Action", "Thriller"]],
+["tt3874544", "The Boss Baby", "2017-03-31", ["Adventure", "Animation", "Comedy"]],
+["tt2771200", "Beauty and the Beast", "2017-03-17", ["Adventure"]],
+["tt3731562", "Kong: Skull Island", "2017-03-10", ["Action", "Adventure"]],
+["tt3315342", "Logan", "2017-03-03", ["Action", "Sci-Fi"]],
+["tt2034800", "The Great Wall", "2017-02-17", ["Action", "Adventure"]],
+["tt4116284", "The Lego Batman Movie", "2017-02-10", ["Action", "Adventure", "Animation"]],
+["tt2592614", "Resident Evil: The Final Chapter", "2017-01-27", ["Action", "Sci-Fi"]],
+["tt1293847", "xXx: Return of Xander Cage", "2017-01-20", ["Action", "Adventure", "Thriller"]],
+["tt3783958", "La La Land", "2016-12-25", ["Comedy"]],
+["tt3470600", "Sing", "2016-12-21", ["Animation", "Comedy"]],
+["tt1355644", "Passengers", "2016-12-21", ["Sci-Fi"]],
+["tt3748528", "Rogue One: A Star Wars Story", "2016-12-16", ["Action", "Adventure", "Sci-Fi"]],
+["tt3521164", "Moana", "2016-11-23", ["Adventure", "Animation", "Comedy"]],
+["tt3183660", "Fantastic Beasts and Where to Find Them", "2016-11-18", ["Adventure"]],
+["tt1211837", "Doctor Strange", "2016-11-04", ["Action", "Adventure"]],
+["tt1679335", "Trolls", "2016-11-04", ["Adventure", "Animation", "Comedy"]],
+["tt1386697", "Suicide Squad", "2016-08-05", ["Action", "Adventure"]],
+["tt4196776", "Jason Bourne", "2016-07-29", ["Action", "Thriller"]],
+["tt3416828", "Ice Age: Collision Course", "2016-07-22", ["Action", "Adventure", "Animation"]],
+["tt2660888", "Star Trek Beyond", "2016-07-22", ["Action", "Adventure", "Sci-Fi"]],
+["tt2709768", "The Secret Life of Pets", "2016-07-07", ["Adventure", "Animation", "Comedy"]],
+["tt0918940", "The Legend of Tarzan", "2016-07-01", ["Action", "Adventure"]],
+["tt1628841", "Independence Day: Resurgence", "2016-06-24", ["Action", "Adventure", "Sci-Fi"]],
+["tt2277860", "Finding Dory", "2016-06-17", ["Adventure", "Animation", "Comedy"]],
+["tt0803096", "Warcraft", "2016-06-10", ["Action", "Adventure"]],
+["tt3110958", "Now You See Me 2", "2016-06-10", ["Action", "Adventure", "Comedy"]],
+["tt3065204", "The Conjuring 2", "2016-06-10", ["Thriller"]],
+["tt3385516", "X-Men: Apocalypse", "2016-05-27", ["Action", "Adventure", "Sci-Fi"]],
+["tt1985949", "The Angry Birds Movie", "2016-05-20", ["Action", "Adventure", "Animation"]],
+["tt3498820", "Captain America: Civil War", "2016-05-06", ["Action", "Sci-Fi"]],
+["tt3040964", "The Jungle Book", "2016-04-15", ["Action", "Adventure", "Animation"]],
+["tt2975590", "Batman v Superman: Dawn of Justice", "2016-03-25", ["Sci-Fi"]],
+["tt2948356", "Zootopia", "2016-03-04", ["Action", "Adventure", "Animation"]],
+["tt1431045", "Deadpool", "2016-02-12", ["Action", "Comedy", "Sci-Fi"]],
+["tt2267968", "Kung Fu Panda 3", "2016-01-29", ["Action", "Adventure", "Animation"]],
+["tt1663202", "The Revenant", "2016-01-08", ["Action"]],
+["tt2488496", "Star Wars: Episode VII - The Force Awakens", "2015-12-18", ["Action", "Adventure", "Sci-Fi"]],
+["tt1979388", "The Good Dinosaur", "2015-11-25", ["Action", "Adventure", "Animation"]],
+["tt1951266", "The Hunger Games: Mockingjay - Part 2", "2015-11-20", ["Action", "Adventure", "Sci-Fi"]],
+["tt2379713", "Spectre", "2015-11-06", ["Action", "Adventure", "Thriller"]],
+["tt3659388", "The Martian", "2015-10-02", ["Adventure", "Sci-Fi"]],
+["tt2510894", "Hotel Transylvania 2", "2015-09-25", ["Adventure", "Animation", "Comedy"]],
+["tt4046784", "Maze Runner: The Scorch Trials", "2015-09-18", ["Action", "Adventure", "Sci-Fi"]],
+["tt2381249", "Mission: Impossible - Rogue Nation", "2015-07-31", ["Action", "Adventure", "Thriller"]],
+["tt0478970", "Ant-Man", "2015-07-17", ["Action", "Comedy", "Sci-Fi"]],
+["tt2293640", "Minions", "2015-07-10", ["Adventure", "Animation", "Comedy"]],
+["tt1340138", "Terminator Genisys", "2015-07-01", ["Action", "Adventure", "Sci-Fi"]],
+["tt2096673", "Inside Out", "2015-06-19", ["Adventure", "Animation", "Comedy"]],
+["tt0369610", "Jurassic World", "2015-06-12", ["Action", "Adventure", "Sci-Fi"]],
+["tt2126355", "San Andreas", "2015-05-29", ["Action", "Adventure", "Sci-Fi"]],
+["tt1392190", "Mad Max: Fury Road", "2015-05-15", ["Action", "Adventure", "Sci-Fi"]],
+["tt2395427", "Avengers: Age of Ultron", "2015-05-01", ["Action", "Adventure", "Sci-Fi"]],
+["tt2820852", "Furious 7", "2015-04-03", ["Action", "Adventure", "Thriller"]],
+["tt2224026", "Home", "2015-03-27", ["Adventure", "Animation", "Comedy"]],
+["tt1661199", "Cinderella", "2015-03-13", ["Adventure"]],
+["tt2322441", "Fifty Shades of Grey", "2015-02-13", ["Thriller"]],
+["tt2802144", "Kingsman: The Secret Service", "2015-02-13", ["Action", "Adventure", "Comedy"]],
+["tt2279373", "The SpongeBob Movie: Sponge Out of Water", "2015-02-06", ["Adventure", "Animation", "Comedy"]],
+["tt2179136", "American Sniper", "2015-01-16", ["Action"]],
+["tt1109624", "Paddington", "2015-01-16", ["Adventure", "Comedy"]],
+["tt2446042", "Taken 3", "2015-01-09", ["Action", "Thriller"]],
+["tt2692250", "Night at the Museum: Secret of the Tomb", "2014-12-19", ["Adventure", "Comedy"]],
+["tt2310332", "The Hobbit: The Battle of the Five Armies", "2014-12-17", ["Adventure"]],
+["tt1911658", "Penguins of Madagascar", "2014-11-26", ["Action", "Adventure", "Animation"]],
+["tt1951265", "The Hunger Games: Mockingjay - Part 1", "2014-11-21", ["Action", "Adventure", "Sci-Fi"]],
+["tt0816692", "Interstellar", "2014-11-07", ["Adventure", "Sci-Fi"]],
+["tt2245084", "Big Hero 6", "2014-11-07", ["Action", "Adventure", "Animation"]],
+["tt2267998", "Gone Girl", "2014-10-03", ["Thriller"]],
+["tt1790864", "The Maze Runner", "2014-09-19", ["Action", "Sci-Fi"]],
+["tt1291150", "Teenage Mutant Ninja Turtles", "2014-08-08", ["Action", "Adventure", "Animation"]],
+["tt2015381", "Guardians of the Galaxy", "2014-08-01", ["Action", "Adventure", "Comedy"]],
+["tt2872732", "Lucy", "2014-07-25", ["Action", "Sci-Fi", "Thriller"]],
+["tt2103281", "Dawn of the Planet of the Apes", "2014-07-11", ["Action", "Adventure"]],
+["tt2109248", "Transformers: Age of Extinction", "2014-06-27", ["Action", "Adventure", "Comedy"]],
+["tt1646971", "How to Train Your Dragon 2", "2014-06-13", ["Action", "Adventure", "Animation"]],
+["tt2294449", "22 Jump Street", "2014-06-13", ["Action", "Comedy"]],
+["tt1631867", "Edge of Tomorrow", "2014-06-06", ["Action", "Adventure", "Sci-Fi"]],
+["tt1587310", "Maleficent", "2014-05-30", ["Adventure"]],
+["tt1877832", "X-Men: Days of Future Past", "2014-05-23", ["Action", "Adventure", "Sci-Fi"]],
+["tt0831387", "Godzilla", "2014-05-16", ["Action", "Adventure", "Sci-Fi"]],
+["tt1872181", "The Amazing Spider-Man 2", "2014-05-02", ["Action", "Adventure", "Sci-Fi"]],
+["tt2357291", "Rio 2", "2014-04-11", ["Adventure", "Animation", "Comedy"]],
+["tt1843866", "Captain America: The Winter Soldier", "2014-04-04", ["Action", "Adventure", "Sci-Fi"]],
+["tt1959490", "Noah", "2014-03-28", ["Action", "Adventure"]],
+["tt1253863", "300: Rise of an Empire", "2014-03-07", ["Action", "Adventure"]],
+["tt1490017", "The Lego Movie", "2014-02-07", ["Action", "Adventure", "Animation"]],
+["tt0993846", "The Wolf of Wall Street", "2013-12-25", ["Comedy"]],
+["tt1170358", "The Hobbit: The Desolation of Smaug", "2013-12-13", ["Adventure"]],
+["tt2294629", "Frozen", "2013-11-27", ["Adventure", "Animation", "Comedy"]],
+["tt1951264", "The Hunger Games: Catching Fire", "2013-11-22", ["Action", "Adventure"]],
+["tt1981115", "Thor: The Dark World", "2013-11-08", ["Action", "Adventure"]],
+["tt1454468", "Gravity", "2013-10-04", ["Sci-Fi", "Thriller"]],
+["tt2017020", "The Smurfs 2", "2013-07-31", ["Adventure", "Animation", "Comedy"]],
+["tt1430132", "The Wolverine", "2013-07-26", ["Action", "Sci-Fi", "Thriller"]],
+["tt1457767", "The Conjuring", "2013-07-19", ["Thriller"]],
+["tt1663662", "Pacific Rim", "2013-07-12", ["Action", "Adventure", "Sci-Fi"]],
+["tt1690953", "Despicable Me 2", "2013-07-03", ["Adventure", "Animation", "Comedy"]],
+["tt1453405", "Monsters University", "2013-06-21", ["Adventure", "Animation", "Comedy"]],
+["tt0816711", "World War Z", "2013-06-21", ["Action", "Adventure"]],
+["tt0770828", "Man of Steel", "2013-06-14", ["Action", "Adventure", "Sci-Fi"]],
+["tt1670345", "Now You See Me", "2013-05-31", ["Thriller"]],
+["tt1905041", "Fast & Furious 6", "2013-05-24", ["Action", "Thriller"]],
+["tt1951261", "The Hangover Part III", "2013-05-23", ["Comedy"]],
+["tt1408101", "Star Trek Into Darkness", "2013-05-16", ["Action", "Adventure", "Sci-Fi"]],
+["tt1300854", "Iron Man 3", "2013-05-03", ["Action", "Adventure"]],
+["tt1583421", "G.I. Joe: Retaliation", "2013-03-28", ["Action", "Adventure", "Sci-Fi"]],
+["tt0481499", "The Croods", "2013-03-22", ["Adventure", "Animation", "Comedy"]],
+["tt1623205", "Oz the Great and Powerful", "2013-03-08", ["Adventure"]],
+["tt1606378", "A Good Day to Die Hard", "2013-02-14", ["Action", "Thriller"]],
+["tt0903624", "The Hobbit: An Unexpected Journey", "2012-12-14", ["Adventure"]],
+["tt0454876", "Life of Pi", "2012-11-21", ["Adventure"]],
+["tt1446192", "Rise of the Guardians", "2012-11-21", ["Action", "Adventure", "Animation"]],
+["tt1673434", "The Twilight Saga: Breaking Dawn - Part 2", "2012-11-16", ["Adventure"]],
+["tt1074638", "Skyfall", "2012-11-09", ["Action", "Adventure", "Thriller"]],
+["tt1772341", "Wreck-It Ralph", "2012-11-02", ["Adventure", "Animation", "Comedy"]],
+["tt1397280", "Taken 2", "2012-10-05", ["Action", "Thriller"]],
+["tt0837562", "Hotel Transylvania", "2012-09-28", ["Animation", "Comedy"]],
+["tt1764651", "The Expendables 2", "2012-08-17", ["Action", "Adventure", "Thriller"]],
+["tt1345836", "The Dark Knight Rises", "2012-07-20", ["Thriller"]],
+["tt1667889", "Ice Age: Continental Drift", "2012-07-13", ["Adventure", "Animation", "Comedy"]],
+["tt0948470", "The Amazing Spider-Man", "2012-07-03", ["Action", "Sci-Fi"]],
+["tt1637725", "Ted", "2012-06-29", ["Comedy"]],
+["tt1217209", "Brave", "2012-06-22", ["Action", "Adventure", "Animation"]],
+["tt1277953", "Madagascar 3: Europe's Most Wanted", "2012-06-08", ["Adventure", "Animation", "Comedy"]],
+["tt1446714", "Prometheus", "2012-06-08", ["Adventure", "Sci-Fi"]],
+["tt1735898", "Snow White and the Huntsman", "2012-06-01", ["Action", "Adventure"]],
+["tt1409024", "Men in Black 3", "2012-05-25", ["Action", "Adventure", "Comedy"]],
+["tt1440129", "Battleship", "2012-05-18", ["Action", "Adventure", "Sci-Fi"]],
+["tt0848228", "The Avengers", "2012-05-04", ["Action", "Sci-Fi"]],
+["tt1646987", "Wrath of the Titans", "2012-03-30", ["Action", "Adventure"]],
+["tt1392170", "The Hunger Games", "2012-03-23", ["Action", "Adventure", "Sci-Fi"]],
+["tt1482459", "The Lorax", "2012-03-02", ["Adventure", "Animation", "Comedy"]],
+["tt1397514", "Journey 2: The Mysterious Island", "2012-02-10", ["Action", "Adventure", "Comedy"]],
+["tt1229238", "Mission: Impossible - Ghost Protocol", "2011-12-21", ["Action", "Adventure", "Thriller"]],
+["tt0983193", "The Adventures of Tintin", "2011-12-21", ["Action", "Adventure", "Animation"]],
+["tt1515091", "Sherlock Holmes: A Game of Shadows", "2011-12-16", ["Action", "Adventure"]],
+["tt1615918", "Alvin and the Chipmunks: Chipwrecked", "2011-12-16", ["Adventure", "Animation", "Comedy"]]
+];
+ box.innerHTML='<h2>Blockbusters</h2><div class="meta">Last 15 years · $300M+ worldwide · English CC when available</div><div class="row"></div><div class="grid"></div>';
+ const bar=$('.row',box),grid=$('.grid',box);
+ for(const genre of ['','Action','Adventure','Sci-Fi','Animation','Comedy','Thriller']){
+  const chip=document.createElement('button');chip.className='chip';chip.textContent=genre||'All';
+  chip.onclick=()=>{
+   for(const b of bar.children){b.classList.toggle('on',b===chip);b.setAttribute('aria-pressed',String(b===chip))}
+   const films=collectionMovies(rows,genre);
+   let next=0;
+   grid.replaceChildren();
+   const more=document.createElement('button');more.className='chip';more.textContent='Show more';
+   more.onclick=()=>{
+    more.remove();
+    for(const film of films.slice(next,next+24))grid.append(movies.movieCard(film));
+    next+=24;
+    if(next<films.length)box.append(more);
+   };
+   box.querySelector(':scope > button')?.remove();
+   more.click();
+  };
+  bar.append(chip);
+ }
+ bar.firstChild.click();
+}
 function setupMovies(){
  const page=$('#movieFinder');page.className='demand';
  page.innerHTML=`<form><input type="search" class="search" aria-label="Movie title" placeholder="Search movies" maxlength="120"><button class="btn acc">Search</button></form>
@@ -1611,7 +1976,7 @@ function setupMovies(){
  <label><input type="checkbox" id="movieConvert"> NAS compatibility mode</label>
  <p class="meta">Remember on this device until disabled, disconnected or signed out. Allow your Marquee server to retry failed movie lookups with your Torrentio configuration (including your token) and convert video to H.264 and AAC up to 1080p. Use only on a trusted server. Playback uses the server’s internet connection.</p>
  <label><input type="checkbox" id="movieInfuse"> Play in Infuse</label>
- <p class="meta">Requires NAS compatibility mode. For on-demand movies, tap Play in Infuse after the movie is ready. Infuse receives a temporary link with the selected soundtrack. Progress stays in Infuse.</p>
+ <p class="meta">Requires NAS compatibility mode. For on-demand movies, tap Play in Infuse after the movie is ready. Infuse receives a temporary link with the selected soundtrack. Progress stays in Infuse. Blockbusters always play here. For missing English captions, Marquee sends the movie ID to OpenSubtitles via Stremio unless subtitles are off.</p>
  <label><input type="checkbox" id="englishOnly"> Only streams labelled English</label>
  <p class="meta">Turn off to allow unlabelled streams when English is missing. Audio labels can be inaccurate.</p>
  <label>Quality <select id="movieQuality" class="chip"><option value="auto">Auto · Quality and speed</option><option value="quality">Highest quality</option><option value="fast">Fast start</option></select></label>
@@ -1621,7 +1986,7 @@ function setupMovies(){
  <p class="meta">Connect saves your token or link in this browser for your Marquee account. Disconnect or sign out to erase it. Anyone with the private link can use your token.</p>
  <p class="meta">While connected, your server caches movie matches from Cinemeta and remembers playback results for up to seven days. When you look up streams, Torrentio receives your token and the movie’s IMDb ID.</p>
  <form class="addon"><input class="search" type="password" autocomplete="off" placeholder="Real-Debrid token or Install link" autocapitalize="none" spellcheck="false" aria-label="Real-Debrid token or add-on link" required><button class="btn">Connect</button><button class="chip" type="button" id="copyManifest">Copy private link</button><button class="chip" type="button" id="disconnect">Disconnect</button></form></details>
- <div id="movieStatus" role="status"></div><div id="films"></div>`;
+ <div id="movieStatus" role="status"></div><div id="films"></div><section id="blockbusters"></section>`;
  const form=$('.demand form'),input=$('input',form);
  const settings=$('#streamSettings'),status=$('#movieStatus');
  const quality=$('#movieQuality'),english=$('#englishOnly');
@@ -1667,11 +2032,14 @@ function setupMovies(){
   history.replaceState({...history.state,movieQuery:q},'',location.href);
   page.classList.toggle('searching',!!q);
   movies.search(q);
+  const shelf=$('#blockbusters',page);
+  shelf.hidden=!!q||!savedMovieAddon();
+  if(!shelf.hidden&&!shelf.firstChild)showCollection(shelf,movies);
  }
  input.oninput=()=>{clearTimeout(debounce);movies.cancel();debounce=setTimeout(run,250)};
  form.onsubmit=e=>{e.preventDefault();input.blur();run()};
  const initial=history.state?.movieQuery??new URLSearchParams(location.hash.split('?')[1]).get('q');
- if(initial){input.value=initial.slice(0,120);run()}
+ if(initial){input.value=initial.slice(0,120);run()}else run()
 }
 
 async function searchPage(){
@@ -3110,7 +3478,7 @@ function openVideoUI(){
   if(V.external){
    const session=V;
    const tracks=()=>Array.from(vid.textTracks||[]).filter(t=>t.kind==='subtitles'||t.kind==='captions');
-   function choose(track){for(const t of tracks())t.mode=t===track?'showing':'disabled'}
+   function choose(track){session.manualSubs=true;for(const t of tracks())t.mode=t===track?'showing':'disabled'}
    const list=tracks();
    m.innerHTML='<h4>Subtitles</h4><button data-track="-1">Off</button>';
    m.querySelector('button').classList.toggle('on',!list.some(t=>t.mode==='showing'));

@@ -76,3 +76,20 @@ test('Infuse receives only a same-origin movie ticket and optional resume time',
   playlist.replace('example','user:password@example'),'https://example.org/resolve/private'])
   assert.equal(link(url),null);
 });
+
+test('blockbusters filter by genre and rolling release dates',()=>{
+ const filter=vm.runInNewContext(section('function collectionMovies','function showCollection')+'collectionMovies');
+ const rows=JSON.parse(section('function showCollection','function setupMovies').split('const rows=')[1].split('];')[0]+']');
+ assert.equal(new Set(rows.map(r=>r[0])).size,rows.length);
+ const films=filter(rows,'Action',new Date('2026-12-16'));
+ assert.ok(films.some(f=>f.id==='tt4633694'&&f.collection));
+ assert.ok(films.every(f=>rows.find(r=>r[0]===f.id)[3].includes('Action')));
+ assert.equal(filter(rows,'',new Date('2043-01-01')).length,0);
+ assert.equal(filter(rows,'',new Date('2010-01-01')).length,0);
+});
+
+test('convert timed English subtitles to browser cues',()=>{
+ const convert=vm.runInNewContext(section('function englishVtt','async function collectionCaptions')+'englishVtt');
+ assert.equal(convert('invalid'),'');
+ assert.equal(convert('1\r\n00:00:01,200 --> 00:00:02,500\r\nHello'),'WEBVTT\n\n1\n00:00:01.200 --> 00:00:02.500\nHello');
+});
