@@ -19,7 +19,7 @@ SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
 VERSION = 5
-PLAN_VERSION = 2  # bump when plan() changes (keys the rendered previews)
+PLAN_VERSION = 3  # bump when plan() changes (keys the rendered previews)
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -271,7 +271,7 @@ def _vox(bar):
     return bar.get("v", 0) > 0.45
 
 
-def _long_blend(A, B, ratio, dev, key_ok):
+def _long_blend(A, B, ratio, dev, key_ok, hints=None):
     """DJ-style long blend, the way Apple Music does it.
 
     B's intro beat comes in early (beat-matched, bass cut) under A's last lines, B's lyrics start
@@ -282,24 +282,44 @@ def _long_blend(A, B, ratio, dev, key_ok):
     barsA, barsB = A["bars"], B["bars"]
     barA = 4 * 60 / A["bpm"]
     first, lastA = A["first"], A["last"]
-    # where A's lyrics end
-    vA = max((i for i in range(first, lastA + 1) if _vox(barsA[i])), default=None)
+    hints = hints or {}
+    barOf = lambda bars, t: max(0, max((i for i, b in enumerate(bars) if b["t"] <= t + 0.2), default=0))
+    # where A's lyrics end: synced lyrics when the app has them, else the audio's vocal estimate
+    if hints.get("aVoxEnd"):
+        vA = min(lastA, barOf(barsA, hints["aVoxEnd"]))
+        exact_a = True
+    else:
+        vA = max((i for i in range(first, lastA + 1) if _vox(barsA[i])), default=None)
+        exact_a = False
     if vA is None or vA < first + 12:
         return None
     e = vA + 1
-    e = min(lastA + 1, first + -(-(e - first) // 4) * 4)  # up to the next 4-bar line
+    if not exact_a:
+        e = min(lastA + 1, first + -(-(e - first) // 4) * 4)  # guesses snap to the next 4-bar line
     # where B's lyrics start, and how much intro beat B has before them
     b0 = next((i for i, b in enumerate(barsB) if b["e"] > 0.1), 0)
-    iB = next((i for i in range(b0, len(barsB)) if _vox(barsB[i])), None)
+    if hints.get("bVoxStart") is not None:
+        iB = max(b0, barOf(barsB, hints["bVoxStart"]))
+    else:
+        iB = next((i for i in range(b0, len(barsB)) if _vox(barsB[i])), None)
     if iB is None or iB > b0 + 40:
         return None
     intro = iB - b0
-    N = min(16 if key_ok else 8, (intro // 4) * 4)
+    short = intro < 4
+    if short:
+        # B's lyrics start almost straight away (e.g. "Challenger"): let A finish its lines, then B
+        # comes in from its very first beat so its lyrics land right after A's, with a quicker handover
+        N = intro
+    else:
+        # B has a real intro (e.g. "10 Feet"): bring it in early under A's last lines, whole 4-bar lines
+        N = min(16 if key_ok else 8, (intro // 4) * 4)
     N = max(0, min(N, e - first - 8))
     aStartBar = min(e - N, lastA - 1)            # the mix must start while A is still playing
     bEntry = max(0, iB - (e - aStartBar))
     swapBar = aStartBar + (iB - bEntry)           # A bar where B's lyrics come in
-    tail_need = 6  # bars after B's lyrics start: 2 bars of both beats, then 4 bars of A fading out
+    # bars after B's lyrics start: both beats together, then A fades out
+    ride, fade_bars = (1, 3) if short else (2, 4)
+    tail_need = ride + fade_bars
     avail = lastA + 1 - swapBar
     t0 = barsA[aStartBar]["t"]
     off = lambda k: round((k - aStartBar) * barA, 3)  # A-time offset of A bar k from the mix start
@@ -313,7 +333,8 @@ def _long_blend(A, B, ratio, dev, key_ok):
         loop = {"at": off(lastA + 1), "start": round(barsA[j]["t"], 3),
                 "len": round(L * barA, 4), "count": 99}
     mix = {"fadeIn": round(max((swapBar - aStartBar) * 0.75, 0.5) * barA, 3), "swap": off(swapBar),
-           "fadeOutStart": off(swapBar + 2), "fadeOutEnd": off(swapBar + tail_need)}
+           "fadeOutStart": off(swapBar + ride), "fadeOutEnd": off(swapBar + tail_need),
+           "style": "quick" if short else "long", "lyrics": bool(hints)}
     if loop and any(_vox(barsA[m]) for m in range(int(round((loop["start"] - barsA[0]["t"]) / barA)),
                                                     min(len(barsA), int(round((loop["start"] - barsA[0]["t"]) / barA)) + L))):
         # the only bar left to stretch has lyrics in it: don't repeat them over B's lyrics, bow out quickly
@@ -332,7 +353,7 @@ def _long_blend(A, B, ratio, dev, key_ok):
             "bassSwap": round(t0 + mix["swap"], 3)}
 
 
-def plan(A, B):
+def plan(A, B, hints=None):
     """Return a transition plan from analysed song A to analysed song B."""
     durA, durB = A["duration"], B["duration"]
     if not A.get("beat") or not B.get("beat") or len(A["bars"]) < 24 or len(B["bars"]) < 16:
@@ -371,7 +392,7 @@ def plan(A, B):
 
     beatmatch = dev <= 0.08
     if beatmatch:
-        long = _long_blend(A, B, ratio, dev, key_ok)
+        long = _long_blend(A, B, ratio, dev, key_ok, hints)
         if long:
             return long
     # How many bars to overlap

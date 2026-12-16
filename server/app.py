@@ -268,13 +268,26 @@ def src_url(src, token):
 
 DEMO_DIR = os.environ.get("DEMO_DIR", "/app/data/demos")
 
-def mix_demo(a, b, tok):
+def lyric_hints(qs):
+    """Synced-lyrics timings the app sends: when A's singing ends and B's starts (seconds)."""
+    h = {}
+    for k, q in (("aVoxEnd", "av"), ("bVoxStart", "bv")):
+        try:
+            v = float((qs.get(q) or [""])[0])
+            if 0 <= v < 3600:
+                h[k] = v
+        except ValueError:
+            pass
+    return h
+
+def mix_demo(a, b, tok, hints=None):
     """Render the planned A -> B transition to an mp3 (cached). Returns (path, plan)."""
     import render
     A, B = analyze_src(a, tok), analyze_src(b, tok)
-    plan = mixer.plan(A, B)
+    plan = mixer.plan(A, B, hints)
     os.makedirs(DEMO_DIR, exist_ok=True)
-    key = re.sub(r"[^\w-]", "_", f"{a}__{b}__v{mixer.VERSION}.{mixer.PLAN_VERSION}")
+    hk = "_".join(f"{v:.1f}" for v in (hints or {}).values())
+    key = re.sub(r"[^\w-]", "_", f"{a}__{b}__v{mixer.VERSION}.{mixer.PLAN_VERSION}__{hk}")
     path = os.path.join(DEMO_DIR, key + ".mp3")
     if not os.path.exists(path):
         au, ah = src_url(a, tok)
@@ -850,7 +863,7 @@ class H(BaseHTTPRequestHandler):
                 if not (re.fullmatch(r"(?:yt:)?[\w-]+", a) and re.fullmatch(r"(?:yt:)?[\w-]+", b)):
                     return self.send_json({"error": "bad ids"}, 400)
                 A, B = analyze_src(a, tok), analyze_src(b, tok)
-                return self.send_json({"plan": mixer.plan(A, B), "a": summary(A), "b": summary(B)})
+                return self.send_json({"plan": mixer.plan(A, B, lyric_hints(qs)), "a": summary(A), "b": summary(B)})
             if path == "/import/spotify" and method == "POST":
                 import spotify
                 n = int(self.headers.get("Content-Length") or 0)
@@ -868,7 +881,7 @@ class H(BaseHTTPRequestHandler):
                 a, b = (qs.get("from") or [""])[0], (qs.get("to") or [""])[0]
                 if not (re.fullmatch(r"(?:yt:)?[\w-]+", a) and re.fullmatch(r"(?:yt:)?[\w-]+", b)):
                     return self.send_json({"error": "bad ids"}, 400)
-                f, plan = mix_demo(a, b, tok)
+                f, plan = mix_demo(a, b, tok, lyric_hints(qs))
                 with open(f, "rb") as fh:
                     data = fh.read()
                 self.send_response(200)
