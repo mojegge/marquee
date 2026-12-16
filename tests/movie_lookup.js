@@ -103,3 +103,11 @@ test('live catalogue supports pagination, genre, year and precise IMDb searches'
  assert.equal(movieImdbId('TT0000001'),'tt0000001');
  assert.equal(movieImdbId('https://example.org/title/tt4633694/'),undefined);
 });
+
+test('series browse and episode order keep specials separate',()=>{
+ const url=vm.runInNewContext(section('function browseUrl','function browseMovies')+'browseUrl');
+ assert.equal(new URL(url('Drama',50,'series')).pathname,'/catalog/series/top/genre=Drama&skip=50.json');
+ const list=vm.runInNewContext(section('function episodeList','async function onlineSeries')+'episodeList');
+ const eps=list([{season:0,episode:1},{season:1,episode:2},{season:1,episode:1},{season:2}]);
+ assert.deepEqual(eps.map(x=>[x.season,x.episode]),[[1,1],[1,2],[0,1]]);
+});

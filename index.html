@@ -315,6 +315,7 @@ button.route.active{color:var(--acc)!important}
 [data-download-status][hidden]{display:none!important}
 #dlProgress{position:fixed;top:calc(10px + var(--safe-t));right:14px;background:var(--panel2);z-index:50;box-shadow:0 3px 16px #0008}
 #np-device{flex:none}
+#showFinder [hidden],#showFinder~[hidden],#movieFinder [hidden]{display:none!important}
 .demand form{display:flex;gap:10px;align-items:center;justify-content:space-between}
 #movieFinder.searching~.bar,#movieFinder.searching~#grid,#movieFinder.searching~#more{display:none}
 #movieFinder{margin-bottom:18px}
@@ -508,17 +509,18 @@ async function playSeries(id){
 let libState={};
 async function libPage(kind,libId){
  setNav(kind);
- if(!libId){const l=libs[kind];if(!l?.length){if(kind==='movies')return onDemandPage();main().innerHTML=`<div class="page"><h1>${kind[0].toUpperCase()+kind.slice(1)}</h1><div class="empty">No ${kind} library found.</div></div>`;return}libId=l[0].Id}
+ if(!libId){const l=libs[kind];if(!l?.length){if(kind==='movies')return onDemandPage();if(kind==='shows'){main().innerHTML='<div class="page"><h1>Shows</h1><div id="showFinder"></div></div>';return setupShows()}main().innerHTML=`<div class="page"><h1>${kind[0].toUpperCase()+kind.slice(1)}</h1><div class="empty">No ${kind} library found.</div></div>`;return}libId=l[0].Id}
  const v=views.find(x=>x.Id===libId);if(!v)return;
  if(v.CollectionType==='music')return musicPage(libId);
  const type=v.CollectionType==='tvshows'?'Series':v.CollectionType==='movies'?'Movie':'';
  const st=libState[libId]||(libState[libId]={sort:'DateCreated,SortName',order:'Descending',filter:'all',genre:''});
  const siblings=views.filter(x=>x.CollectionType===v.CollectionType);
- main().innerHTML=`<div class="page"><h1>${esc(v.Name)}</h1>${type==='Movie'?'<div id="movieFinder"></div>':''}<div class="bar">${siblings.length>1?siblings.map(s=>`<a class="chip ${s.Id===libId?'on':''}" href="#/lib/${s.Id}">${esc(s.Name)}</a>`).join(''):''}
+ main().innerHTML=`<div class="page"><h1>${esc(v.Name)}</h1>${type==='Movie'?'<div id="movieFinder"></div>':type==='Series'?'<div id="showFinder"></div>':''}<div class="bar">${siblings.length>1?siblings.map(s=>`<a class="chip ${s.Id===libId?'on':''}" href="#/lib/${s.Id}">${esc(s.Name)}</a>`).join(''):''}
  <select class="chip" id="sort"><option value="DateCreated,SortName|Descending">Recently added</option><option value="SortName|Ascending">A–Z</option><option value="PremiereDate,SortName|Descending">Release date</option><option value="CommunityRating,SortName|Descending">Rating</option><option value="Random|Ascending">Shuffle</option>${type==='Series'?'<option value="DatePlayed,SortName|Descending">Recently watched</option>':''}</select>
  <button class="chip ${st.filter==='all'?'on':''}" data-f="all">All</button><button class="chip ${st.filter==='unplayed'?'on':''}" data-f="unplayed">Unwatched</button><button class="chip ${st.filter==='fav'?'on':''}" data-f="fav">Favourites</button>
  <select class="chip" id="genre"><option value="">All genres</option></select></div><div class="grid" id="grid"></div><div id="more"></div></div>`;
  if(type==='Movie')setupMovies();
+ if(type==='Series')setupShows();
  $('#sort').value=st.sort+'|'+st.order;
  $('#sort').onchange=e=>{[st.sort,st.order]=e.target.value.split('|');load(true)};
  $$('[data-f]').forEach(b=>b.onclick=()=>{st.filter=b.dataset.f;$$('[data-f]').forEach(x=>x.classList.toggle('on',x===b));load(true)});
@@ -1136,7 +1138,7 @@ async function addonStreams(manifest,id,signal,movie){
  }
  const endpoint=directURL(manifest);
  if(!endpoint||!endpoint.pathname.endsWith('/manifest.json'))return [];
- endpoint.pathname=endpoint.pathname.replace(/manifest\.json$/,'stream/movie/'+id+'.json');
+ endpoint.pathname=endpoint.pathname.replace(/manifest\.json$/,'stream/'+(id.includes(':')?'series':'movie')+'/'+id+'.json');
  const torrentio=endpoint.hostname==='torrentio.strem.fun';
  const allowServer=converting&&endpoint.origin==='https://torrentio.strem.fun'&&location.protocol==='https:';
  const direct=new AbortController();
@@ -1318,7 +1320,7 @@ async function collectionCaptions(vid,session,id){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
  try{
   const signal=controller.signal;
-  const {subtitles}=await movieFeed('https://opensubtitles-v3.strem.io/subtitles/movie/'+id+'.json',signal);
+  const {subtitles}=await movieFeed('https://opensubtitles-v3.strem.io/subtitles/'+(id.includes(':')?'series':'movie')+'/'+id+'.json',signal);
   const choices=subtitles.filter(s=>s.lang==='eng'&&/^https:\/\/subs\d*\.strem\.io\/en\/download\//.test(s.url));
   for(const sub of choices.slice(0,3)){
    if(!active())return;
@@ -1518,15 +1520,15 @@ function offerInfuse(status,movie,prepared){
 function movieImdbId(query){
  return /^(?:https?:\/\/(?:www\.|m\.)?imdb\.com\/title\/)?(tt\d{5,12})(?:[/?#].*)?$/i.exec(query.trim())?.[1].toLowerCase();
 }
-function browseUrl(filter,skip){
+function browseUrl(filter,skip,type='movie'){
  const year=/^\d{4}$/.test(filter);
  const extras=[];
  if(filter)extras.push('genre='+encodeURIComponent(filter));
  if(skip)extras.push('skip='+skip);
- return 'https://v3-cinemeta.strem.io/catalog/movie/'+(year?'year':'top')+
+ return 'https://v3-cinemeta.strem.io/catalog/'+type+'/'+(year?'year':'top')+
   (extras.length?'/'+extras.join('&'):'')+'.json';
 }
-function browseMovies(shelf,movies){
+function browseMovies(shelf,movies,series=false){
  shelf.innerHTML=`<div class="row" style="align-items:center;margin-top:12px">
  <button class="chip on">All movies</button><button class="chip">Blockbusters</button></div>
  <section><div class="bar"><select class="chip" aria-label="Browse movies by genre or year"></select></div>
@@ -1534,20 +1536,24 @@ function browseMovies(shelf,movies){
  <section hidden></section>`;
  const [all,hits]=$$('button',shelf),[catalog,collection]=$$('section',shelf);
  const select=$('select',catalog),grid=$('.grid',catalog),note=$('p',catalog),more=$('button',catalog);
+ if(series){
+  all.parentElement.remove();
+  select.setAttribute('aria-label','Browse shows by genre or year');
+ }
  select.add(new Option('Popular · All years',''));
  const genres=document.createElement('optgroup');genres.label='Genre';
  for(const g of 'Action Adventure Animation Biography Comedy Crime Documentary Drama Family Fantasy History Horror Mystery Romance Sci-Fi Sport Thriller War Western'.split(' '))genres.append(new Option(g,g));
  const years=document.createElement('optgroup');years.label='Release year';
- for(let y=new Date().getFullYear();y>=1920;y--)years.append(new Option(y,y));
+ for(let y=new Date().getFullYear();y>=(series?1960:1920);y--)years.append(new Option(y,y));
  select.append(genres,years);
  let request,offset=0;
  const seen=new Set();
  async function load(){
   request?.abort();
   const job=request=new AbortController(),timer=setTimeout(()=>job.abort(),15000);
-  more.hidden=true;note.textContent='Loading movies…';
+  more.hidden=true;note.textContent=series?'Loading shows…':'Loading movies…';
   try{
-   const {metas}=await movieFeed(browseUrl(select.value,offset),job.signal);
+   const {metas}=await movieFeed(browseUrl(select.value,offset,series?'series':'movie'),job.signal);
    if(request!==job||!shelf.isConnected)return;
    const before=seen.size;
    for(const item of metas){
@@ -1557,11 +1563,11 @@ function browseMovies(shelf,movies){
     grid.append(movies.movieCard({id,title:item.name,year:String(item.releaseInfo||item.year||'').slice(0,4),collection:true}));
    }
    offset+=metas.length;
-   note.textContent=seen.size?'':'No movies found. Try another year or genre.';
+   note.textContent=seen.size?'':'No titles found. Try another year or genre.';
    more.textContent='Show more';more.hidden=seen.size===before;
   }catch{
    if(request!==job)return;
-   note.textContent='Could not load movies. You can still search by title.';
+   note.textContent='Could not load titles. You can still search by title.';
    more.textContent='Retry';more.hidden=false;
   }finally{clearTimeout(timer)}
  }
@@ -1639,7 +1645,7 @@ function movieSearch(box,status,compact=false){
   const timer=setTimeout(()=>{if(active()){job.abort();status.textContent='';toast('That took too long. Tap to retry.')}},movieConversionEnabled()?60000:20000);
   try{
    let owned=movie.owned;
-   if(!owned){
+   if(!owned&&!movie.episode){
     const exact=await api('/Items?'+qs({userId:U(),Recursive:true,IncludeItemTypes:'Movie',AnyProviderIdEquals:'imdb.'+movie.id,Fields:'ProviderIds',Limit:1}),{signal}).catch(()=>null);
     if(!active())return;
     owned=exact?.Items?.find(x=>x.ProviderIds?.Imdb===movie.id);
@@ -1652,8 +1658,8 @@ function movieSearch(box,status,compact=false){
     const lookup=new AbortController();
     const stop=setTimeout(()=>lookup.abort(),2000);
     signal.addEventListener('abort',()=>lookup.abort(),{once:true});
-    runtimeLookup=indexedMovies({id:movie.id,strict:movie.collection||moviePreference('strict',true)?'1':'0'},lookup.signal,'https://v3-cinemeta.strem.io/meta/movie/'+movie.id+'.json')
-     .then(({meta,history})=>{movie.history=history;movie.runtime=Number(/^(\d+)\s*min/i.exec(meta?.runtime)?.[1])||movie.runtime})
+    runtimeLookup=indexedMovies({id:movie.id,strict:movie.collection||moviePreference('strict',true)?'1':'0'},lookup.signal,'https://v3-cinemeta.strem.io/meta/'+(movie.episode?'series':'movie')+'/'+movie.id.split(':')[0]+'.json')
+     .then(({meta,history})=>{movie.history=history;if(!movie.episode)movie.runtime=Number(/^(\d+)\s*min/i.exec(meta?.runtime)?.[1])||movie.runtime})
      .catch(()=>{}).finally(()=>clearTimeout(stop));
    }
    const [urls]=await Promise.all([manifest?addonStreams(manifest,movie.id,signal,movie):[],runtimeLookup]);
@@ -1665,7 +1671,7 @@ function movieSearch(box,status,compact=false){
     if(!movie.collection&&movie.converted&&moviePreference('infuse',false)&&offerInfuse(status,movie,prepared))return;
     status.textContent='';playDirect(movie,prepared);
    }
-   else toast('This movie is unavailable right now.');
+   else toast(movie.episode?'This episode is unavailable right now.':'This movie is unavailable right now.');
    status.textContent='';
   }catch(err){
    if(active()){
@@ -1687,7 +1693,96 @@ function movieSearch(box,status,compact=false){
     }
     return button;
  }
- return {cancel,search,movieCard};
+ return {cancel,search,movieCard,watch};
+}
+function setupShows(){
+ const page=$('#showFinder');page.className='demand';
+ if(!savedMovieAddon()||!navigator.onLine){
+  if(!$('#grid'))page.innerHTML='<a href="#/movies">Connect in Movies → Playback settings to browse shows</a>';
+  return;
+ }
+ page.innerHTML=`<form><input class="search" type="search" placeholder="Search shows" aria-label="Search shows" maxlength="512"><button class="btn acc">Search</button></form>
+ <div class="bar"><button class="chip on">All shows</button><button class="chip">My library</button></div>
+ <section></section><div class="grid" hidden></div>`;
+ const [all,local]=$$('.bar button',page),browse=$('section',page),results=$('.grid',page),input=$('input',page);
+ local.hidden=!$('#grid');
+ const cards=movieSearch(results,document.createElement('div'));
+ function movieCard(item){
+  const b=cards.movieCard(item);
+  b.onclick=()=>location.hash='#/series/'+item.id;
+  return b;
+ }
+ let job,timer;
+ function view(library=false){
+  job?.abort();clearTimeout(timer);
+  const q=input.value.trim(),id=movieImdbId(q);
+  history.replaceState({...history.state,showQuery:q},'',location.href);
+  for(const child of page.parentElement.children)if(child!==page&&child.tagName!=='H1')child.hidden=!library;
+  all.classList.toggle('on',!library);local.classList.toggle('on',library);
+  browse.hidden=library||!!q;results.hidden=library||!q;
+  if(library)return;
+  if(!q){if(!browse.firstChild)browseMovies(browse,{movieCard,cancel:()=>{}},true);return}
+  results.textContent='Searching…';
+  const controller=job=new AbortController();
+  timer=setTimeout(async()=>{
+   try{
+    const data=await movieFeed('https://v3-cinemeta.strem.io/'+(id?'meta/series/'+id:'catalog/series/top/search='+encodeURIComponent(q))+'.json',controller.signal);
+    if(job!==controller||controller.signal.aborted)return;
+    results.replaceChildren();
+    for(const m of data.metas||[data.meta]){
+     const key=m?.imdb_id||m?.id;
+     if(/^tt\d{5,12}$/.test(key)&&m.name)results.append(movieCard({id:key,title:m.name,year:String(m.releaseInfo||'').slice(0,4)}));
+    }
+    if(!results.firstChild)results.textContent='No shows found.';
+   }catch{if(!controller.signal.aborted)results.textContent='Search unavailable. Try again.'}
+  },250);
+ }
+ input.oninput=()=>view();$('form',page).onsubmit=e=>{e.preventDefault();input.blur();view()};
+ all.onclick=()=>{input.value='';view()};local.onclick=()=>view(true);
+ input.value=history.state?.showQuery||'';view();
+}
+function episodeList(videos){
+ return videos.filter(v=>Number.isInteger(v.season)&&v.season>=0&&Number.isInteger(v.episode)&&v.episode>0)
+  .sort((a,b)=>(a.season||Infinity)-(b.season||Infinity)||a.episode-b.episode);
+}
+async function onlineSeries(id){
+ setNav('shows');
+ main().innerHTML='<div class="page demand"><a class="chip" href="#/shows">‹ Shows</a><h1>Loading…</h1><div class="meta"></div><div class="bar"></div><div id="movieStatus" role="status"></div><section></section></div>';
+ const page=$('.page',main()),box=$('section',page),status=$('#movieStatus',page);
+ const player=movieSearch(box,status);
+ const local=api('/Items?'+qs({userId:U(),Recursive:true,IncludeItemTypes:'Series',AnyProviderIdEquals:'imdb.'+id,Fields:'ProviderIds'}))
+  .then(r=>r.Items.find(x=>x.ProviderIds?.Imdb===id))
+  .then(show=>show?api('/Shows/'+show.Id+'/Episodes?'+qs({userId:U()})):null).catch(()=>null);
+ const {meta}=await movieFeed('https://v3-cinemeta.strem.io/meta/series/'+id+'.json');
+ if(!page.isConnected)return;
+ $('h1',page).textContent=meta.name;$('.meta',page).textContent=meta.description||'';
+ const episodes=episodeList(meta.videos||[]);
+ if(!episodes.length){status.textContent='No episodes listed yet.';return}
+ const select=document.createElement('select');select.className='chip';select.setAttribute('aria-label','Season');
+ for(const n of new Set(episodes.map(v=>v.season)))select.add(new Option(n?'Season '+n:'Specials',n));
+ $('.bar',page).append(select);
+ const key='season:'+auth.userId+':'+id;
+ if([...select.options].some(o=>o.value===S.get(key,'')))select.value=S.get(key,'');
+ let selection=0;
+ function render(){
+  selection++;player.cancel();S.set(key,select.value);
+  for(const v of episodes.filter(v=>v.season===Number(select.value))){
+   const b=document.createElement('button');b.className='chip';b.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin:8px 0';
+   const label='S'+v.season+' E'+v.episode;
+   b.textContent=label+' · '+(v.name||v.title||'Episode '+v.episode);
+   b.disabled=Date.parse(v.released||v.firstAired)>Date.now();
+   b.onclick=async()=>{
+    const attempt=++selection;
+    status.textContent='Opening '+label+'…';status.scrollIntoView({block:'nearest'});
+    const library=await Promise.race([local,new Promise(resolve=>setTimeout(resolve,1500))]);
+    if(!page.isConnected||attempt!==selection)return;
+    const owned=library?.Items?.find(e=>e.ParentIndexNumber===v.season&&e.IndexNumber===v.episode);
+    player.watch({episode:true,collection:true,owned,id:id+':'+v.season+':'+v.episode,title:meta.name+' · '+label,year:v.name||''});
+   };
+   box.append(b);
+  }
+ }
+ select.onchange=render;render();
 }
 function onDemandPage(){
  setNav('movies');
@@ -3732,6 +3827,7 @@ async function route(){
  try{
   if(p==='downloads'||localMode||(!navigator.onLine&&savedSongs.size))downloadsPage();
   else if(p==='movies'||p==='shows')await libPage(p);
+  else if(p==='series'&&/^tt[0-9]{5,12}$/.test(a))await onlineSeries(a);
   else if(p==='music')await musicPage();
   else if(p==='lib')await libPage(null,a);
   else if(p==='item')await itemPage(a);

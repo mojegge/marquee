@@ -724,10 +724,10 @@ def movie_route(handler, method, path):
         if path == "/movie/options":
             # Only accept a fixed provider path. No arbitrary URLs or forwarded request headers.
             config, film = body.get("config", ""), body.get("film", "")
-            if not re.fullmatch(r"tt[0-9]{5,12}", film) or not re.fullmatch(
+            if not movie_index.media_kind(film) or not re.fullmatch(
                     r"[a-zA-Z0-9_=,%|.:-]{1,4096}", config) or not re.search(r"realdebrid(?:=|%3[dD])", config):
                 raise MovieError("link")
-            endpoint = "https://torrentio.strem.fun/" + config + "/stream/movie/" + film + ".json"
+            endpoint = "https://torrentio.strem.fun/" + config + "/stream/" + movie_index.media_kind(film) + "/" + film + ".json"
             try:
                 with movie_open(endpoint, {"Accept":"application/json"}) as r:
                     payload = json.loads(r.read(4000000))
@@ -861,7 +861,7 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.send_json({"code":"conversion"}, 422)
         if path == "/health":
-            return self.send_json({"ok": True, "movieApi": 9, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
+            return self.send_json({"ok": True, "movieApi": 10, "movieIndexReady": movie_index.ready(), "movieHls": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), "lidarr": bool(LIDARR and LIDARR_KEY), "yt_dlp": yt_dlp.version.__version__})
         tok = self.token(qs)
         user = check_token(tok)
         if not user:
@@ -869,7 +869,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if path == "/movie-index" and method == "GET":
                 film = qs.get("id", [""])[0]
-                if re.fullmatch(r"tt[0-9]{5,12}", film):
+                if movie_index.media_kind(film):
                     return self.send_json(movie_index.details(user, film, qs.get("strict") != ["0"]))
                 return self.send_json({"metas":movie_index.search(qs.get("q", [""])[0])})
             if path == "/catalog" and method == "GET":

@@ -63,7 +63,7 @@ def fetch(path):
 
 def clean(item):
     film = item.get("imdb_id") or item.get("id")
-    if not re.fullmatch(r'tt[0-9]{5,12}', str(film)) or not item.get("name"):
+    if media_kind(film) != "movie" or not item.get("name"):
         return None
     return dict(id=film, name=str(item["name"])[:250],
                 releaseInfo=str(item.get("releaseInfo") or item.get("year") or "")[:4],
@@ -183,8 +183,16 @@ def select_audio(streams, strict):
     return best["index"], lang(best)
 
 
+def media_kind(film):
+    if re.fullmatch(r"tt[0-9]{5,12}", str(film)):
+        return "movie"
+    if re.fullmatch(r"tt[0-9]{5,12}:[0-9]{1,4}:[1-9][0-9]{0,4}", str(film)):
+        return "series"
+    return None
+
+
 def identity(user, film, strict, source):
-    if not isinstance(user, dict) or not user.get("Id") or not re.fullmatch(r'tt[0-9]{5,12}', str(film)):
+    if not isinstance(user, dict) or not user.get("Id") or not media_kind(film):
         return None
     # Remove the provider and account components before fingerprinting.
     parts = urllib.parse.urlsplit(source).path.split("/", 4)
@@ -222,7 +230,7 @@ def details(user, film, strict):
              (playback_owner(user), film, int(strict), time.time())).fetchall()
         row = db.execute("SELECT metadata FROM films WHERE id=?", (film,)).fetchone()
     meta = json.loads(row[0]) if row else {}
-    if not meta.get("runtime"):
+    if media_kind(film) == "movie" and not meta.get("runtime"):
         try:
             meta = clean(fetch("/meta/movie/"+film+".json")["meta"]) or {}
             if meta.get("id") == film:

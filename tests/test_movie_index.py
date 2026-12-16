@@ -57,3 +57,16 @@ class MovieIndexTest(unittest.TestCase):
         self.assertIsNone(idx.select_audio([foreign, stereo], True))
         self.assertEqual(idx.select_audio([foreign, stereo], False), (1, "eng"))
         self.assertEqual(idx.select_audio([foreign, surround], True), (2, "eng"))
+
+    def test_episode_cache_isolation(self):
+        user = {"Id": "viewer"}
+        source = "https://example.org/resolve/realdebrid/private/file/1"
+        first = "tt0903747:1:1"
+        self.assertEqual(idx.media_kind(first), "series")
+        for bad in ("tt0903747:1", "tt0903747:1:0", first+"/extra"):
+            self.assertIsNone(idx.media_kind(bad))
+        idx.observe(idx.identity(user, first, True, source), "played", 3400, 1, 720, "eng")
+        with patch.object(idx, "fetch") as remote:
+            self.assertTrue(idx.details(user, first, True)["history"])
+            self.assertFalse(idx.details(user, "tt0903747:1:2", True)["history"])
+            remote.assert_not_called()
