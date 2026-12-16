@@ -216,9 +216,17 @@ def resolve_hard(vid, q=""):
         return hit
     return None
 
+# Each yt-dlp lookup starts its own JS solver (deno, 200-300 MB). The service has 1 GiB,
+# so never run more than two at once; bursts of them got it OOM-killed mid-mix.
+_yt_slots = threading.BoundedSemaphore(2)
+
 def _resolve(vid, opts=YDL_STREAM):
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
+    with _yt_slots:
+        hit = _url_cache.get(vid)
+        if opts is YDL_STREAM and hit and hit[0] > time.time():
+            return hit
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
     # Some YouTube clients hand out links that only start working at "available_at"
     # (yt-dlp's own downloader sleeps for this too).
     wait = (info.get("available_at") or 0) - time.time()
@@ -233,17 +241,27 @@ def _resolve(vid, opts=YDL_STREAM):
     _url_cache[vid] = hit
     return hit
 
+# Warm-ups run one at a time (so a real tap always finds a free lookup slot),
+# and at most 4 wait; extra ones are dropped rather than piling up.
 _resolving = set()
+_prepare_slot = threading.Lock()
 def _safe_resolve(vid):
-    if vid in _resolving:
-        return
-    _resolving.add(vid)
     try:
-        resolve(vid)
+        with _prepare_slot:
+            if not (_url_cache.get(vid) and _url_cache[vid][0] > time.time()):
+                resolve(vid)
     except Exception as e:
         log("prepare failed", vid, e)
     finally:
-        _resolving.discard(vid)
+        with _lock:
+            _resolving.discard(vid)
+
+def prepare(vid):
+    with _lock:
+        if vid in _resolving or vid in _inflight or len(_resolving) >= 4:
+            return
+        _resolving.add(vid)
+    threading.Thread(target=_safe_resolve, args=(vid,), daemon=True).start()
 
 # ---------- auto mix analysis ----------
 import mixer
@@ -412,7 +430,7 @@ def refresh_jellyfin(token):
     except Exception:
         pass  # non-admins can't trigger a scan; Jellyfin's own scan picks it up later
 
-_add_slots = threading.Semaphore(2)  # a whole imported playlist queues up here, two at a time
+_add_slots = threading.Semaphore(1)  # a whole imported playlist queues up here, one at a time (memory)
 
 def run_add(job, token):
     with _add_slots:
@@ -930,8 +948,9 @@ class H(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/prepare/([\w-]{11})", path)
             if m:  # warm the stream link in the background so the tap plays fast
                 vid = m.group(1)
-                if vid not in _url_cache:
-                    threading.Thread(target=_safe_resolve, args=(vid,), daemon=True).start()
+                hit = _url_cache.get(vid)
+                if not (hit and hit[0] > time.time()):
+                    prepare(vid)
                 return self.send_json({"ok": True})
             m = re.fullmatch(r"/stream/([\w-]{11})", path)
             if m and method in ("GET", "HEAD"):
