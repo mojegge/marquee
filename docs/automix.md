@@ -85,3 +85,23 @@ unsuitable stems leave the original planner and timer fallback intact.
   at 180 Hz under B's intro, B at native tempo from its drop. Neighbouring keys
   (Em vs Fm) can rub while both beats play; a semitone shift of A's beat is an
   option.
+
+## How it chooses (17 Dec 2026, modelled on Apple Music's AutoMix)
+
+The owner's direction: "make it sound good"; stems, slowing, speeding up and loops are
+tools that guide the choice, not goals. Apple's AutoMix is the reference model:
+analyse tempo, key and structure, beat-match only when the songs are close, and fall
+back to a simple crossfade when they clash. (Album-in-order detection was considered
+and left out at his request.)
+
+- **Close tempos (within ~6%, half/double time counts):** the beat-matched blend
+  (`_long_blend` / `_extend`), with the beat-only stems, slow tempo easing and
+  phrase loops available as tools.
+- **Tempos clash (> `CLEAN_DEV` = 6%):** no stretching, looping or vocal removal.
+  `_clean_fade`: B starts from its intro up to 8 s before A's last word and rises
+  slowly (equal power), so B's first word lands just after A's last; the bass swaps at
+  A's last word; A then fades over 2+ bars with a rising high-pass. A's outro after its
+  last word is not waited out (this is the "trim the dead part" fallback), and nothing
+  is ever cut mid-lyric. Rendered by the `typ == "fade" and plan["fade"]` branch of
+  `render.render`.
+- Every gain change is a smooth curve over at least ~2 s; no hard cuts.
