@@ -19,7 +19,7 @@ SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
 VERSION = 5
-PLAN_VERSION = 11  # bump when plan() changes (keys the rendered previews)
+PLAN_VERSION = 12  # bump when plan() changes (keys the rendered previews)
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -435,6 +435,34 @@ def _extend(A, B, ratio, e, b0, hints, key_ok):
             "vocalsEndA": round(t0, 3), "bassSwap": round(t0 + off(aStartBar + X), 3)}
 
 
+CLEAN_DEV = 0.06   # beyond ~6% the tempo change or the beat clash is audible: use _clean_fade
+
+
+def _clean_fade(A, B, hints, barA, key_ok):
+    """A plays untouched until just after its last word (or a bar into its outro), then a short
+    equal-power crossfade into B from its first beat. Nothing is stretched, looped or cut."""
+    barsA, barsB = A["bars"], B["bars"]
+    dur = A["duration"]
+    vox = hints.get("aVoxEnd")
+    if vox is None:
+        vb = [i for i, b in enumerate(barsA) if b["v"] > 0.45]
+        vox = barsA[vb[-1]]["t"] + barA if vb else barsA[A["last"]]["t"] + barA
+    vox = min(float(vox), dur - 0.5)
+    over = min(4.0, max(2.5, 1.5 * barA))
+    # leave on A's first downbeat after the last word has rung out (so the outro doesn't drag)
+    t = next((b["t"] for b in barsA if b["t"] >= vox + 0.3), None)
+    if t is None:  # past the analysed bars: keep counting A's bar grid instead of waiting for the end
+        last = barsA[-1]["t"]
+        t = last + math.ceil(max(0.0, vox + 0.3 - last) / barA) * barA
+    aStart = max(vox + 0.15, min(t, dur - over - 0.2))
+    aEnd = min(dur, aStart + over)
+    bStart = barsB[B["first"]]["t"]
+    return {"type": "fade", "bpmA": A["bpm"], "bpmB": B["bpm"], "keyA": A.get("key"), "keyB": B.get("key"),
+            "keyOk": key_ok, "barA": round(barA, 4), "aStart": round(aStart, 3), "aEnd": round(aEnd, 3),
+            "bStart": round(bStart, 3), "rateB": 1, "glide": 0, "glideBars": 4, "slowA": None, "loop": None,
+            "vocalsEndA": round(vox, 3), "mix": None}
+
+
 def plan(A, B, hints=None):
     """Return a transition plan from analysed song A to analysed song B."""
     durA, durB = A["duration"], B["duration"]
@@ -473,6 +501,11 @@ def plan(A, B, hints=None):
         return sum(b["e"] for b in seg) / max(1, len(seg))
 
     beatmatch = dev <= 0.08
+    if dev > CLEAN_DEV:
+        # Owner (17 Dec): "if something can't be done cleanly just don't do it ... make it sound good".
+        # Tempos this far apart can't be matched without an obvious speed change or clashing beats, so
+        # no stretching, loops or vocal removal: A finishes its last word, then a short smooth crossfade.
+        return _clean_fade(A, B, hints or {}, barA, key_ok)
     if dev <= 0.35:
         long = _long_blend(A, B, ratio, dev, key_ok, hints)
         if long:
