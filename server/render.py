@@ -28,26 +28,90 @@ def segment(url, start, dur, headers=None):
     return x
 
 
-def stretch(x, rate):
-    """Change speed without changing pitch (like the browser's preservesPitch)."""
-    if abs(rate - 1) < 1e-3 or len(x) == 0:
+_RB = None
+
+
+def _rubberband():
+    """Rubber Band keeps music clean when sped up or slowed down; atempo (made for speech) is the fallback."""
+    global _RB
+    if _RB is None:
+        try:
+            _RB = " rubberband " in subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=20).stdout
+        except Exception:
+            _RB = False
+    return _RB
+
+
+STEP = 0.25  # seconds between tempo updates in a glide (small enough to be smooth)
+
+
+def _rates(dur, points):
+    ts = np.arange(0, max(dur, STEP), STEP)
+    rs = np.interp(ts, [p[0] for p in points], [p[1] for p in points])
+    return ts, rs
+
+
+def out_time(t_in, points):
+    """Where input second t_in lands in the output of tempo_path(points)."""
+    ts, rs = _rates(t_in + STEP, points)
+    k = int(t_in // STEP)
+    return float(np.sum(STEP / rs[:k]) + (t_in - k * STEP) / rs[min(k, len(rs) - 1)])
+
+
+def tempo_path(x, points):
+    """Change speed without changing pitch, following [(input seconds, rate), ...] (linear between,
+    held after). One continuous stretch, so there are no joins, clicks or warble from chunks."""
+    if len(x) == 0:
         return x
+    dur = len(x) / SR
+    ts, rs = _rates(dur, points)
+    if np.all(np.abs(rs - 1) < 1e-3):
+        return x
+    name = "rubberband" if _rubberband() else "atempo"
+    cmds, last = [], rs[0]
+    for t, r in zip(ts[1:], rs[1:]):
+        if abs(r - last) > 2e-4:
+            cmds.append(f"{t:.3f} {name}@t tempo {r:.5f}")
+            last = r
+    filt = f"rubberband@t=tempo={rs[0]:.5f}:channels=together" if name == "rubberband" else f"atempo@t={rs[0]:.5f}"
+    af = (f"asendcmd=c='{';'.join(cmds)}'," if cmds else "") + filt
     out = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",
-                          "-af", f"atempo={rate:.5f}", "-f", "f32le", "-"],
-                         input=x.astype(np.float32).tobytes(), capture_output=True, timeout=120)
-    if out.returncode != 0:
+                          "-af", af, "-f", "f32le", "-"],
+                         input=x.astype(np.float32).tobytes(), capture_output=True, timeout=300)
+    if out.returncode != 0 or not out.stdout:
         return x
     return np.frombuffer(out.stdout, dtype=np.float32).reshape(-1, 2).copy()
 
 
+def stretch(x, rate):
+    """Change speed without changing pitch (like the browser's preservesPitch)."""
+    if abs(rate - 1) < 1e-3:
+        return x
+    return tempo_path(x, [(0, rate)])
+
+
 def ramp_chunks(x, r0, r1, steps=None):
-    """Speed glide from r0 to r1 across x, in small constant-speed steps (about one every 1.5 s)."""
+    """Smooth speed glide from r0 to r1 across x."""
     if abs(r0 - 1) < 1e-3 and abs(r1 - 1) < 1e-3:
         return x
-    if steps is None:
-        steps = max(6, min(40, round(len(x) / SR / 1.5)))
-    parts = np.array_split(x, steps)
-    return np.vstack([stretch(p, r0 + (r1 - r0) * (k + 0.5) / steps) for k, p in enumerate(parts) if len(p)])
+    return tempo_path(x, [(0, r0), (len(x) / SR, r1)])
+
+
+def locate(y_tail, x, search_from):
+    """Sample index in x where y_tail (a short piece of x, maybe a few ms off) starts."""
+    a = y_tail[:, 0] + y_tail[:, 1]
+    best, bi = None, search_from
+    lo, hi = max(0, search_from - SR // 2), min(len(x) - len(a), search_from + SR // 2)
+    xm = x[:, 0] + x[:, 1]
+    for i in range(lo, hi, 16):
+        d = float(np.abs(xm[i:i + len(a)] - a).mean())
+        if best is None or d < best:
+            best, bi = d, i
+    for i in range(max(lo, bi - 16), min(hi, bi + 16)):
+        d = float(np.abs(xm[i:i + len(a)] - a).mean())
+        if d < best:
+            best, bi = d, i
+    return bi
 
 
 def _sos(kind, hz):
@@ -77,17 +141,19 @@ def place(out, x, at):
 
 
 def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POST, edges=True):
-    """A finishes, its beat carries on (looping if needed) while gliding to B's tempo, B drops in."""
+    """A finishes, its beat carries on (looping if needed) while gliding slowly to the meeting tempo,
+    B drops in there and glides back to its own speed. Each song is one continuous stretch."""
     ex, barA = plan["ext"], plan.get("barA", 2.0)
     r = ex.get("rate", 1.0)
     at = plan["aStart"]
     g_from = min(at, ex.get("gFrom", at))                # A's tempo glide starts here, well before the end
     pre = max(pre, at - g_from + 1.0)
+    PR = 1.0                                              # pre-roll fed to the stretcher and thrown away
     preA = segment(a_url, at - pre, g_from - (at - pre), a_headers)
-    lead = segment(a_url, g_from, at - g_from, a_headers)[:int(round((at - g_from) * SR))] if at > g_from else np.zeros((0, 2), np.float32)
     T0 = len(preA) / SR
     fadeA = (ex.get("fadeBars") or 2) * barA            # A-time of A's fade under B
     need = ex["bIn"] + fadeA + barA                       # A-time needed after the mix starts
+    lead = segment(a_url, g_from - PR, PR + at - g_from, a_headers)[:int(round((PR + at - g_from) * SR))]
     lp = plan.get("loop")
     if lp:
         own = segment(a_url, at, lp["at"], a_headers)[:int(lp["at"] * SR)]
@@ -96,10 +162,14 @@ def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, p
         src = np.vstack([own, np.tile(clip, (rest // max(1, len(clip)) + 2, 1))[:rest]])
     else:
         src = segment(a_url, at, need, a_headers)
-    cut_i = int(ex["bIn"] * SR)
-    A1 = ramp_chunks(np.vstack([lead, src[:cut_i]]), 1.0, r)  # the slow tempo glide
-    A2 = stretch(src[cut_i:], r)                           # at B's tempo while B comes in
-    T = len(A1) / SR
+    a_in = np.vstack([lead, src])
+    g_len = PR + (at - g_from) + ex["bIn"]                # input seconds until B comes in
+    pts = [(0, 1.0), (PR, 1.0), (g_len, r)]
+    Ay = tempo_path(a_in, pts)
+    Ay = Ay[int(round(PR * SR)):]                         # drop the pre-roll (played at normal speed)
+    T = out_time(g_len, pts) - PR                         # output seconds from g_from until B comes in
+    cut_i = int(round(T * SR))
+    A1, A2 = Ay[:cut_i], Ay[cut_i:]
     fl = fadeA / r
     n2 = len(A2)
     gA = env(n2, [(fl * j / 12, float(np.cos(j / 12 * np.pi / 2))) for j in range(13)] + [(max(n2 / SR, fl + 0.01), 0)])
@@ -107,15 +177,22 @@ def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, p
     A2 = A2 - _filt("low", 220, A2) * (1 - env(n2, [(0, 1), (0.2, cut), (max(n2 / SR, 0.21), cut)]))
     hpw = env(n2, [(0, 0), (fl, 1), (max(n2 / SR, fl + 0.01), 1)])
     A2 = (A2 * (1 - hpw) + _filt("high", 700, A2) * hpw) * gA
+    # B: starts at the meeting tempo and glides slowly back to its own speed, in one continuous stretch
     rateB = float(plan.get("rateB") or 1)
     glide = (plan.get("glideBars") or 8) * barA / r
-    b1 = segment(b_url, plan["bStart"], (fl) * rateB, b_headers)
-    b2 = segment(b_url, plan["bStart"] + fl * rateB, glide * (rateB + 1) / 2, b_headers)
-    b3_at = plan["bStart"] + fl * rateB + glide * (rateB + 1) / 2
-    b3 = segment(b_url, b3_at, post, b_headers)
-    B = np.vstack([stretch(b1, rateB), ramp_chunks(b2, rateB, 1.0), b3])
+    bpr = min(0.5, plan["bStart"])
+    b_in_len = bpr + fl * rateB + glide * (rateB + 1) / 2 + post
+    b_in = segment(b_url, plan["bStart"] - bpr, b_in_len, b_headers)
+    bpts = [(0, rateB), (bpr + fl * rateB, rateB), (bpr + fl * rateB + glide * (rateB + 1) / 2, 1.0)]
+    By = tempo_path(b_in, bpts)
+    B = By[int(round(out_time(bpr, bpts) * SR)):]
+    # find exactly which point of song B the clip ends on (the stretcher can be a few ms off)
+    tail = B[-SR // 2:]
+    guess = len(b_in) - len(tail)
+    bi = locate(tail, b_in, guess)
+    b_end = plan["bStart"] - bpr + (bi + len(tail)) / SR
     total = T0 + T + len(B) / SR
-    meta = {"aFrom": at - pre, "bAt": T0 + T, "bEnd": b3_at + len(b3) / SR}
+    meta = {"aFrom": at - pre, "bAt": T0 + T, "bEnd": b_end}
     out = np.zeros((int(total * SR) + SR, 2), np.float32)
     place(out, preA, 0)
     place(out, A1, T0)
@@ -175,14 +252,17 @@ def render(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POS
     rateB = 1.0 if typ == "echo" else float(plan.get("rateB") or 1)
     hold = overlap + (bar * 3 if typ == "echo" else 0)
     glide = (plan.get("glideBars") or 4) * plan.get("barA", 2.0)
-    b1 = segment(b_url, plan["bStart"], hold * rateB, b_headers)
-    b2 = segment(b_url, plan["bStart"] + hold * rateB, glide * (rateB + 1) / 2, b_headers)
-    b3_at = plan["bStart"] + hold * rateB + glide * (rateB + 1) / 2
-    b3 = segment(b_url, b3_at, post, b_headers)
-    B = np.vstack([stretch(b1, rateB), ramp_chunks(b2, rateB, 1.0), b3])
+    g_in = glide * (rateB + 1) / 2
+    b_in = segment(b_url, plan["bStart"], hold * rateB + g_in + post, b_headers)
+    if abs(rateB - 1) < 1e-3:
+        B, b_end = b_in, plan["bStart"] + len(b_in) / SR
+    else:  # one continuous stretch: plan speed through the overlap, then a smooth glide back to normal
+        B = tempo_path(b_in, [(0, rateB), (hold * rateB, rateB), (hold * rateB + g_in, 1.0)])
+        tail = B[-SR // 2:]
+        b_end = plan["bStart"] + (locate(tail, b_in, len(b_in) - len(tail)) + len(tail)) / SR
 
     total = T0 + len(B) / SR
-    meta = {"aFrom": at - pre, "bAt": T0, "bEnd": b3_at + len(b3) / SR}
+    meta = {"aFrom": at - pre, "bAt": T0, "bEnd": b_end}
     out = np.zeros((int(total * SR) + SR, 2), np.float32)
     out[:len(preA)] += preA
 
