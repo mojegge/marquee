@@ -298,20 +298,42 @@ def lyric_hints(qs):
             pass
     return h
 
+def stem_plan(a, tok, plan, analysis):
+    from pathlib import Path
+    root = Path(MUSIC_DIR)
+    if not plan.get("mix") or not re.fullmatch(r"[0-9a-fA-F]{32}", a) or not (root / ".marquee-stems").is_dir():
+        return plan, None, ""
+    try:
+        import stems
+        req = urllib.request.Request(f"{JF}/Items?ids={a}&fields=Path", headers={
+            "Authorization": f'MediaBrowser Client="Marquee", Device="music-service", DeviceId="marquee-music", Version="1.0", Token="{tok}"'})
+        with urllib.request.urlopen(req, timeout=2) as response:
+            source = Path(json.load(response)["Items"][0]["Path"])
+        index = max(i for i, name in enumerate(source.parts) if name.lower() == "music" and (root.joinpath(*source.parts[i+1:])).is_file())
+        relative = Path(*source.parts[index+1:])
+        if ".." in relative.parts:
+            return plan, None, ""
+        path = stems.location(root, relative)
+        variant, stem = stems.prepare(plan, analysis, path)
+        return variant, stem, ("_stem_" + path.stem[:16]) if stem else ""
+    except Exception:
+        return plan, None, ""
+
+
 def mix_demo(a, b, tok, hints=None):
     """Render the planned A -> B transition to an mp3 (cached). Returns (path, plan)."""
     import render
     A, B = analyze_src(a, tok), analyze_src(b, tok)
-    plan = mixer.plan(A, B, hints)
+    plan, stem, suffix = stem_plan(a, tok, mixer.plan(A, B, hints), A)
     os.makedirs(DEMO_DIR, exist_ok=True)
     hk = "_".join(f"{v:.1f}" for v in (hints or {}).values())
-    key = re.sub(r"[^\w-]", "_", f"{a}__{b}__v{mixer.VERSION}.{mixer.PLAN_VERSION}__{hk}")
+    key = re.sub(r"[^\w-]", "_", f"{a}__{b}__v{mixer.VERSION}.{mixer.PLAN_VERSION}__{hk}{suffix}")
     path = os.path.join(DEMO_DIR, key + ".mp3")
     if not os.path.exists(path):
         au, ah = src_url(a, tok)
         bu, bh = src_url(b, tok)
         with _analysis_slots:
-            x, *_ = render.render(plan, au, bu, ah, bh)
+            x, *_ = render.render(plan, au, bu, ah, bh, stem=stem)
             render.to_mp3(x, path + ".tmp.mp3")
             del x
         os.replace(path + ".tmp.mp3", path)
@@ -329,17 +351,17 @@ def mix_live(a, b, tok, hints=None):
     Returns (path, meta). It starts on unchanged A audio and ends on unchanged B audio."""
     import render
     A, B = analyze_src(a, tok), analyze_src(b, tok)
-    plan = mixer.plan(A, B, hints)
+    plan, stem, suffix = stem_plan(a, tok, mixer.plan(A, B, hints), A)
     os.makedirs(DEMO_DIR, exist_ok=True)
     hk = "_".join(f"{v:.1f}" for v in (hints or {}).values())
-    key = re.sub(r"[^\w-]", "_", f"live__{a}__{b}__v{mixer.VERSION}.{mixer.PLAN_VERSION}__{hk}")
+    key = re.sub(r"[^\w-]", "_", f"live__{a}__{b}__v{mixer.VERSION}.{mixer.PLAN_VERSION}__{hk}{suffix}")
     path = os.path.join(DEMO_DIR, key + ".flac")
     mpath = path + ".json"
     if not (os.path.exists(path) and os.path.exists(mpath)):
         au, ah = src_url(a, tok)
         bu, bh = src_url(b, tok)
         with _analysis_slots:
-            x, _, meta = render.render(plan, au, bu, ah, bh, pre=LIVE_PRE, post=LIVE_POST, edges=False)
+            x, _, meta = render.render(plan, au, bu, ah, bh, pre=LIVE_PRE, post=LIVE_POST, edges=False, stem=stem)
             meta["dur"] = len(x) / render.SR
             meta["type"] = "extend" if plan.get("ext") else plan.get("type", "")
             render.to_flac(x, path + ".tmp")

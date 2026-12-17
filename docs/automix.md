@@ -53,17 +53,23 @@ with rubberband):
 
 It prints the plan and writes the rendered transition.
 
-## Next: stem separation (planned, not built)
-Goal: when A sings right to the end, split A's last ~30 s into vocals +
-instrumental, so A's beat can carry on (and be looped) without its vocals under
-B. Plan:
-- Separate only the last ~30 s of the outgoing song, once, cached
-  (`/app/data/stems/<id>.flac`). Done in the background while the song plays,
-  when the mix clip is built.
-- Model: a light MDX-Net instrumental model (ONNX) via `audio-separator`, or
-  Demucs on a GPU machine. The NAS is CPU-only with ~1 GiB for the music
-  service, so memory is the constraint; run one at a time (share
-  `_analysis_slots`). A GPU benchmark on the owner's PC is in progress.
-- Mixer: after A's last word, crossfade A from the full mix to its instrumental;
-  loops come from the instrumental; allow longer blends when a stem exists.
-- Fallback: no stem (failure or >90 s) = today's behaviour.
+## Cached instrumental endings
+
+Run Start Marquee AutoMix.cmd from the Windows share containing music/ and
+MarqueeFirst.zip. It installs into LocalAppData and resumes at sign-in.
+Remove MarqueeFirst.lnk from shell:startup and close the worker to stop.
+
+To rebuild, put tools/first/worker.py and server/stems.py beside python.exe
+in an embedded Python 3.12 x64 runtime with numpy 2.2.6, onnxruntime-directml
+1.22.0 and imageio-ffmpeg 0.6.0 installed. Zip the contents and replace
+__SHA__ in tools/first/Install.cmd with its SHA-256.
+
+The GPU worker downloads a checksum-pinned MDX instrumental model, processes
+one track at a time and checks again every 15 minutes. The cache under
+music/.marquee-stems is ignored by Jellyfin. Each result uses 5.3 MB of
+stereo PCM. Vocals are the residual and need no separate file.
+
+For rendered blends with a vocal handoff in the last 30 seconds, AutoMix
+fades into the instrumental and repeats a complete phrase when needed.
+Preview and live caches distinguish stem variants. Missing, invalid or
+unsuitable stems leave the original planner and timer fallback intact.

@@ -117,19 +117,35 @@ def locate(y_tail, x, search_from):
 XF = 0.012  # seconds of crossfade at every loop seam
 
 
-def extend_with_loop(a_url, at, own_len, start, length, total, headers=None):
+def extend_with_loop(a_url, at, own_len, start, length, total, headers=None, stem=None):
     """Song A from `at` for own_len seconds, then the piece [start, start+length) repeated until
     `total` seconds, every seam a short crossfade into the music that really follows, so no clicks."""
     xf = int(XF * SR)
     own_n = int(round(own_len * SR))
     n = int(round(total * SR))
-    own = segment(a_url, at, own_len + XF * 2, headers)
-    seg = segment(a_url, start, length + XF * 2, headers)
+    if stem is None:
+        own = segment(a_url, at, own_len + XF * 2, headers)
+        seg = segment(a_url, start, length + XF * 2, headers)
+    else:
+        origin, instrumental, swap = stem
+        cut = round((swap - at) * SR)
+        own = np.zeros((own_n + xf, 2), np.float32)
+        i = round((swap - origin) * SR)
+        part = instrumental[i:i + len(own) - cut]
+        own[cut:cut + len(part)] = part
+        # Keep the original through the last word, then remove vocals over 80 ms.
+        fade = min(round(.08 * SR), len(own) - cut)
+        full = segment(a_url, at, (cut + fade) / SR, headers)[:cut + fade]
+        alpha = np.clip((np.arange(len(full)) - cut) / max(1, fade), 0, 1)[:, None]
+        own[:len(full)] = full * (1 - alpha) + own[:len(full)] * alpha
+        j = round((start - origin) * SR)
+        seg = instrumental[j:j + round(length * SR) + xf]
+
     L = max(xf * 2, int(round(length * SR)))
     out = np.zeros((n + len(seg) + len(own), 2), np.float32)
     up = np.linspace(0, 1, xf, dtype=np.float32)[:, None]
     o = own.copy()
-    if len(o) > own_n + xf:
+    if len(o) >= own_n + xf:
         o[own_n:own_n + xf] *= up[::-1]
         o = o[:own_n + xf]
     out[:len(o)] += o
@@ -170,7 +186,7 @@ def place(out, x, at):
     out[i:i + m] += x[:m]
 
 
-def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POST, edges=True):
+def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POST, edges=True, stem=None):
     """A finishes, its beat carries on (looping if needed) while gliding slowly to the meeting tempo,
     B drops in there and glides back to its own speed. Each song is one continuous stretch."""
     ex, barA = plan["ext"], plan.get("barA", 2.0)
@@ -186,7 +202,7 @@ def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, p
     lead = segment(a_url, g_from - PR, PR + at - g_from, a_headers)[:int(round((PR + at - g_from) * SR))]
     lp = plan.get("loop")
     if lp:
-        src = extend_with_loop(a_url, at, lp["at"], lp["start"], lp["len"], max(need, lp["at"] + 0.1), a_headers)
+        src = extend_with_loop(a_url, at, lp["at"], lp["start"], lp["len"], max(need, lp["at"] + 0.1), a_headers, stem)
     else:
         src = segment(a_url, at, need, a_headers)
     a_in = np.vstack([lead, src])
@@ -242,11 +258,11 @@ def _finish(out, edges):
     return out
 
 
-def render(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POST, edges=True):
+def render(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POST, edges=True, stem=None):
     """Returns (audio, T0, meta). meta: aFrom = song A position where the audio starts (unchanged A),
     bAt = seconds into the audio where B comes in, bEnd = song B position where the audio ends (unchanged B)."""
     if plan.get("ext"):
-        return render_extend(plan, a_url, b_url, a_headers, b_headers, pre, post, edges)
+        return render_extend(plan, a_url, b_url, a_headers, b_headers, pre, post, edges, stem)
     typ = plan["type"]
     at = plan["bAt"] if typ == "echo" else plan["aStart"]  # A's position when the transition starts
 
@@ -301,7 +317,7 @@ def render(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POS
         lp = plan["loop"]
         at_real = lp["at"] / rateA
         At = stretch(extend_with_loop(a_url, at, lp["at"], lp["start"], lp["len"],
-                                      max(tail_len * rateA, lp["at"] + 0.1), a_headers), rateA)
+                                      max(tail_len * rateA, lp["at"] + 0.1), a_headers, stem), rateA)
     elif typ == "loop" and plan.get("loop"):
         lp = plan["loop"]
         At = stretch(extend_with_loop(a_url, lp["start"], 0, lp["start"], lp["len"], tail_len * rateA, a_headers), rateA)
