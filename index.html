@@ -2567,7 +2567,7 @@ function djFetchPlan(){
  const key=djKey(a,b);
  if(djPlan&&djPlan.key===key)return;
  const job={key,plan:null};djPlan=job;
- mixQuery(a,b).then(q=>djPlan===job&&mapi('/mixplan?'+q)).then(r=>{if(r&&djPlan===job)job.plan=r.plan}).catch(()=>{if(djPlan===job)job.failed=true});
+ mixQuery(a,b).then(q=>{if(djPlan!==job)return;if(!S.get('mixLiveOff'))djFetchLive(job,q);return mapi('/mixplan?'+q)}).then(r=>{if(r&&djPlan===job)job.plan=r.plan}).catch(()=>{if(djPlan===job)job.failed=true});
 }
 // When the songs have synced lyrics, tell the planner exactly when A's singing ends and B's starts
 const voxCache=new Map();
@@ -2635,10 +2635,130 @@ async function previewMix(){
  }catch(e){toast('Could not make the preview')}
  finally{if(btn){btn.disabled=false;btn.textContent='Hear next mix'}}
 }
+// ---- Pre-built mix: the NAS renders the whole transition as one gapless clip (the same audio as
+// "Hear next mix"). The phone only has to start it on the audio clock at the right sample, so there
+// are no timers juggling two players mid-mix. It begins on untouched song A audio and ends on untouched
+// song B audio; B's own player takes over during that last stretch.
+function djFetchLive(job,q){
+ if(!ctx||job.live)return;
+ job.live=fetch(`${MUSIC_API}/mixlive?${q}`,{headers:{'X-Emby-Token':auth.token}}).then(async r=>{
+  if(!r.ok)throw new Error('mixlive '+r.status);
+  const meta=JSON.parse(r.headers.get('X-Mix')||'null');
+  if(!meta||!(meta.dur>0))throw new Error('no meta');
+  const buf=await ctx.decodeAudioData(await r.arrayBuffer());
+  if(djPlan===job)job.liveReady={buf,meta};
+ }).catch(e=>{console.warn('Auto Mix clip',e)});
+}
+const LIVE_LAT=()=>+S.get('mixLat',0)||0; // seconds; nudges the clip if a device's player runs ahead/behind
+function djLive(){
+ const L=djPlan.liveReady,m=L.meta,A=audio,t=A.currentTime,index=mixIndex(),track=Q.list[index];
+ let job=djJob;
+ if(!job||job.key!==djPlan.key){
+  if(t<m.aFrom-40)return;
+  if(job)djAbort();
+  const deck=decks.find(d=>d!==A);
+  deck.crossOrigin='anonymous';
+  const source=+S.get('mq','0')?1:0;
+  job=djJob={key:djPlan.key,deck,index,track,source,plan:djPlan.plan,live:L,tail:A};
+  deck.src=playbackUrl(track,source);deck.preload='auto';deck.load();
+  deck.addEventListener('loadedmetadata',()=>{try{deck.currentTime=Math.max(0,m.bEnd-9)}catch{}},{once:true});
+ }
+ if(job.started)return;
+ if(t>m.aFrom-.2&&!job.src){djPlan.liveReady=null;djAbort();return} // too late for the clip: live mix instead
+ if(m.aFrom-t>12)return;
+ if(!job.timer)job.timer=setInterval(()=>djLiveTick(job),100);
+}
+function djLiveSchedule(job){
+ const A=job.tail,fa=fxChain(A);if(!fa)return false;
+ const T=ctx.currentTime+(job.live.meta.aFrom-A.currentTime)/(A.playbackRate||1)+LIVE_LAT();
+ if(job.src&&Math.abs(job.T-T)<.008)return true;
+ if(job.src&&job.T-ctx.currentTime<.35)return true; // locked in
+ try{job.src?.stop()}catch{}
+ if(!job.g){job.g=ctx.createGain();job.g.connect(ctx.destination)}
+ const s=ctx.createBufferSource();s.buffer=job.live.buf;s.connect(job.g);
+ const now=ctx.currentTime;
+ job.g.gain.cancelScheduledValues(now);job.g.gain.setValueAtTime(0,now);job.g.gain.setValueAtTime(0,T);job.g.gain.linearRampToValueAtTime(1,T+.025);
+ const ga=fa.gain.gain;ga.cancelScheduledValues(now);ga.setValueAtTime(1,now);ga.setValueAtTime(1,T);ga.linearRampToValueAtTime(0,T+.025);
+ s.start(T);s.onended=()=>{if(djJob===job&&job.started&&!job.done)djLiveFinish(job)};
+ job.src=s;job.T=T;job.Tend=T+job.live.meta.dur;
+ return true;
+}
+function djLiveUnschedule(job){
+ try{job.src?.stop()}catch{}job.src=null;
+ if(job.g)job.g.gain.cancelScheduledValues(0),job.g.gain.setValueAtTime(0,ctx.currentTime);
+ resetFx(job.tail);
+}
+function djLiveTick(job){
+ if(djJob!==job){clearInterval(job.timer);return}
+ const A=job.tail,B=job.deck,m=job.live.meta,now=ctx.currentTime;
+ if(!job.started){
+  if(audio!==A||A.paused||A.seeking||wireless()||Q.list[mixIndex()]!==job.track){if(job.src)djLiveUnschedule(job);if(audio!==A||Q.list[mixIndex()]!==job.track)djAbort();return}
+  if(A.playbackRate!==1)A.playbackRate=1;
+  if(!djLiveSchedule(job))return;
+  if(now>=job.T){job.started=true;job.extending=true;job.undo=keep=>djLiveUndo(job,keep)}
+  return;
+ }
+ // B takes over the tag; the song name changes when B comes in
+ if(!job.named&&now>=job.T+m.bAt){job.named=true;report(true);Q.i=job.index;sourceIndex=job.source;announceTrack(job.track);updateLockScreen()}
+ const want=()=>m.bEnd-(job.Tend-ctx.currentTime);
+ if(!job.bStarted&&now>=job.Tend-8){
+  job.bStarted=true;const fb=fxChain(B);
+  if(fb){resetFx(B);fb.gain.gain.setValueAtTime(0,now)}
+  B.preservesPitch=true;B.playbackRate=1;
+  try{B.currentTime=Math.max(0,want()+.15)}catch{}
+  B.play().then(()=>{job.bPlaying=true}).catch(()=>{job.bFailed=true});
+  return;
+ }
+ if(job.bPlaying&&!job.locked){
+  // pull B's player onto the clip: seek when far off, then tiny speed nudges
+  const err=B.currentTime-want();
+  if(Math.abs(err)>.2){try{B.currentTime=want()+.05}catch{}B.playbackRate=1;return}
+  B.playbackRate=1-Math.max(-.04,Math.min(.04,err*.9));
+  if(now>=job.Tend-1.6&&Math.abs(err)<.025){
+   job.locked=true;B.playbackRate=1;
+   const X=now+.2,fb=fxChain(B);
+   job.g.gain.cancelScheduledValues(now);job.g.gain.setValueAtTime(1,X);job.g.gain.linearRampToValueAtTime(0,X+.04);
+   fb.gain.gain.cancelScheduledValues(now);fb.gain.gain.setValueAtTime(0,X);fb.gain.gain.linearRampToValueAtTime(1,X+.04);
+   job.xAt=X;
+  }else if(now>=job.Tend-.6){job.locked=true;const X=now+.15,fb=fxChain(B);B.playbackRate=1;
+   job.g.gain.cancelScheduledValues(now);job.g.gain.setValueAtTime(1,X);job.g.gain.linearRampToValueAtTime(0,X+.12);
+   fb.gain.gain.cancelScheduledValues(now);fb.gain.gain.setValueAtTime(0,X);fb.gain.gain.linearRampToValueAtTime(1,X+.12);job.xAt=X}
+ }
+ if(job.locked&&now>=job.xAt+.2)djLiveFinish(job);
+}
+function djLiveFinish(job){
+ if(job.done)return;job.done=true;clearInterval(job.timer);
+ const A=job.tail,B=job.deck;
+ if(!job.named){report(true);Q.i=job.index;sourceIndex=job.source}
+ if(!job.locked){ // the clip ran out before B's player was ready (e.g. phone locked): start B where the clip ended
+  const fb=fxChain(B);if(fb)resetFx(B);B.playbackRate=1;
+  try{B.currentTime=job.live.meta.bEnd}catch{}
+  if(B.paused)B.play().catch(()=>{});
+ }
+ try{job.src?.stop()}catch{}
+ djJob=null;djPlan=null;mix=null;
+ audio=B;playAttempt++;
+ A.pause();A.removeAttribute('src');A.load();resetFx(A);
+ if(job.g)job.g.disconnect();
+ if(!job.named)announceTrack(job.track);else{renderMini();renderNP();djFetchPlan()}
+ updateLockScreen();
+}
+function djLiveUndo(job,keep){
+ clearInterval(job.timer);job.done=true;
+ try{job.src?.stop()}catch{}if(job.g)job.g.disconnect();
+ const A=job.tail,B=job.deck,m=job.live.meta;
+ if(!job.named){resetFx(A);if(B!==audio){B.pause();B.removeAttribute('src');B.load()}return}
+ // already on song B: leave it paused at about the same spot
+ const pos=Math.max(0,m.bEnd-(job.Tend-ctx.currentTime));
+ A.pause();A.removeAttribute('src');A.load();resetFx(A);
+ audio=B;resetFx(B);B.pause();B.playbackRate=1;try{B.currentTime=pos}catch{}
+ playAttempt++;renderMini();renderNP();
+}
 function djCheck(){
  const plan=djPlan.plan,index=mixIndex(),track=Q.list[index];
  if(fade||audio.paused||audio.seeking||audio.ended||!track||wireless())return;
  if(needsGain&&(!ctx||ctx.state!=='running'))return;
+ if(djPlan.liveReady&&ctx&&ctx.state==='running'){djLive();return}
  const A=audio,t=A.currentTime;
  // "Beat slows": ease the outgoing song's tempo toward the next one before the mix
  if(plan.slowA&&t>=plan.slowA.from&&t<plan.slowA.to+.5){
@@ -2677,6 +2797,7 @@ function djCheck(){
 function djAbort(){
  if(!djJob)return;
  if(djJob.extending){const j=djJob;djJob=null;j.undo(true);return}
+ if(djJob.live){const j=djJob;djJob=null;clearInterval(j.timer);if(j.src)djLiveUnschedule(j);const d=j.deck;if(d!==audio){d.pause();d.removeAttribute('src');d.load()}return}
  clearTimeout(djJob.timer);
  if(!djJob.started){const d=djJob.deck;if(d!==audio){d.pause();d.removeAttribute('src');d.load()}}
  djJob=null;
@@ -2871,6 +2992,7 @@ function djExtend(job,fa,fb){
  },Math.max(0,T*1000-40));
 }
 function checkMix(){
+ if(djJob?.live&&(djJob.started||djJob.src))return;
  if(fade||!mixSeconds||audio.paused||audio.seeking||audio.ended)return;
  if(autoMix){
   djFetchPlan();
@@ -3132,7 +3254,9 @@ function playAudio(){
   else if(!audio.error)toast('Playback failed. Tap Play to retry.');
  });
 }
+function audioPaused(){return audio.paused&&!(djJob?.live&&djJob.started&&!djJob.done)}
 function toggleAudio(){
+ if(djJob?.live&&djJob.started&&!djJob.done){djAbort();if(!audio.paused)audio.pause();renderMini();renderNP();return}
  if(!audio.paused){audio.pause();return}
  if(!audio.getAttribute('src')&&Q.list[Q.i]){startTrack();return}
  if(audio.error||doubledStreamLength()&&audio.currentTime>=aDur())startTrack();else playAudio();
@@ -3166,7 +3290,7 @@ if('mediaSession' in navigator){
 function renderMini(){
  const w=$('#miniwrap');if(!w)return;const t=Q.list[Q.i];
  if(!t){rcMini(w);return}
- w.innerHTML=`<div id="mini"><div class="art" style="background-image:url('${img(t,'Primary',150)}')"></div><div class="info"><div class="tt">${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div></div><div class="ctl"><button id="m-cast" aria-label="Your devices" hidden>${ic('cast')}</button>${routeButton('m-air')}<button class="hidem" id="m-prev">${ic('prev')}</button><button class="pp" id="m-pp">${ic(audio.paused?'play':'pause')}</button><button id="m-next">${ic('next')}</button></div><div class="pb"><i></i></div></div>`;
+ w.innerHTML=`<div id="mini"><div class="art" style="background-image:url('${img(t,'Primary',150)}')"></div><div class="info"><div class="tt">${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div></div><div class="ctl"><button id="m-cast" aria-label="Your devices" hidden>${ic('cast')}</button>${routeButton('m-air')}<button class="hidem" id="m-prev">${ic('prev')}</button><button class="pp" id="m-pp">${ic(audioPaused()?'play':'pause')}</button><button id="m-next">${ic('next')}</button></div><div class="pb"><i></i></div></div>`;
  refreshAudioOutput();rcRefresh();$('#m-cast').onclick=rcPick;
  $('#m-pp').onclick=toggleAudio;$('#m-next').onclick=()=>next();$('#m-prev').onclick=prev;
  $('#mini .info').onclick=$('#mini .art').onclick=()=>openNP();
@@ -3275,14 +3399,14 @@ window.addEventListener('offline',()=>{if(savedSongs.size&&!npOpen&&!vpOpen&&$('
 function renderNP(){
  if(!npOpen)return;const t=Q.list[Q.i];if(!t)return;
  let el=$('#np');if(!el){el=document.createElement('div');el.id='np';document.body.appendChild(el)}
- el.classList.toggle('paused',audio.paused);
+ el.classList.toggle('paused',audioPaused());
  const fav=t.UserData?.IsFavorite;
  el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-lyrics" aria-pressed="${npLyrics}">Lyrics</button><button id="np-device" aria-label="Device download options" style="min-width:36px;height:40px">${savedSongs.has(t.Id)?ic('check','width=19 height=19'): "•••"}</button><button id="np-cast" aria-label="Your devices" hidden>${ic('cast','width=24 height=24')}</button><button id="np-q" aria-label="Queue">${ic('list','width=24 height=24')}</button></div>
  ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">${autoMix?'Auto Mix':mixSeconds?'Fade '+mixSeconds+'s':'Mix off'}</button>${autoMix&&MUSIC_API&&Q.list[mixIndex()]?'<button id="mixPreview">Hear next mix</button>':''}<button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
  <div style="width:100%;display:flex;align-items:center;gap:10px"><div class="tt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.Name)}</div>${routeButton('np-air')}${t.yt?`<button id="np-add" class="btn" style="padding:7px 12px;font-size:13px">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=24 height=24'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
  <div class="ta" id="np-artist">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div>
  <input type="range" id="np-seek" ${aDur()?'':'disabled'} min="0" max="100" step="0.1" value="${audioProgress()}"><div class="times"><span id="np-cur">${audioElapsed()}</span><span id="np-dur">${audioTotal()}</span></div>
- <div class="ctl"><button class="sm ${Q.shuffle?'on':''}" id="np-sh">${ic('shuffle')}</button><button id="np-prev">${ic('prev')}</button><button class="pp" id="np-pp">${ic(audio.paused?'play':'pause')}</button><button id="np-next">${ic('next')}</button><button class="sm ${Q.repeat!=='off'?'on':''}" id="np-rep">${ic('repeat')}${Q.repeat==='one'?'<sup style="font-size:10px;color:var(--acc)">1</sup>':''}</button></div></div>`;
+ <div class="ctl"><button class="sm ${Q.shuffle?'on':''}" id="np-sh">${ic('shuffle')}</button><button id="np-prev">${ic('prev')}</button><button class="pp" id="np-pp">${ic(audioPaused()?'play':'pause')}</button><button id="np-next">${ic('next')}</button><button class="sm ${Q.repeat!=='off'?'on':''}" id="np-rep">${ic('repeat')}${Q.repeat==='one'?'<sup style="font-size:10px;color:var(--acc)">1</sup>':''}</button></div></div>`;
  $('#np-x').onclick=()=>history.back();
  $('#np-lyrics').onclick=()=>{npQueue=false;if(!npLyrics)lyricTrack=null;npLyrics=!npLyrics;renderNP()};
  if(npLyrics)showLyrics(t);

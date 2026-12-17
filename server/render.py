@@ -74,12 +74,12 @@ def place(out, x, at):
     out[i:i + m] += x[:m]
 
 
-def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None):
+def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POST, edges=True):
     """A finishes, its beat carries on (looping if needed) while gliding to B's tempo, B drops in."""
     ex, barA = plan["ext"], plan.get("barA", 2.0)
     r = ex.get("rate", 1.0)
     at = plan["aStart"]
-    preA = segment(a_url, at - PRE, PRE, a_headers)
+    preA = segment(a_url, at - pre, pre, a_headers)
     T0 = len(preA) / SR
     fadeA = (ex.get("fadeBars") or 2) * barA            # A-time of A's fade under B
     need = ex["bIn"] + fadeA + barA                       # A-time needed after the mix starts
@@ -106,9 +106,11 @@ def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None):
     glide = (plan.get("glideBars") or 8) * barA / r
     b1 = segment(b_url, plan["bStart"], (fl) * rateB, b_headers)
     b2 = segment(b_url, plan["bStart"] + fl * rateB, glide * (rateB + 1) / 2, b_headers)
-    b3 = segment(b_url, plan["bStart"] + fl * rateB + glide * (rateB + 1) / 2, POST, b_headers)
+    b3_at = plan["bStart"] + fl * rateB + glide * (rateB + 1) / 2
+    b3 = segment(b_url, b3_at, post, b_headers)
     B = np.vstack([stretch(b1, rateB), ramp_chunks(b2, rateB, 1.0), b3])
     total = T0 + T + len(B) / SR
+    meta = {"aFrom": at - pre, "bAt": T0 + T, "bEnd": b3_at + len(b3) / SR}
     out = np.zeros((int(total * SR) + SR, 2), np.float32)
     place(out, preA, 0)
     place(out, A1, T0)
@@ -116,32 +118,44 @@ def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None):
     nb = len(B)
     place(out, B * env(nb, [(0, 0), (0.08, 1), (max(nb / SR, 0.09), 1)]), T0 + T)
     out = out[:int(total * SR)]
-    out *= env(len(out), [(0, 0), (0.4, 1), (len(out) / SR - 1.0, 1), (len(out) / SR, 0)])
+    return _finish(out, edges), T0, meta
+
+
+def _finish(out, edges):
+    if edges:  # gentle fade in/out at the edges of a preview
+        out *= env(len(out), [(0, 0), (0.4, 1), (len(out) / SR - 1.0, 1), (len(out) / SR, 0)])
     peak = float(np.abs(out).max() or 1)
     if peak > 0.98:
-        out *= 0.98 / peak
-    return out, T0
+        if edges:
+            out *= 0.98 / peak
+        else:  # live clip: it joins the real songs at both ends, so only tame the peaks
+            np.clip(out, -0.98, 0.98, out=out)
+    return out
 
 
-def render(plan, a_url, b_url, a_headers=None, b_headers=None):
+def render(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POST, edges=True):
+    """Returns (audio, T0, meta). meta: aFrom = song A position where the audio starts (unchanged A),
+    bAt = seconds into the audio where B comes in, bEnd = song B position where the audio ends (unchanged B)."""
     if plan.get("ext"):
-        return render_extend(plan, a_url, b_url, a_headers, b_headers)
+        return render_extend(plan, a_url, b_url, a_headers, b_headers, pre, post, edges)
     typ = plan["type"]
     at = plan["bAt"] if typ == "echo" else plan["aStart"]  # A's position when the transition starts
 
     # ---- song A up to the transition (with the "beat slows" ease)
     slow = plan.get("slowA") if typ != "echo" else None
+    if slow and slow["to"] > slow["from"]:
+        pre = max(pre, at - slow["from"] + 1.0)  # start before the ease, at normal speed
     rateA = 1.0
     if slow and slow["to"] > slow["from"]:
-        f = max(at - PRE, slow["from"])
-        head = segment(a_url, at - PRE, f - (at - PRE), a_headers) if f > at - PRE else np.zeros((0, 2), np.float32)
+        f = max(at - pre, slow["from"])
+        head = segment(a_url, at - pre, f - (at - pre), a_headers) if f > at - pre else np.zeros((0, 2), np.float32)
         ease = segment(a_url, f, at - f, a_headers)
         frac0 = (f - slow["from"]) / (slow["to"] - slow["from"])
         r0 = 1 + (slow["rate"] - 1) * frac0
         preA = np.vstack([head, ramp_chunks(ease, r0, slow["rate"])])
         rateA = slow["rate"]
     else:
-        preA = segment(a_url, at - PRE, PRE, a_headers)
+        preA = segment(a_url, at - pre, pre, a_headers)
     T0 = len(preA) / SR
 
     bar = plan.get("barA", 2.0) / rateA
@@ -158,10 +172,12 @@ def render(plan, a_url, b_url, a_headers=None, b_headers=None):
     glide = (plan.get("glideBars") or 4) * plan.get("barA", 2.0)
     b1 = segment(b_url, plan["bStart"], hold * rateB, b_headers)
     b2 = segment(b_url, plan["bStart"] + hold * rateB, glide * (rateB + 1) / 2, b_headers)
-    b3 = segment(b_url, plan["bStart"] + hold * rateB + glide * (rateB + 1) / 2, POST, b_headers)
+    b3_at = plan["bStart"] + hold * rateB + glide * (rateB + 1) / 2
+    b3 = segment(b_url, b3_at, post, b_headers)
     B = np.vstack([stretch(b1, rateB), ramp_chunks(b2, rateB, 1.0), b3])
 
     total = T0 + len(B) / SR
+    meta = {"aFrom": at - pre, "bAt": T0, "bEnd": b3_at + len(b3) / SR}
     out = np.zeros((int(total * SR) + SR, 2), np.float32)
     out[:len(preA)] += preA
 
@@ -240,12 +256,16 @@ def render(plan, a_url, b_url, a_headers=None, b_headers=None):
         place(out, (B - lowB * (1 - shB)) * gB, T0)
 
     out = out[:int(total * SR)]
-    # gentle fade in/out at the edges, then keep peaks under 0 dB
-    out *= env(len(out), [(0, 0), (0.4, 1), (len(out) / SR - 1.0, 1), (len(out) / SR, 0)])
-    peak = float(np.abs(out).max() or 1)
-    if peak > 0.98:
-        out *= 0.98 / peak
-    return out, T0
+    return _finish(out, edges), T0, meta
+
+
+def to_flac(x, path):
+    """Lossless and gapless (no encoder delay), so the clip lines up with the songs to the sample."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",
+                          "-c:a", "flac", "-sample_fmt", "s16", "-compression_level", "5", "-f", "flac", path],
+                         input=x.astype(np.float32).tobytes(), capture_output=True, timeout=120)
+    if out.returncode != 0:
+        raise RuntimeError("encode failed: " + out.stderr.decode(errors="ignore")[-200:])
 
 
 def to_mp3(x, path):

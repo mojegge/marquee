@@ -311,7 +311,7 @@ def mix_demo(a, b, tok, hints=None):
         au, ah = src_url(a, tok)
         bu, bh = src_url(b, tok)
         with _analysis_slots:
-            x, _ = render.render(plan, au, bu, ah, bh)
+            x, *_ = render.render(plan, au, bu, ah, bh)
             render.to_mp3(x, path + ".tmp.mp3")
             del x
         os.replace(path + ".tmp.mp3", path)
@@ -321,6 +321,38 @@ def mix_demo(a, b, tok, hints=None):
             try: os.remove(f)
             except OSError: pass
     return path, plan
+
+LIVE_PRE, LIVE_POST = 6.0, 12.0
+
+def mix_live(a, b, tok, hints=None):
+    """The planned A -> B transition as one gapless clip the app plays in place of both songs.
+    Returns (path, meta). It starts on unchanged A audio and ends on unchanged B audio."""
+    import render
+    A, B = analyze_src(a, tok), analyze_src(b, tok)
+    plan = mixer.plan(A, B, hints)
+    os.makedirs(DEMO_DIR, exist_ok=True)
+    hk = "_".join(f"{v:.1f}" for v in (hints or {}).values())
+    key = re.sub(r"[^\w-]", "_", f"live__{a}__{b}__v{mixer.VERSION}.{mixer.PLAN_VERSION}__{hk}")
+    path = os.path.join(DEMO_DIR, key + ".flac")
+    mpath = path + ".json"
+    if not (os.path.exists(path) and os.path.exists(mpath)):
+        au, ah = src_url(a, tok)
+        bu, bh = src_url(b, tok)
+        with _analysis_slots:
+            x, _, meta = render.render(plan, au, bu, ah, bh, pre=LIVE_PRE, post=LIVE_POST, edges=False)
+            meta["dur"] = len(x) / render.SR
+            meta["type"] = "extend" if plan.get("ext") else plan.get("type", "")
+            render.to_flac(x, path + ".tmp")
+            del x
+        os.replace(path + ".tmp", path)
+        with open(mpath, "w") as f:
+            json.dump(meta, f)
+        files = sorted((os.path.join(DEMO_DIR, f) for f in os.listdir(DEMO_DIR)), key=os.path.getmtime)
+        for f in files[:-60]:
+            try: os.remove(f)
+            except OSError: pass
+    with open(mpath) as f:
+        return path, json.load(f)
 
 def summary(d):
     return {k: d.get(k) for k in ("bpm", "key", "duration", "beat", "took")}
@@ -851,7 +883,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Emby-Token, Range")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
+        self.send_header("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges, X-Mix")
 
     def token(self, qs):
         t = self.headers.get("X-Emby-Token") or (qs.get("api_key") or [""])[0]
@@ -937,6 +969,22 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Content-Disposition", 'inline; filename="marquee-mix.mp3"')
                 self.send_header("X-Mix-Type", plan.get("type", ""))
+                self.send_header("Cache-Control", "private, max-age=3600")
+                self.cors()
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if path == "/mixlive" and method == "GET":
+                a, b = (qs.get("from") or [""])[0], (qs.get("to") or [""])[0]
+                if not (re.fullmatch(r"(?:yt:)?[\w-]+", a) and re.fullmatch(r"(?:yt:)?[\w-]+", b)):
+                    return self.send_json({"error": "bad ids"}, 400)
+                f, meta = mix_live(a, b, tok, lyric_hints(qs))
+                with open(f, "rb") as fh:
+                    data = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/flac")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Mix", json.dumps(meta))
                 self.send_header("Cache-Control", "private, max-age=3600")
                 self.cors()
                 self.end_headers()
