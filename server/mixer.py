@@ -19,7 +19,7 @@ SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
 VERSION = 5
-PLAN_VERSION = 9  # bump when plan() changes (keys the rendered previews)
+PLAN_VERSION = 10  # bump when plan() changes (keys the rendered previews)
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -280,7 +280,7 @@ def _pick_loop(A, after, lo=None):
     lo = max(first, lastA - 15 if lo is None else lo)
     e_ref = sorted(b["e"] for b in bars[first:lastA + 1])[len(bars[first:lastA + 1]) // 2] if lastA > first else 0.5
     best = None
-    for L in ((4, 2, 1) if barA < 2.4 else (2, 1)):
+    for L in ((4, 2) if barA < 2.4 else (2,)):  # never a single bar: that stutters
         for j in range(lo, lastA + 2 - L):
             seg = bars[j:j + L]
             if len(seg) < L:
@@ -363,7 +363,7 @@ def _long_blend(A, B, ratio, dev, key_ok, hints=None):
     if avail < tail_need:
         # stretch A: loop its least vocal bar near the end once its own beat runs out
         pick = _pick_loop(A, e)
-        if pick:
+        if pick and tail_need - avail <= pick["bars"] * 1.5:
             loop = {"at": off(lastA + 1), "start": pick["start"], "len": pick["len"], "count": 99}
     mix = {"fadeIn": round(max((swapBar - aStartBar) * 0.75, 0.5) * barA, 3), "swap": off(swapBar),
            "fadeOutStart": off(swapBar + ride), "fadeOutEnd": off(swapBar + tail_need),
@@ -411,12 +411,14 @@ def _extend(A, B, ratio, e, b0, hints, key_ok):
     off = lambda k: round((k - aStartBar) * barA, 3)
     need = X + 2                                       # extension + A's fade under B
     loop = None
-    if lastA + 1 - aStartBar < need:
+    short_by = aStartBar + need - (lastA + 1)          # bars A would have to be stretched by
+    if short_by > 0:
         pick = _pick_loop(A, e, lo=max(first, e - 12))
-        if pick:
+        if pick and short_by <= pick["bars"] * 1.5:
+            # a clean phrase plays at most ~once more, so it sounds like the song, not a stuck record
             loop = {"at": off(lastA + 1), "start": pick["start"], "len": pick["len"], "count": 99}
-        else:  # no clean beat to repeat: B comes in on A's last bar instead of a loop
-            X = max(1, min(X, lastA - aStartBar))
+        else:  # nothing clean enough to repeat: no repeats, B lands as A's own beat ends
+            X = max(1, lastA + 1 - aStartBar)
     return {"type": "blend", "bpmA": A["bpm"], "bpmB": B["bpm"], "keyA": A.get("key"), "keyB": B.get("key"),
             "keyOk": key_ok, "barA": round(barA, 4), "bars": need, "exitBar": aStartBar, "entryBar": b0,
             "aStart": round(t0, 3), "aEnd": round(t0 + need * barA, 3), "bStart": round(barsB[b0]["t"], 3),
