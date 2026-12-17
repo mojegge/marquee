@@ -3339,7 +3339,7 @@ async function resolveLyrics(t,plain=true){
  if(!fallback&&lyricRows(own).length)fallback=own;
  if(!S.get('autoLyrics',true))return fallback||own;
  const artist=t.Artists?.[0]||t.AlbumArtist||t.yt?.artists?.[0]||'';
- const title=t.Name.replace(/\s*[(\[](?:official\s+)?(?:music video|video|audio|lyrics?|lyric video|visualizer|unreleased|leak(?:ed)?|feat\.? [^)\]]+)[)\]]/gi,'').replace(/\s+[-–—]\s+(?:unreleased|leaked|official audio)$/i,'').trim();
+ const title=t.Name.replace(/\s*[(\[](?:official\s+)?(?:music video|video|audio|lyrics?|lyric video|visualizer|unreleased|leak(?:ed)?|(?:feat|ft)\.?\s+[^)\]]+)[)\]]/gi,'').replace(/\s+[-–—]\s+(?:unreleased|leaked|official audio)$/i,'').trim();
  const duration=t.RunTimeTicks/1e7;
  const norm=x=>String(x||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
  const params={track_name:title,artist_name:artist};
@@ -3369,7 +3369,8 @@ async function resolveLyrics(t,plain=true){
  if(plain && artist && title && (!fallback || /auto.transcribed|whisper ASR/i.test(lyricRows(fallback)[0]?.Text))){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),7500);
   try{
-   const result=await mapi('/lyrics?'+new URLSearchParams({title,artist}),{signal:controller.signal});
+   const featured=t.Name.match(/[(\[](?:feat|ft)\.?\s+([^)\]]+)[)\]]/i)?.[1]||'';
+   const result=await mapi('/lyrics?'+new URLSearchParams({title,artist,featured}),{signal:controller.signal});
    if(result.lines?.length)return {Lyrics:result.lines.map(Text=>({Text})),source:'Genius',url:result.url};
   }catch{if(!fallback)return {error:true}}finally{clearTimeout(timer)}
  }

@@ -17,3 +17,12 @@ class LyricsTest(unittest.TestCase):
         self.assertEqual(read.call_args.args[0], hits[-1]['result']['url'])
         read.side_effect = [search]
         self.assertEqual(lyrics.genius('missing', 'Example'), {})
+
+    @patch.object(lyrics, 'read')
+    def test_reversed_collaboration(self, read):
+        song = dict(title='Bye Bye Baby', primary_artist={'name': 'Juice WRLD & Young Thug'},
+                    url='https://genius.com/Juice-wrld-and-young-thug-bye-bye-baby-lyrics')
+        search = json.dumps(dict(response=dict(sections=[dict(hits=[dict(type='song', result=song)])])))
+        read.side_effect = [search, '<div data-lyrics-container="true">One<br>Two<br>Three</div>', search]
+        self.assertTrue(lyrics.genius('Bye Bye Baby', 'Young Thug', 'Juice WRLD'))
+        self.assertFalse(lyrics.genius('Bye Bye Baby', 'Young Thug', 'Other'))

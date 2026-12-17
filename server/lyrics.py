@@ -45,17 +45,26 @@ def read(url):
         return response.read(3000000).decode('utf8', 'replace')
 
 
-def genius(title, artist):
+def credits(name):
+    return {key(part) for part in re.split(r'\s*(?:&|,|\bfeat\.?\s|\bft\.?\s)\s*|\s+(?:x|and)\s+', name, flags=re.I) if key(part)}
+
+
+def genius(title, artist, featured=''):
     if not key(title) or not key(artist):
         return {}
-    query = urllib.parse.urlencode({'q': artist + ' ' + title})
+    expected = credits(artist) | credits(featured)
+    query = urllib.parse.urlencode({'q': ' '.join(filter(None, [artist, featured, title]))})
     data = json.loads(read('https://genius.com/api/search/multi?' + query))
     for section in data['response']['sections']:
         for hit in section.get('hits', []):
             if hit.get('type') != 'song':
                 continue
             song = hit['result']
-            if key(song['primary_artist']['name']) != key(artist):
+            primary = song['primary_artist']['name']
+            actual = credits(primary)
+            for guest in song.get('featured_artists') or []:
+                actual.update(credits(guest['name']))
+            if not (expected and expected <= actual) and not (not featured and key(primary) == key(artist)):
                 continue
             name = song['title']
             # Accept a parenthetical alternate title, never a version change.

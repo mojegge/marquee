@@ -937,7 +937,7 @@ class H(BaseHTTPRequestHandler):
                 if not (0 < len(title) <= 200 and 0 < len(artist) <= 150):
                     return self.send_json({}, 400)
                 try:
-                    return self.send_json(genius(title, artist))
+                    return self.send_json(genius(title, artist, qs.get("featured", [""])[0][:150]))
                 except (OSError, ValueError, KeyError, TypeError):
                     return self.send_json({}, 503)
             if path == "/search" and method == "GET":
