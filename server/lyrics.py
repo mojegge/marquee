@@ -55,6 +55,7 @@ def genius(title, artist, featured=''):
     expected = credits(artist) | credits(featured)
     query = urllib.parse.urlencode({'q': ' '.join(filter(None, [artist, featured, title]))})
     data = json.loads(read('https://genius.com/api/search/multi?' + query))
+    candidates = {}
     for section in data['response']['sections']:
         for hit in section.get('hits', []):
             if hit.get('type') != 'song':
@@ -74,11 +75,17 @@ def genius(title, artist, featured=''):
                 names.add(key(alias[2]))
                 names.add(key(alias[1]))
             url = song.get('url', '')
-            if key(title) not in names or not re.fullmatch(r'https://genius\.com/[\w%-]+-lyrics', url):
+            # Some libraries identify a remix solely by its guest credits.
+            remix = (bool(credits(featured) - credits(artist)) and actual == expected
+                     and key(name) == key(title) + 'remix')
+            if key(title) not in names and not remix:
                 continue
-            parser = Verses()
-            parser.feed(read(url))
-            lines = [x.strip() for x in ''.join(parser.parts).splitlines() if x.strip()]
-            if len(lines) >= 3:
-                return {'lines': lines, 'url': url}
+            if re.fullmatch(r'https://genius\.com/[\w%-]+-lyrics', url):
+                candidates[url] = int(remix)
+    for url in sorted(candidates, key=candidates.get)[:2]:
+        parser = Verses()
+        parser.feed(read(url))
+        lines = [x.strip() for x in ''.join(parser.parts).splitlines() if x.strip()]
+        if len(lines) >= 3:
+            return {'lines': lines, 'url': url}
     return {}

@@ -3342,6 +3342,7 @@ async function resolveLyrics(t,plain=true){
  const title=t.Name.replace(/\s*[(\[](?:official\s+)?(?:music video|video|audio|lyrics?|lyric video|visualizer|unreleased|leak(?:ed)?|(?:feat|ft)\.?\s+[^)\]]+)[)\]]/gi,'').replace(/\s+[-–—]\s+(?:unreleased|leaked|official audio)$/i,'').trim();
  const duration=t.RunTimeTicks/1e7;
  const norm=x=>String(x||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+ const fullTitle=norm(t.Name);
  const params={track_name:title,artist_name:artist};
  const exact={...params};
  if(t.Album)exact.album_name=t.Album;
@@ -3356,9 +3357,9 @@ async function resolveLyrics(t,plain=true){
    const data=await r.json();
    if(path==='search')searchComplete=true;
    const matches=(Array.isArray(data)?data:[data]).filter(x=>
-    norm(x.trackName)===norm(title) && (!artist||norm(x.artistName)===norm(artist)) &&
+    (norm(x.trackName)===fullTitle || norm(x.trackName)===norm(title)) && (!artist||norm(x.artistName)===norm(artist)) &&
     (!duration||!x.duration||Math.abs(x.duration-duration)<=4));
-   const score=x=>(duration?Math.abs((x.duration||duration)-duration):0)+(t.Album&&norm(x.albumName)!==norm(t.Album)?2:0);
+   const score=x=>(norm(x.trackName)===fullTitle?0:8)+(duration?Math.abs((x.duration||duration)-duration):0)+(t.Album&&norm(x.albumName)!==norm(t.Album)?2:0);
    for(const x of matches.sort((a,b)=>score(a)-score(b))){
     const lines=parseLrc(x.syncedLyrics);
     if(isTimed(lyricRows({Lyrics:lines})))return {Lyrics:lines};

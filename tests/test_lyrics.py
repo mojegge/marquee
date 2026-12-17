@@ -26,3 +26,13 @@ class LyricsTest(unittest.TestCase):
         read.side_effect = [search, '<div data-lyrics-container="true">One<br>Two<br>Three</div>', search]
         self.assertTrue(lyrics.genius('Bye Bye Baby', 'Young Thug', 'Juice WRLD'))
         self.assertFalse(lyrics.genius('Bye Bye Baby', 'Young Thug', 'Other'))
+
+    @patch.object(lyrics, 'read')
+    def test_remix_requires_matching_guests(self, read):
+        song = dict(title='Don’t Talk To Me (Remix)', primary_artist={'name': 'Lil Durk'},
+                    featured_artists=[{'name': 'Gunna'}, {'name': 'Juice WRLD'}],
+                    url='https://genius.com/Lil-durk-dont-talk-to-me-remix-lyrics')
+        search = json.dumps(dict(response=dict(sections=[dict(hits=[dict(type='song', result=song)])])))
+        read.side_effect = [search, search, '<div data-lyrics-container="true">One<br>Two<br>Three</div>']
+        self.assertFalse(lyrics.genius("Don't Talk To Me", 'Lil Durk', 'Gunna'))
+        self.assertTrue(lyrics.genius("Don't Talk To Me", 'Lil Durk', 'Juice WRLD & Gunna'))
