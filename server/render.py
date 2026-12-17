@@ -114,6 +114,36 @@ def locate(y_tail, x, search_from):
     return bi
 
 
+XF = 0.012  # seconds of crossfade at every loop seam
+
+
+def extend_with_loop(a_url, at, own_len, start, length, total, headers=None):
+    """Song A from `at` for own_len seconds, then the piece [start, start+length) repeated until
+    `total` seconds, every seam a short crossfade into the music that really follows, so no clicks."""
+    xf = int(XF * SR)
+    own_n = int(round(own_len * SR))
+    n = int(round(total * SR))
+    own = segment(a_url, at, own_len + XF * 2, headers)
+    seg = segment(a_url, start, length + XF * 2, headers)
+    L = max(xf * 2, int(round(length * SR)))
+    out = np.zeros((n + len(seg) + len(own), 2), np.float32)
+    up = np.linspace(0, 1, xf, dtype=np.float32)[:, None]
+    o = own.copy()
+    if len(o) > own_n + xf:
+        o[own_n:own_n + xf] *= up[::-1]
+        o = o[:own_n + xf]
+    out[:len(o)] += o
+    k = own_n
+    while k < n:
+        c = seg[:L + xf].copy()
+        c[:xf] *= up
+        if len(c) > L:
+            c[L:L + xf] *= up[::-1][:len(c) - L]
+        out[k:k + len(c)] += c
+        k += L
+    return out[:n]
+
+
 def _sos(kind, hz):
     from scipy.signal import butter
     return butter(2, hz, btype=kind, fs=SR, output="sos")
@@ -156,10 +186,7 @@ def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, p
     lead = segment(a_url, g_from - PR, PR + at - g_from, a_headers)[:int(round((PR + at - g_from) * SR))]
     lp = plan.get("loop")
     if lp:
-        own = segment(a_url, at, lp["at"], a_headers)[:int(lp["at"] * SR)]
-        clip = segment(a_url, lp["start"], lp["len"], a_headers)
-        rest = max(0, int((need - len(own) / SR) * SR))
-        src = np.vstack([own, np.tile(clip, (rest // max(1, len(clip)) + 2, 1))[:rest]])
+        src = extend_with_loop(a_url, at, lp["at"], lp["start"], lp["len"], max(need, lp["at"] + 0.1), a_headers)
     else:
         src = segment(a_url, at, need, a_headers)
     a_in = np.vstack([lead, src])
@@ -273,16 +300,11 @@ def render(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POS
         # A plays on, then its last instrumental bar loops from loop.at to stretch the ending
         lp = plan["loop"]
         at_real = lp["at"] / rateA
-        own = stretch(segment(a_url, at, lp["at"], a_headers), rateA)[:int(at_real * SR)]
-        clip = stretch(segment(a_url, lp["start"], lp["len"], a_headers), rateA)
-        rest = max(0, int((tail_len - len(own) / SR) * SR))
-        reps = int(np.ceil(rest / max(1, len(clip)))) + 1
-        At = np.vstack([own, np.tile(clip, (reps, 1))[:rest]])
+        At = stretch(extend_with_loop(a_url, at, lp["at"], lp["start"], lp["len"],
+                                      max(tail_len * rateA, lp["at"] + 0.1), a_headers), rateA)
     elif typ == "loop" and plan.get("loop"):
         lp = plan["loop"]
-        clip = stretch(segment(a_url, lp["start"], lp["len"], a_headers), rateA)
-        reps = int(np.ceil(tail_len * SR / max(1, len(clip))))
-        At = np.tile(clip, (reps, 1))[:int(tail_len * SR)]
+        At = stretch(extend_with_loop(a_url, lp["start"], 0, lp["start"], lp["len"], tail_len * rateA, a_headers), rateA)
     else:
         At = stretch(segment(a_url, at, tail_len * rateA, a_headers), rateA)
     n = len(At)

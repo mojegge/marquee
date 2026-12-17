@@ -19,7 +19,7 @@ SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
 VERSION = 5
-PLAN_VERSION = 6  # bump when plan() changes (keys the rendered previews)
+PLAN_VERSION = 7  # bump when plan() changes (keys the rendered previews)
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -271,6 +271,37 @@ def _vox(bar):
     return bar.get("v", 0) > 0.45
 
 
+def _pick_loop(A, after, lo=None):
+    """The best piece of A to repeat when it needs stretching: whole bars cut on A's real bar times
+    (not an average tempo, which drifts off the beat), no singing, a full steady beat, ideally a whole
+    4-bar phrase starting on a phrase line, right after the lyrics end. None if nothing clean exists."""
+    bars, first, lastA = A["bars"], A["first"], A["last"]
+    barA = 4 * 60 / A["bpm"]
+    lo = max(first, lastA - 15 if lo is None else lo)
+    e_ref = sorted(b["e"] for b in bars[first:lastA + 1])[len(bars[first:lastA + 1]) // 2] if lastA > first else 0.5
+    best = None
+    for L in ((4, 2, 1) if barA < 2.4 else (2, 1)):
+        for j in range(lo, lastA + 2 - L):
+            seg = bars[j:j + L]
+            if len(seg) < L:
+                continue
+            v = max(b["v"] for b in seg)
+            if v > 0.45:
+                continue  # never repeat a sung line
+            e = min(b["e"] for b in seg)
+            s = (e / max(e_ref, 1e-3)) - v * 2 + L * 0.35 + (0.6 if (j - first) % 4 == 0 else 0) \
+                + (0.5 if j >= after else 0) - abs(j - after) * 0.02
+            if e < 0.35 * e_ref:
+                s -= 2  # a near-empty bar sounds like a break
+            if best is None or s > best[0]:
+                best = (s, j, L)
+    if not best:
+        return None
+    _, j, L = best
+    end = bars[j + L]["t"] if j + L < len(bars) else bars[j]["t"] + L * barA
+    return {"start": round(bars[j]["t"], 3), "len": round(end - bars[j]["t"], 4), "bars": L}
+
+
 def _long_blend(A, B, ratio, dev, key_ok, hints=None):
     """DJ-style long blend, the way Apple Music does it.
 
@@ -331,18 +362,14 @@ def _long_blend(A, B, ratio, dev, key_ok, hints=None):
     loop = None
     if avail < tail_need:
         # stretch A: loop its least vocal bar near the end once its own beat runs out
-        L = 1 if barA >= 2.4 else 2
-        lo = max(first, min(e, lastA + 1 - L), lastA + 1 - 4)
-        js = range(lo, max(lo, lastA + 1 - L) + 1)
-        j = min(js, key=lambda k: sum(barsA[m]["v"] for m in range(k, min(len(barsA), k + L))))
-        loop = {"at": off(lastA + 1), "start": round(barsA[j]["t"], 3),
-                "len": round(L * barA, 4), "count": 99}
+        pick = _pick_loop(A, e)
+        if pick:
+            loop = {"at": off(lastA + 1), "start": pick["start"], "len": pick["len"], "count": 99}
     mix = {"fadeIn": round(max((swapBar - aStartBar) * 0.75, 0.5) * barA, 3), "swap": off(swapBar),
            "fadeOutStart": off(swapBar + ride), "fadeOutEnd": off(swapBar + tail_need),
            "style": "quick" if short else "long", "lyrics": bool(hints)}
-    if loop and any(_vox(barsA[m]) for m in range(int(round((loop["start"] - barsA[0]["t"]) / barA)),
-                                                    min(len(barsA), int(round((loop["start"] - barsA[0]["t"]) / barA)) + L))):
-        # the only bar left to stretch has lyrics in it: don't repeat them over B's lyrics, bow out quickly
+    if avail < tail_need and not loop:
+        # nothing clean to repeat: don't loop lyrics over B's, bow out quickly instead
         mix["fadeOutStart"], mix["fadeOutEnd"] = off(swapBar), off(swapBar + 2)
     rateB, slowA = ratio, None
     if ratio > 1 and dev > 0.02:
@@ -377,11 +404,11 @@ def _extend(A, B, ratio, e, b0, hints, key_ok):
     need = X + 2                                       # extension + A's fade under B
     loop = None
     if lastA + 1 - aStartBar < need:
-        L = 1 if barA >= 2.4 else 2
-        cands = [k for k in range(max(first, lastA + 1 - 6), lastA + 2 - L)] or [max(first, lastA + 1 - L)]
-        # prefer bars after the lyrics, then the least vocal one
-        j = min(cands, key=lambda k: (k < e, sum(barsA[m]["v"] for m in range(k, min(len(barsA), k + L)))))
-        loop = {"at": off(lastA + 1), "start": round(barsA[j]["t"], 3), "len": round(L * barA, 4), "count": 99}
+        pick = _pick_loop(A, e, lo=max(first, e - 12))
+        if pick:
+            loop = {"at": off(lastA + 1), "start": pick["start"], "len": pick["len"], "count": 99}
+        else:  # no clean beat to repeat: B comes in on A's last bar instead of a loop
+            X = max(1, min(X, lastA - aStartBar))
     return {"type": "blend", "bpmA": A["bpm"], "bpmB": B["bpm"], "keyA": A.get("key"), "keyB": B.get("key"),
             "keyOk": key_ok, "barA": round(barA, 4), "bars": need, "exitBar": aStartBar, "entryBar": b0,
             "aStart": round(t0, 3), "aEnd": round(t0 + need * barA, 3), "bStart": round(barsB[b0]["t"], 3),
