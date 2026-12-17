@@ -19,7 +19,7 @@ SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
 VERSION = 5
-PLAN_VERSION = 7  # bump when plan() changes (keys the rendered previews)
+PLAN_VERSION = 8  # bump when plan() changes (keys the rendered previews)
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -398,6 +398,12 @@ def _extend(A, B, ratio, e, b0, hints, key_ok):
     # Each side changes by at most ~15%, slowly (the glide starts ~25 s early), so it isn't noticeable.
     rate = max(0.85, min(1.17, ratio ** -0.5))         # A's speed by the time B comes in
     rateB = round(max(0.85, min(1.17, rate * ratio)), 4)  # B's speed to sit on A's new tempo (glides back to 1)
+    fade_bars = 2
+    if abs(ratio ** -0.5 - rate) > 0.005 or abs(rate * ratio - rateB) > 0.005:
+        # Too far apart to match without an obvious speed change (e.g. 114 vs 86/171 bpm): running both
+        # beats together would clash. No speed change: A's beat finishes its bar and gets out of the way
+        # in a quarter bar as B lands on the downbeat, so it stays continuous without two beats fighting.
+        rate, rateB, fade_bars = 1.0, 1.0, 0.25
     aStartBar = min(e, lastA)                          # the mix starts as A's lyrics finish
     t0 = barsA[aStartBar]["t"] if aStartBar < len(barsA) else barsA[-1]["t"] + barA
     off = lambda k: round((k - aStartBar) * barA, 3)
@@ -413,7 +419,7 @@ def _extend(A, B, ratio, e, b0, hints, key_ok):
             "keyOk": key_ok, "barA": round(barA, 4), "bars": need, "exitBar": aStartBar, "entryBar": b0,
             "aStart": round(t0, 3), "aEnd": round(t0 + need * barA, 3), "bStart": round(barsB[b0]["t"], 3),
             "rateB": rateB, "glideBars": max(8, round(24.0 / barA)), "slowA": None, "loop": loop,
-            "ext": {"bars": X, "rate": round(rate, 4), "bIn": off(aStartBar + X), "fadeBars": 2,
+            "ext": {"bars": X, "rate": round(rate, 4), "bIn": off(aStartBar + X), "fadeBars": fade_bars,
                     "gFrom": round(max(barsA[first]["t"], t0 - max(8, round(20.0 / barA)) * barA), 3)},
             "mix": {"style": "extend", "lyrics": bool(hints)},
             "vocalsEndA": round(t0, 3), "bassSwap": round(t0 + off(aStartBar + X), 3)}
