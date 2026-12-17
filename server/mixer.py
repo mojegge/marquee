@@ -19,7 +19,7 @@ SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
 VERSION = 5
-PLAN_VERSION = 12  # bump when plan() changes (keys the rendered previews)
+PLAN_VERSION = 13  # bump when plan() changes (keys the rendered previews)
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -439,27 +439,33 @@ CLEAN_DEV = 0.06   # beyond ~6% the tempo change or the beat clash is audible: u
 
 
 def _clean_fade(A, B, hints, barA, key_ok):
-    """A plays untouched until just after its last word (or a bar into its outro), then a short
-    equal-power crossfade into B from its first beat. Nothing is stretched, looped or cut."""
+    """Tempos too far apart to beat-match without an audible speed change. No stretching or loops:
+    B's intro (its beat, before its vocals) creeps in quietly under A's last line, so B's first word
+    lands just after A's last word; A then fades out over 2+ bars. Every gain change is a smooth curve."""
     barsA, barsB = A["bars"], B["bars"]
     dur = A["duration"]
     vox = hints.get("aVoxEnd")
     if vox is None:
         vb = [i for i, b in enumerate(barsA) if b["v"] > 0.45]
         vox = barsA[vb[-1]]["t"] + barA if vb else barsA[A["last"]]["t"] + barA
-    vox = min(float(vox), dur - 0.5)
-    over = min(4.0, max(2.5, 1.5 * barA))
-    # leave on A's first downbeat after the last word has rung out (so the outro doesn't drag)
-    t = next((b["t"] for b in barsA if b["t"] >= vox + 0.3), None)
-    if t is None:  # past the analysed bars: keep counting A's bar grid instead of waiting for the end
-        last = barsA[-1]["t"]
-        t = last + math.ceil(max(0.0, vox + 0.3 - last) / barA) * barA
-    aStart = max(vox + 0.15, min(t, dur - over - 0.2))
-    aEnd = min(dur, aStart + over)
-    bStart = barsB[B["first"]]["t"]
+    vox = min(float(vox), dur - 0.3)
+    b0 = B["first"]
+    bStart0 = barsB[b0]["t"]
+    vB = hints.get("bVoxStart")
+    if vB is None:
+        vB = next((barsB[i]["t"] for i in range(b0, len(barsB) - 1)
+                   if barsB[i]["v"] > 0.45 and barsB[i + 1]["v"] > 0.25), bStart0)
+    vB = max(bStart0, float(vB))
+    lead = min(8.0, vB - bStart0)                       # seconds of B's intro that play before its vocals
+    lead = max(lead, 0.0)
+    bIn = vox + 0.25 - lead                             # A-time where B starts (quietly)
+    bUp = max(2.0, lead)                                # B's rise (equal power)
+    aFade = min(max(2 * barA, 3.0), 6.0)                # A's fade after its last word
     return {"type": "fade", "bpmA": A["bpm"], "bpmB": B["bpm"], "keyA": A.get("key"), "keyB": B.get("key"),
-            "keyOk": key_ok, "barA": round(barA, 4), "aStart": round(aStart, 3), "aEnd": round(aEnd, 3),
-            "bStart": round(bStart, 3), "rateB": 1, "glide": 0, "glideBars": 4, "slowA": None, "loop": None,
+            "keyOk": key_ok, "barA": round(barA, 4), "aStart": round(bIn, 3), "aEnd": round(vox + 0.1 + aFade, 3),
+            "bStart": round(vB - lead, 3), "rateB": 1, "glide": 0, "glideBars": 4, "slowA": None, "loop": None,
+            "fade": {"bUp": round(bUp, 3), "aFrom": round(vox + 0.1 - bIn, 3), "aLen": round(aFade, 3),
+                     "swap": round(vox + 0.1 - bIn, 3)},
             "vocalsEndA": round(vox, 3), "mix": None}
 
 

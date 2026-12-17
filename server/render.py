@@ -288,6 +288,8 @@ def render(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POS
         overlap = bar
     elif typ == "fade":
         overlap = max(2.0, (plan["aEnd"] - plan["aStart"]) / rateA)
+        if plan.get("fade"):
+            overlap = max(overlap, plan["fade"]["bUp"])
     else:
         overlap = max(bar * 2, (plan["aEnd"] - plan["aStart"]) / rateA)
 
@@ -342,6 +344,26 @@ def render(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, post=POS
             g *= 0.5
         place(out, At * dry + wet, T0)
         place(out, B, T0)
+    elif typ == "fade" and plan.get("fade"):
+        # B's intro rises slowly under A's last line (equal power), B's bass waits for the swap at A's
+        # last word, then A fades out over 2+ bars with its lows gone and a rising high-pass. No cuts.
+        f = plan["fade"]
+        cut = 10 ** (-30 / 20)
+        sw = max(0.3, plan.get("barA", 2.0) / 4)
+        swap, a0, al = f["swap"], f["aFrom"], f["aLen"]
+        gA = env(n, [(0, 1), (a0, 1)] + [(a0 + al * j / 16, float(np.cos(j / 16 * np.pi / 2))) for j in range(1, 17)]
+                 + [(max(tail_len, a0 + al + 0.01), 0)])
+        lowA = _filt("low", 220, At)
+        A2 = At - lowA * (1 - env(n, [(0, 1), (swap, 1), (swap + sw, cut), (max(tail_len, swap + sw + 0.01), cut)]))
+        hpw = env(n, [(0, 0), (a0, 0), (a0 + al, 1), (max(tail_len, a0 + al + 0.01), 1)])
+        A2 = A2 * (1 - hpw) + _filt("high", 600, A2) * hpw
+        place(out, A2 * gA, T0)
+        nb = len(B)
+        up = f["bUp"]
+        gB = env(nb, [(up * j / 16, float(np.sin(j / 16 * np.pi / 2)) ** 1.5) for j in range(17)] + [(max(nb / SR, up + 0.01), 1)])
+        lowB = _filt("low", 220, B)
+        shB = env(nb, [(0, cut), (swap, cut), (swap + sw, 1), (max(nb / SR, swap + sw + 0.01), 1)])
+        place(out, (B - lowB * (1 - shB)) * gB, T0)
     elif mix:
         k = 1 / rateA
         swap, sw, cut = mix["swap"] * k, min(0.3, bar / 8), 10 ** (-30 / 20)
