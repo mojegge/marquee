@@ -406,12 +406,18 @@ def _extend(A, B, ratio, e, b0, hints, key_ok):
         # beats together would clash. No speed change: A's beat finishes its bar and gets out of the way
         # in a quarter bar as B lands on the downbeat, so it stays continuous without two beats fighting.
         rate, rateB, fade_bars = 1.0, 1.0, 0.25
-    aStartBar = min(e, lastA)                          # the mix starts as A's lyrics finish
+    # The synced lyrics can run past the analysed body (an outro that still has words, e.g. K Like A
+    # Russian): then B comes in on the downbeat right after the last word instead of the mix starting
+    # at the end of the body, which cut A's words off and left an odd stretch of beat.
+    over = e > lastA + 1
+    aStartBar = min(e - 1, len(barsA) - 1) if over else min(e, lastA)   # the mix starts as A's lyrics finish
+    if over:
+        X = 1
     t0 = barsA[aStartBar]["t"] if aStartBar < len(barsA) else barsA[-1]["t"] + barA
     off = lambda k: round((k - aStartBar) * barA, 3)
     need = X + 2                                       # extension + A's fade under B
     loop = None
-    short_by = aStartBar + need - (lastA + 1)          # bars A would have to be stretched by
+    short_by = 0 if over else aStartBar + need - (lastA + 1)   # bars A would have to be stretched by
     if short_by > 0:
         pick = _pick_loop(A, e, lo=max(first, e - 12))
         if pick and short_by <= pick["bars"] * 1.5:
