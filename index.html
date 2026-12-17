@@ -2331,7 +2331,7 @@ function settingsPage(){
  <label>Home address (tried first)</label><input id="s1" value="${esc(auth.servers[0]||'')}">
  <label>Away address (used when the home one doesn't answer)</label><input id="s2" value="${esc(auth.servers[1]||'')}" placeholder="https://your-public-jellyfin-address">
  <label>Video quality</label><select id="q"><option value="140000000">Original (best)</option><option value="40000000">40 Mbps</option><option value="20000000">20 Mbps</option><option value="8000000">8 Mbps (mobile data)</option><option value="3000000">3 Mbps</option></select>
- <label>Automatic lyrics lookup</label><select id="autoLyrics"><option value="0">Jellyfin and imported files only</option><option value="1">Also search LRCLIB using song details</option></select>
+ <label>Automatic lyrics lookup</label><select id="autoLyrics"><option value="0">Jellyfin and imported files only</option><option value="1">Search LRCLIB and Genius using song details</option></select>
  <label for="crossfade">Song transitions</label><select id="crossfade"><option value="auto">Auto Mix · Match beats</option><option value="0">Off</option><option value="3">Crossfade · 3 seconds</option><option value="5">Crossfade · 5 seconds</option><option value="8">Crossfade · 8 seconds</option><option value="12">Crossfade · 12 seconds</option></select><small>Auto Mix analyzes audio on this device and may use extra data.</small>
  <label>Music quality</label><select id="mq"><option value="0">Lossless / original</option><option value="320000">320 kbps</option><option value="192000">192 kbps</option><option value="128000">128 kbps (save data)</option></select>
  <label>Subtitles</label><select id="sub"><option value="auto">Only for foreign audio / forced</option><option value="always">Always on (English)</option><option value="off">Off</option></select>
@@ -2573,7 +2573,7 @@ function djFetchPlan(){
 const voxCache=new Map();
 function voxTimes(t){
  if(voxCache.has(t.Id))return voxCache.get(t.Id);
- const p=Promise.race([resolveLyrics(t).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),7000))]).then(d=>{
+ const p=Promise.race([resolveLyrics(t,false).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),7000))]).then(d=>{
   const rows=lyricRows(d).filter(r=>/[\p{L}\p{N}]/u.test(r.Text));
   if(!rows.length||!isTimed(rows))return null;
   const st=rows.map(r=>r.Start/1e7).sort((a,b)=>a-b);
@@ -3329,14 +3329,17 @@ function lyricFile(text){
  const lines=parseLrc(text);
  return {Lyrics:lines.length?lines:[{Text:text}]};
 }
-async function resolveLyrics(t){
+async function resolveLyrics(t,plain=true){
  const file=S.get(lyricKey(t));
  if(file && isTimed(lyricRows(lyricFile(file))))return lyricFile(file);
- if(localMode||!navigator.onLine)return null;
+ let fallback=file?lyricFile(file):null;
+ if(localMode||!navigator.onLine)return fallback;
  const own=t.yt?null:await api('/Audio/'+t.Id+'/Lyrics').catch(e=>({error:!e.message.startsWith('404 ')}));
- if(isTimed(lyricRows(own)) || !S.get('autoLyrics',true))return own;
+ if(isTimed(lyricRows(own)))return own;
+ if(!fallback&&lyricRows(own).length)fallback=own;
+ if(!S.get('autoLyrics',true))return fallback||own;
  const artist=t.Artists?.[0]||t.AlbumArtist||t.yt?.artists?.[0]||'';
- const title=t.Name.replace(/\s*[(\[](?:official\s+)?(?:music video|video|audio|lyrics?|lyric video|visualizer|feat\.? [^)\]]+)[)\]]/gi,'').trim();
+ const title=t.Name.replace(/\s*[(\[](?:official\s+)?(?:music video|video|audio|lyrics?|lyric video|visualizer|unreleased|leak(?:ed)?|feat\.? [^)\]]+)[)\]]/gi,'').replace(/\s+[-–—]\s+(?:unreleased|leaked|official audio)$/i,'').trim();
  const duration=t.RunTimeTicks/1e7;
  const norm=x=>String(x||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
  const params={track_name:title,artist_name:artist};
@@ -3345,7 +3348,7 @@ async function resolveLyrics(t){
  if(duration>0)exact.duration=Math.round(duration);
  let searchComplete=false;
  for(const [path,args] of [['get',exact],['search',params]]){
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3500);
   try{
    const r=await fetch('https://lrclib.net/api/'+path+'?'+new URLSearchParams(args),{credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal});
    if(r.status===404)continue;
@@ -3359,11 +3362,18 @@ async function resolveLyrics(t){
    for(const x of matches.sort((a,b)=>score(a)-score(b))){
     const lines=parseLrc(x.syncedLyrics);
     if(isTimed(lyricRows({Lyrics:lines})))return {Lyrics:lines};
-
+    if(!fallback && x.plainLyrics?.trim())fallback={Lyrics:[{Text:x.plainLyrics}],source:'LRCLIB'};
    }
   }catch{/* Continue to the next lookup. */}finally{clearTimeout(timer)}
  }
- return {error:!searchComplete};
+ if(plain && artist && title && (!fallback || /auto.transcribed|whisper ASR/i.test(lyricRows(fallback)[0]?.Text))){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),7500);
+  try{
+   const result=await mapi('/lyrics?'+new URLSearchParams({title,artist}),{signal:controller.signal});
+   if(result.lines?.length)return {Lyrics:result.lines.map(Text=>({Text})),source:'Genius',url:result.url};
+  }catch{if(!fallback)return {error:true}}finally{clearTimeout(timer)}
+ }
+ return fallback||{error:!searchComplete};
 }
 async function showLyrics(t){
  const box=$('#verses');
@@ -3377,8 +3387,10 @@ async function showLyrics(t){
  else{
   const note=document.createElement('p');
   note.textContent=data?.error?'Couldn’t check for synced lyrics right now.':'No synced lyrics found for this song.';
+  if(rows.length)note.textContent='Lyrics without timing'+(data.source?' · '+data.source:'');
+  else if(data?.error)note.textContent='Couldn’t check all lyrics sources right now.';
   box.append(note);
-  return;
+  if(!rows.length)return;
  }
  for(const row of rows){
   const el=document.createElement(timed?'button':'div');

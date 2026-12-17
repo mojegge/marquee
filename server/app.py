@@ -930,6 +930,16 @@ class H(BaseHTTPRequestHandler):
                 if kind in ("artists", "albums") and 2 <= len(value) <= 200:
                     return self.send_json(catalog(kind, value))
                 return self.send_json({"error": "Invalid catalog request"}, 400)
+            if path == "/lyrics" and method == "GET":
+                from lyrics import genius
+                title = qs.get("title", [""])[0].strip()
+                artist = qs.get("artist", [""])[0].strip()
+                if not (0 < len(title) <= 200 and 0 < len(artist) <= 150):
+                    return self.send_json({}, 400)
+                try:
+                    return self.send_json(genius(title, artist))
+                except (OSError, ValueError, KeyError, TypeError):
+                    return self.send_json({}, 503)
             if path == "/search" and method == "GET":
                 q = (qs.get("q") or [""])[0].strip()
                 return self.send_json({"results": search(q) if len(q) > 1 else []})
