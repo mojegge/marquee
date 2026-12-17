@@ -19,7 +19,7 @@ SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
 VERSION = 5
-PLAN_VERSION = 8  # bump when plan() changes (keys the rendered previews)
+PLAN_VERSION = 9  # bump when plan() changes (keys the rendered previews)
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -372,7 +372,7 @@ def _long_blend(A, B, ratio, dev, key_ok, hints=None):
         # nothing clean to repeat: don't loop lyrics over B's, bow out quickly instead
         mix["fadeOutStart"], mix["fadeOutEnd"] = off(swapBar), off(swapBar + 2)
     rateB, slowA = ratio, None
-    if ratio > 1 and dev > 0.02:
+    if dev > 0.005:  # rule: B plays at its normal speed from the moment it comes in; A does all the easing
         # B is slower: ease A down to B's tempo over ~6 s before the mix, B plays at its own speed
         g = max(4, round(24.0 / barA))  # start early and change slowly, so nobody notices
         slowA = {"from": round(max(0, t0 - g * barA), 3), "to": round(t0, 3), "rate": round(1 / ratio, 4)}
@@ -396,10 +396,12 @@ def _extend(A, B, ratio, e, b0, hints, key_ok):
     X = 2 if barA >= 2.6 else 4                       # extension bars (~5-6 s)
     # Meet in the middle: A eases halfway to B's tempo, B starts there and eases back to its own speed.
     # Each side changes by at most ~15%, slowly (the glide starts ~25 s early), so it isn't noticeable.
-    rate = max(0.85, min(1.17, ratio ** -0.5))         # A's speed by the time B comes in
-    rateB = round(max(0.85, min(1.17, rate * ratio)), 4)  # B's speed to sit on A's new tempo (glides back to 1)
+    # Rule: B plays at its normal speed from the moment it comes in (its drop is never stretched),
+    # so A does all the easing to B's tempo, slowly, over the ~25 s before. At most ~15%.
+    rate = max(0.85, min(1.15, 1 / ratio))             # A's speed by the time B comes in
+    rateB = 1.0
     fade_bars = 2
-    if abs(ratio ** -0.5 - rate) > 0.005 or abs(rate * ratio - rateB) > 0.005:
+    if abs(1 / ratio - rate) > 0.005:
         # Too far apart to match without an obvious speed change (e.g. 114 vs 86/171 bpm): running both
         # beats together would clash. No speed change: A's beat finishes its bar and gets out of the way
         # in a quarter bar as B lands on the downbeat, so it stays continuous without two beats fighting.
@@ -512,7 +514,7 @@ def plan(A, B, hints=None):
     if ratio < 1 and dev > 0.02:
         # B is faster than A: play B slowed to A's tempo, then glide B back up after the mix
         pass
-    if ratio > 1 and dev > 0.02:
+    if dev > 0.005:  # rule: B plays at its normal speed from the moment it comes in; A does all the easing
         # B is slower than A: ease A down to B's tempo over 4 bars before the overlap
         g = max(4, round(24.0 / barA))
         slowA = {"from": round(max(0, aStart - g * barA), 3), "to": aStart, "rate": round(1 / ratio, 4)}

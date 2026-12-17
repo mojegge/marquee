@@ -66,7 +66,7 @@ on squash merges too.
   looping its last instrumental bar when its outro is short (`plan.mix` holds
   the timings, in A-seconds after `aStart`). When B starts rapping straight away, `_extend` is used
   instead (`plan.ext`): A finishes every word, its beat carries on 2-4 bars
-  (looping a clean beat-only phrase, picked by `_pick_loop` on real bar times, seams crossfaded) while its speed glides to B's tempo, then B
+  (B always at normal speed from its entry, A does all the easing; looping a clean beat-only phrase, picked by `_pick_loop` on real bar times, seams crossfaded) while its speed glides to B's tempo, then B
   drops in from its first beat (client: `djExtend`, preview: `render_extend`).
   The app sends synced-lyrics timings as `av`/`bv` on `/api/mixplan`. Bump `PLAN_VERSION` when plans change. Endpoints: `GET /api/mixplan?from=<id>&to=<id>`,
   `GET /api/analyze/<id>`, `GET /api/clip?src=&start=&dur=` (WAV, for loops).
