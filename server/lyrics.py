@@ -61,8 +61,8 @@ def genius(title, artist, featured=''):
                 continue
             song = hit['result']
             primary = song['primary_artist']['name']
-            actual = credits(primary)
-            for guest in song.get('featured_artists') or []:
+            actual = credits(primary) | credits(song.get('artist_names') or '')
+            for guest in (song.get('primary_artists') or []) + (song.get('featured_artists') or []):
                 actual.update(credits(guest['name']))
             if not (expected and expected <= actual) and not (not featured and key(primary) == key(artist)):
                 continue

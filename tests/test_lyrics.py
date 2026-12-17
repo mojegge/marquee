@@ -20,7 +20,7 @@ class LyricsTest(unittest.TestCase):
 
     @patch.object(lyrics, 'read')
     def test_reversed_collaboration(self, read):
-        song = dict(title='Bye Bye Baby', primary_artist={'name': 'Juice WRLD & Young Thug'},
+        song = dict(title='Bye Bye Baby', primary_artist={'name': 'Juice WRLD'}, artist_names='Juice WRLD & Young Thug',
                     url='https://genius.com/Juice-wrld-and-young-thug-bye-bye-baby-lyrics')
         search = json.dumps(dict(response=dict(sections=[dict(hits=[dict(type='song', result=song)])])))
         read.side_effect = [search, '<div data-lyrics-container="true">One<br>Two<br>Three</div>', search]
