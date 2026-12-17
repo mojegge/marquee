@@ -73,3 +73,15 @@ For rendered blends with a vocal handoff in the last 30 seconds, AutoMix
 fades into the instrumental and repeats a complete phrase when needed.
 Preview and live caches distinguish stem variants. Missing, invalid or
 unsuitable stems leave the original planner and timer fallback intact.
+
+### Benchmark notes (owner's PC: RTX 2080 8 GB, Ryzen 7 5700X)
+- MDX-Net `UVR-MDX-NET-Inst_HQ_3`, CUDA via audio-separator: ~3-5 s per 30 s
+  clip, ~14-16 s per full song; CPU ~25 s per 30 s and 3.3 GB RAM (too big for
+  the NAS's 1 GiB music container).
+- A beat-stem demo that worked (Rob And Scam 114 bpm -> Toe To Toe 85.5 bpm):
+  A slows gently (~-8.5%, smoothstep) over its last 8 bars, then 8 bars of A's
+  beat stem (a clean 4-bar block twice) keep slowing until A's bar length
+  equals B's, B's bar 0 lands as the beat-only run ends, A's beat high-passed
+  at 180 Hz under B's intro, B at native tempo from its drop. Neighbouring keys
+  (Em vs Fm) can rub while both beats play; a semitone shift of A's beat is an
+  option.
