@@ -89,6 +89,7 @@ on squash merges too.
   and come back paused when the app is opened again; Play resumes at that spot.
 
 ## Auto Mix rules (from the owner) and the pre-built clip
+- Full write-up, rules and the next step (stem separation): `docs/automix.md`.
 - Rules: two vocal lines never overlap; tempo changes start early and move slowly
   (glides of ~20-30 s, at most ~15% per song, meeting in the middle); merging the
   beats is the main goal; it must be continuous, never a break or a stop; loops
