@@ -53,7 +53,9 @@ def prepare(plan, analysis, path):
     start, audio = load(path)
     bar = plan['barA']
     at = plan['aStart']
-    swap = plan['vocalsEndA'] if plan.get('ext') else at + plan['mix']['swap']
+    # Extend: A keeps every word and its own beat until B lands (bassSwap); its vocals go only then,
+    # so nothing is cut early and the handover is no longer than the plan's (owner: "rlly long").
+    swap = plan.get('bassSwap', plan['vocalsEndA']) if plan.get('ext') else at + plan['mix']['swap']
     if abs(start + 30 - analysis['duration']) > .35 or not start <= swap < start + 30:
         return plan, None
     # Use a complete phrase before the outro, excluding silence and the last partial bar.
@@ -73,11 +75,7 @@ def prepare(plan, analysis, path):
         return plan, None
     phrase = max(choices)[1]
     p = dict(plan, mix=dict(plan['mix']), stem=True)
-    if plan.get('ext'):
-        p['ext'] = dict(plan['ext'], bIn=length)
-        p['bassSwap'] = at + length
-        p['aEnd'] = at + length + bar * 2
-    else:
+    if not plan.get('ext'):
         offset = swap - at
         p['mix']['fadeOutStart'] = max(p['mix']['fadeOutStart'], offset + bar)
         p['mix']['fadeOutEnd'] = max(p['mix']['fadeOutEnd'], offset + 4 * bar)
