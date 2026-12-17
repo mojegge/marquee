@@ -56,7 +56,7 @@ It prints the plan and writes the rendered transition.
 ## Cached instrumental endings
 
 Run Start Marquee AutoMix.cmd from the Windows share containing music/ and
-MarqueeFirst.zip. It installs into LocalAppData and resumes at sign-in.
+MarqueeFirst.zip and MarqueeModel.onnx (the MDX model named in worker.py). It installs into LocalAppData and resumes at sign-in.
 Remove MarqueeFirst.lnk from shell:startup and close the worker to stop.
 
 To rebuild, put tools/first/worker.py and server/stems.py beside python.exe
@@ -64,7 +64,7 @@ in an embedded Python 3.12 x64 runtime with numpy 2.2.6, onnxruntime-directml
 1.22.0 and imageio-ffmpeg 0.6.0 installed. Zip the contents and replace
 __SHA__ in tools/first/Install.cmd with its SHA-256.
 
-The GPU worker downloads a checksum-pinned MDX instrumental model, processes
+The GPU worker verifies a checksum-pinned MDX instrumental model, processes
 one track at a time and checks again every 15 minutes. The cache under
 music/.marquee-stems is ignored by Jellyfin. Each result uses 5.3 MB of
 stereo PCM. Vocals are the residual and need no separate file.
