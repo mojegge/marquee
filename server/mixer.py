@@ -19,7 +19,7 @@ SR = 22050
 HOP = 512
 CACHE_DIR = os.environ.get("ANALYSIS_DIR", "/app/data/analysis")
 VERSION = 5
-PLAN_VERSION = 4  # bump when plan() changes (keys the rendered previews)
+PLAN_VERSION = 5  # bump when plan() changes (keys the rendered previews)
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -307,10 +307,10 @@ def _long_blend(A, B, ratio, dev, key_ok, hints=None):
         return None
     intro = iB - b0
     short = intro < 4
-    if short:
+    if short or dev > 0.08:
+        # B raps straight away, or the tempos are too far apart to run both beats for long:
+        # A finishes its lines, its beat carries on while easing to B's tempo, then B drops in
         return _extend(A, B, ratio, vA + 1, b0, hints, key_ok)
-    if dev > 0.08:
-        return None  # a long overlap needs the beats matched
     if short:
         # B's lyrics start almost straight away (e.g. "Challenger"): let A finish its lines, then B
         # comes in from its very first beat so its lyrics land right after A's, with a quicker handover
@@ -347,7 +347,7 @@ def _long_blend(A, B, ratio, dev, key_ok, hints=None):
     rateB, slowA = ratio, None
     if ratio > 1 and dev > 0.02:
         # B is slower: ease A down to B's tempo over ~6 s before the mix, B plays at its own speed
-        g = max(1, round(6.0 / barA))
+        g = max(4, round(24.0 / barA))  # start early and change slowly, so nobody notices
         slowA = {"from": round(max(0, t0 - g * barA), 3), "to": round(t0, 3), "rate": round(1 / ratio, 4)}
         rateB = 1.0
     return {"type": "blend", "bpmA": A["bpm"], "bpmB": B["bpm"], "keyA": A.get("key"), "keyB": B.get("key"),
@@ -367,8 +367,10 @@ def _extend(A, B, ratio, e, b0, hints, key_ok):
     first, lastA = A["first"], A["last"]
     e = max(first + 8, min(e, len(barsA)))
     X = 2 if barA >= 2.6 else 4                       # extension bars (~5-6 s)
-    rate = max(0.85, min(1.15, 1 / ratio))            # A's speed by the time B comes in
-    rateB = round(rate * ratio, 4)                     # B's speed to sit on A's new tempo (glides back to 1)
+    # Meet in the middle: A eases halfway to B's tempo, B starts there and eases back to its own speed.
+    # Each side changes by at most ~15%, slowly (the glide starts ~25 s early), so it isn't noticeable.
+    rate = max(0.85, min(1.17, ratio ** -0.5))         # A's speed by the time B comes in
+    rateB = round(max(0.85, min(1.17, rate * ratio)), 4)  # B's speed to sit on A's new tempo (glides back to 1)
     aStartBar = min(e, lastA)                          # the mix starts as A's lyrics finish
     t0 = barsA[aStartBar]["t"] if aStartBar < len(barsA) else barsA[-1]["t"] + barA
     off = lambda k: round((k - aStartBar) * barA, 3)
@@ -383,8 +385,9 @@ def _extend(A, B, ratio, e, b0, hints, key_ok):
     return {"type": "blend", "bpmA": A["bpm"], "bpmB": B["bpm"], "keyA": A.get("key"), "keyB": B.get("key"),
             "keyOk": key_ok, "barA": round(barA, 4), "bars": need, "exitBar": aStartBar, "entryBar": b0,
             "aStart": round(t0, 3), "aEnd": round(t0 + need * barA, 3), "bStart": round(barsB[b0]["t"], 3),
-            "rateB": rateB, "glideBars": 8, "slowA": None, "loop": loop,
-            "ext": {"bars": X, "rate": round(rate, 4), "bIn": off(aStartBar + X), "fadeBars": 2},
+            "rateB": rateB, "glideBars": max(8, round(24.0 / barA)), "slowA": None, "loop": loop,
+            "ext": {"bars": X, "rate": round(rate, 4), "bIn": off(aStartBar + X), "fadeBars": 2,
+                    "gFrom": round(max(barsA[first]["t"], t0 - max(8, round(20.0 / barA)) * barA), 3)},
             "mix": {"style": "extend", "lyrics": bool(hints)},
             "vocalsEndA": round(t0, 3), "bassSwap": round(t0 + off(aStartBar + X), 3)}
 
@@ -427,7 +430,7 @@ def plan(A, B, hints=None):
         return sum(b["e"] for b in seg) / max(1, len(seg))
 
     beatmatch = dev <= 0.08
-    if dev <= 0.25:
+    if dev <= 0.35:
         long = _long_blend(A, B, ratio, dev, key_ok, hints)
         if long:
             return long
@@ -478,7 +481,7 @@ def plan(A, B, hints=None):
         pass
     if ratio > 1 and dev > 0.02:
         # B is slower than A: ease A down to B's tempo over 4 bars before the overlap
-        g = max(1, round(6.0 / barA))
+        g = max(4, round(24.0 / barA))
         slowA = {"from": round(max(0, aStart - g * barA), 3), "to": aStart, "rate": round(1 / ratio, 4)}
         rateB = 1.0
     aEnd = aStart + nbars * barA * (1 if not slowA else ratio)
@@ -486,8 +489,10 @@ def plan(A, B, hints=None):
     loop = None
     if voxOut > 0.45:
         # A still has vocals over the overlap: loop A's bar at the exit (1 bar, or 2 for slow songs)
+        # (loop its least vocal bar nearby, so two vocals never sit on top of each other)
         lb = 2 if spbA > 0.55 else 1
-        loopStart = barsA[max(0, exitBar - lb)]["t"]
+        j = min(range(max(0, exitBar - 6), max(1, exitBar - lb + 1)), key=lambda k: vocals(k, lb))
+        loopStart = barsA[j]["t"]
         loop = {"start": loopStart, "len": round(lb * barA, 4), "count": max(2, nbars // lb)}
         kind = "loop"
     if A["bars"][exitBar]["e"] < 0.25 and not loop:

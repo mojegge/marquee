@@ -40,10 +40,12 @@ def stretch(x, rate):
     return np.frombuffer(out.stdout, dtype=np.float32).reshape(-1, 2).copy()
 
 
-def ramp_chunks(x, r0, r1, steps=6):
-    """Speed glide from r0 to r1 across x, in small constant-speed steps."""
+def ramp_chunks(x, r0, r1, steps=None):
+    """Speed glide from r0 to r1 across x, in small constant-speed steps (about one every 1.5 s)."""
     if abs(r0 - 1) < 1e-3 and abs(r1 - 1) < 1e-3:
         return x
+    if steps is None:
+        steps = max(6, min(40, round(len(x) / SR / 1.5)))
     parts = np.array_split(x, steps)
     return np.vstack([stretch(p, r0 + (r1 - r0) * (k + 0.5) / steps) for k, p in enumerate(parts) if len(p)])
 
@@ -79,7 +81,10 @@ def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, p
     ex, barA = plan["ext"], plan.get("barA", 2.0)
     r = ex.get("rate", 1.0)
     at = plan["aStart"]
-    preA = segment(a_url, at - pre, pre, a_headers)
+    g_from = min(at, ex.get("gFrom", at))                # A's tempo glide starts here, well before the end
+    pre = max(pre, at - g_from + 1.0)
+    preA = segment(a_url, at - pre, g_from - (at - pre), a_headers)
+    lead = segment(a_url, g_from, at - g_from, a_headers)[:int(round((at - g_from) * SR))] if at > g_from else np.zeros((0, 2), np.float32)
     T0 = len(preA) / SR
     fadeA = (ex.get("fadeBars") or 2) * barA            # A-time of A's fade under B
     need = ex["bIn"] + fadeA + barA                       # A-time needed after the mix starts
@@ -92,7 +97,7 @@ def render_extend(plan, a_url, b_url, a_headers=None, b_headers=None, pre=PRE, p
     else:
         src = segment(a_url, at, need, a_headers)
     cut_i = int(ex["bIn"] * SR)
-    A1 = ramp_chunks(src[:cut_i], 1.0, r, steps=8)       # the tempo glide
+    A1 = ramp_chunks(np.vstack([lead, src[:cut_i]]), 1.0, r)  # the slow tempo glide
     A2 = stretch(src[cut_i:], r)                           # at B's tempo while B comes in
     T = len(A1) / SR
     fl = fadeA / r

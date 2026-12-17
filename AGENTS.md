@@ -87,3 +87,15 @@ on squash merges too.
   Commands: `POST /api/remote/cmd {dev, cmd:{do:toggle|play|pause|next|prev|seek|skip|jump}}`.
 - The queue, current song and position are kept in localStorage (`lastQ:<userId>`)
   and come back paused when the app is opened again; Play resumes at that spot.
+
+## Auto Mix rules (from the owner) and the pre-built clip
+- Rules: two vocal lines never overlap; tempo changes start early and move slowly
+  (glides of ~20-30 s, at most ~15% per song, meeting in the middle); merging the
+  beats is the main goal; it must be continuous, never a break or a stop; loops
+  or early cuts of lyrics must be seamless.
+- Live playback uses `GET /api/mixlive?from=&to=&av=&bv=` (`mix_live` in app.py):
+  a gapless FLAC of the whole transition plus an `X-Mix` header
+  `{aFrom, bAt, bEnd, dur}`. It starts on untouched A at `aFrom` and ends on
+  untouched B at `bEnd`. The app (`djLive*` in index.html) starts it on the
+  AudioContext clock, then pulls B's player onto it and crossfades over in the
+  last ~1.5 s. The old live mix (`djStart`/`djExtend`) is only the fallback.
