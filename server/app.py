@@ -359,6 +359,7 @@ def prepare(vid):
 # ---------- auto mix analysis ----------
 import mixer
 import albums
+import covers
 import music_scope
 import movie_index
 _analysis_slots = threading.Semaphore(1)  # ~450 MB peak each; the music service has 1 GiB
@@ -539,6 +540,12 @@ def yt_download(job, root_dir):
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download(["https://music.youtube.com/watch?v=" + job["videoId"]])
     tag(folder, title, job)
+    try:
+        # yt-dlp attached the video's still picture: swap it for the real album cover
+        if not covers.new_song(ytm, os.path.join(folder, title + ".opus"), job):
+            log("no certain cover match for", job["videoId"])
+    except Exception as e:
+        log("cover lookup failed", job["videoId"], str(e)[:120])
     for root, dirs, files in os.walk(os.path.join(root_dir, artist)):
         for n in dirs + files:
             try:
