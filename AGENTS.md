@@ -192,6 +192,8 @@ on squash merges too.
 - Jellyfin's own subtitle address reads the whole film first (16 to 26 minutes was measured), so never use it for text tracks inside a file unless
   the quick way failed. `streamSubs` asks `GET /api/subtitles?item=&source=&track=&from=` (`server/subtitles.py`) for 5 minutes at a time from where
   you are, adds the lines as they arrive, and starts a new stretch after a jump. Separate subtitle files still come from Jellyfin.
+- The NAS disks read some films at only 2-3 times their playing speed, so every extra second read costs time and competes with the film:
+  keep the start close to the current moment and the reading gentle. Opening the CC menu warms up the English track (`warmSubs`).
 - Changing a text track never restarts the film. Picture ones (PGS, DVD) are drawn into the video by the server, so those do (`subInPicture`).
 - It must be an event stream: the tunnel holds back other kinds of answer until they are complete.
 - Tests: `python3 -m unittest tests.test_subtitles`, `node --test tests/subtitles.js`.

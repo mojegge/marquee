@@ -5689,7 +5689,7 @@ function streamSubs(vid,tr,n,giveUp){
  const session=V,have=[],seen=new Set(),blank=URL.createObjectURL(new Blob(['WEBVTT\n\n'],{type:'text/vtt'}));
  let job=null,fails=0,wait=0,opened=false;
  const live=()=>V===session&&tr.parentNode===vid&&vid.isConnected;
- const slow=setTimeout(()=>{if(live()&&!opened)toast('Loading subtitles…')},1200);
+ const slow=setTimeout(()=>{if(live()&&!opened&&tr.track.mode==='showing')toast('Loading subtitles…')},1200);
  const stop=()=>{clearInterval(timer);clearTimeout(slow);vid.removeEventListener('seeking',look);job?.ctl.abort();job=null;URL.revokeObjectURL(blank)};
  function add(c){
   const key=c.s.toFixed(1)+c.t,shift=session.method==='Transcode'&&!session.hls?session.offset:0;
@@ -5701,7 +5701,7 @@ function streamSubs(vid,tr,n,giveUp){
   const me=job={from,at:from,ctl:new AbortController()};
   let done=false;
   try{
-   const r=await fetch('/api/subtitles?'+qs({item:session.id,source:session.ms.Id,track:n,from:from.toFixed(1)}),{signal:me.ctl.signal,cache:'no-store',headers:{'X-Emby-Token':auth.token}});
+   const r=await fetch('/api/subtitles?'+qs({item:session.id,source:session.ms.Id,track:n,from:from.toFixed(1),...(session.ms.Bitrate>25e6?{big:1}:{})}),{signal:me.ctl.signal,cache:'no-store',headers:{'X-Emby-Token':auth.token}});
    if(!r.ok||!/event-stream/.test(r.headers.get('content-type')||''))throw Error('subtitles '+r.status);
    const reader=r.body.getReader(),text=new TextDecoder();let buf='';
    for(;;){
@@ -5732,22 +5732,35 @@ function streamSubs(vid,tr,n,giveUp){
    if(old.at>old.from)have.push({from:old.from,to:old.at});
    old.ctl.abort();
   }
-  if(job||!vid.readyState||Date.now()<wait)return;
+  if(job||!vid.readyState||Date.now()<wait||seen.size&&tr.track.mode!=='showing')return;   // just warming up: one stretch is enough
   const next=subNext(t,have),end=(session.ms.RunTimeTicks||0)/1e7;
   if(next-t>SUB_AHEAD||end&&next>=end-1)return;
-  read(next===t?Math.max(0,t-6):next);
+  read(next===t?Math.max(0,t-1):next);   // not further back: some films take a second to read two
  }
  const timer=setInterval(look,1000);
  vid.addEventListener('seeking',look);
  tr.src=blank;
- if(vid.readyState)look();else read(Math.max(0,session.startSec-6));   // don't wait for the film to open
+ if(vid.readyState)look();else read(Math.max(0,session.startSec-1));   // don't wait for the film to open
 }
 // Picture subtitles are drawn into the video by the server, so changing those needs a new stream. Text ones never do.
 function subInPicture(){
  const on=V.subs.find(x=>x.Index===V.curSub);
  return V.method==='Transcode'&&(!!on&&(on.DeliveryMethod==='Encode'||!on.IsTextSubtitleStream)||/[?&]SubtitleMethod=Encode/i.test(V.url)&&/[?&]SubtitleStreamIndex=\d/i.test(V.url));
 }
+// Opening the CC menu starts reading the likely track, so it is there by the time it's picked.
+function warmSubs(vid){
+ if(V.curSub>=0||V.burn||subInPicture()||$('track',vid))return;
+ const s=V.subs.find(x=>/^en/i.test(x.Language||'')&&!x.IsForced&&builtInSub(x,V.subs)>=0),n=s?builtInSub(s,V.subs):-1;
+ if(n<0)return;
+ const tr=document.createElement('track');
+ tr.kind='subtitles';tr.label=s.DisplayTitle||'English';tr.srclang='en';
+ vid.appendChild(tr);tr.track.mode='hidden';V.warm=s.Index;
+ streamSubs(vid,tr,n,()=>{const picked=V.curSub===s.Index;addSubTrack(vid,picked)});
+}
 function addSubTrack(vid,whole){
+ const warm=!whole&&V.warm>=0&&V.warm===V.curSub&&$('track',vid);
+ V.warm=null;
+ if(warm){warm.track.mode='showing';return}
  $$('track',vid).forEach(t=>t.remove());
  const s=V.subs.find(x=>x.Index===V.curSub);
  if(!s||V.burn)return;
@@ -5914,6 +5927,7 @@ function openVideoUI(){
   }
   m.innerHTML=`<h4>Subtitles</h4><button data-burn class="${V.burn?'on':''}" ${V.subs.length?'':'disabled'}>${V.burn?'✓ Burn in for TV · Switch back':'Burn in for TV'}</button>${V.subs.length?'':'<small>No subtitle tracks available</small>'}<button data-s="-1" class="${V.curSub===-1?'on':''}">Off</button>${V.subs.map(s=>`<button data-s="${s.Index}" class="${V.curSub===s.Index?'on':''}">${esc(s.DisplayTitle||s.Language||'Track '+s.Index)}</button>`).join('')}${V.auds.length>1?`<h4>Audio</h4>${V.auds.map(a=>`<button data-a="${a.Index}" class="${V.curAudio===a.Index?'on':''}">${esc(a.DisplayTitle||a.Language)}</button>`).join('')}`:''}<h4>Quality</h4>${[['140000000','Original'],['20000000','20 Mbps'],['8000000','8 Mbps'],['3000000','3 Mbps']].map(([v,l])=>`<button data-q="${v}" class="${S.get('vq','140000000')===v?'on':''}">${l}</button>`).join('')}`;
   el.appendChild(m);
+  warmSubs(vid);
   m.onclick=e=>{const b=e.target.closest('button');if(!b)return;const pos=Math.floor(vTime(vid)*1e7);
    if(b.hasAttribute('data-burn')){
     if(V.curSub<0){

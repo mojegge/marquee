@@ -1,12 +1,12 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const vm=require('node:vm'),html=require('node:fs').readFileSync('index.html','utf8');
-const src=html.slice(html.indexOf('const SUB_AHEAD='),html.indexOf('function addSubTrack(vid,whole)'));
+const src=html.slice(html.indexOf('const SUB_AHEAD='),html.indexOf('// Opening the CC menu starts'));
 const tick=()=>new Promise(r=>setTimeout(r,5));
 const text=(Index,o={})=>({Index,IsTextSubtitleStream:true,...o});
 function player(o={}){
  const calls=[],toasts=[];let look;
  const vid={readyState:4,isConnected:true,currentTime:0,seeking:false,on:{},addEventListener(n,f){this.on[n]=f},removeEventListener(n){delete this.on[n]}};
- const cues=[],tr={parentNode:vid,track:{addCue:c=>cues.push(c)}};
+ const cues=[],tr={parentNode:vid,track:{mode:'showing',addCue:c=>cues.push(c)}};
  const ctx=vm.createContext({V:{id:'film',ms:{Id:'file',RunTimeTicks:6000e7},method:'Transcode',hls:true,offset:0,startSec:0,subs:[],url:'',...o},
   vTime:v=>v.currentTime,qs:p=>new URLSearchParams(p).toString(),auth:{token:'t'},toast:t=>toasts.push(t),
   URL:{createObjectURL:()=>'blob:',revokeObjectURL(){}},Blob,TextDecoder,AbortController,Date,setTimeout:()=>0,clearTimeout(){},
@@ -33,7 +33,7 @@ test('tracks are counted inside the file, without separate or picture ones confu
 test('lines show as they arrive, also when split in the middle, and the next stretch follows on',async()=>{
  const p=player();p.vid.currentTime=100;
  p.x.streamSubs(p.vid,p.tr,0,()=>assert.fail());
- assert.equal(p.calls[0].from,94);
+ assert.equal(p.calls[0].from,99);
  p.calls[0].open();await tick();
  p.calls[0].send('event: ready\ndata: {}\n\ndata: {"s":101,"e":10');await tick();
  assert.equal(p.cues.length,0);
@@ -49,9 +49,9 @@ test('a jump reads from the new place, jumping back to a read part reads nothing
  p.calls[0].open();await tick();
  p.calls[0].send('event: end\ndata: {"to":300}\n\n');p.calls[0].close();await tick();
  p.vid.currentTime=3000;p.vid.seeking=true;p.vid.on.seeking();
- assert.equal(p.calls[1].from,2994);
+ assert.equal(p.calls[1].from,2999);
  p.vid.currentTime=1500;p.vid.on.seeking();
- assert(p.calls[1].signal.aborted);assert.equal(p.calls[2].from,1494);
+ assert(p.calls[1].signal.aborted);assert.equal(p.calls[2].from,1499);
  p.vid.currentTime=50;p.vid.on.seeking();
  assert(p.calls[2].signal.aborted);assert.equal(p.calls.length,3);
 });
@@ -69,6 +69,13 @@ test('falls back to the old way when it cannot be read, and stops when another t
  const q=player();q.x.streamSubs(q.vid,q.tr,0,()=>assert.fail());
  q.tr.parentNode=null;q.look();
  assert(q.calls[0].signal.aborted);assert(!q.running());
+});
+test('a track that is only warming up reads one stretch until it is picked',async()=>{
+ const p=player();p.tr.track.mode='hidden';p.x.streamSubs(p.vid,p.tr,0,()=>assert.fail());
+ p.calls[0].open();await tick();
+ p.calls[0].send('data: {"s":1,"e":2,"t":"Hi"}\n\nevent: end\ndata: {"to":300}\n\n');p.calls[0].close();await tick();
+ p.vid.currentTime=280;p.look();assert.equal(p.calls.length,1);
+ p.tr.track.mode='showing';p.look();assert.equal(p.calls[1].from,300);
 });
 test('only picture subtitles need a new stream',()=>{
  const on=(o,curSub,subs)=>player({curSub,subs,...o}).x.subInPicture();
