@@ -32,7 +32,8 @@ needed, and none should be added to this public repo.
 ## Swiping the player
 - Left is the next song, right the previous one, up on the mini player opens Now Playing and down puts it away. By touch (it follows
   the finger) or two fingers on a trackpad; one swipe is one song. It is the "swipe the player" block in `index.html`.
-- Now Playing and the remote screen share `#np`: get it with `npEl()` and close it with `npLeave()`, or it won't glide. It stays in the
+- Now Playing and the remote screen share `#np`: get it with `npEl()`, close it with `npLeave()`, and call `npDress(el)` after
+  redrawing it. It grows out of the small player: `npLook()` says how each part looks at any point between the two. It stays in the
   page for a moment while it leaves, so check `npOpen`, not whether `#np` exists. Test: `node tests/swipe.js` (needs Playwright).
 
 ## Animations

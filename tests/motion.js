@@ -30,8 +30,16 @@ const assert=require('node:assert');
   await p.evaluate(()=>{let q=true;audioPaused=()=>q;window.flip=()=>{q=!q;renderMini();renderNP()}});
   for(let i=0;i<9;i++)await p.evaluate(()=>flip());
   await wait(ms*2);
-  const left=await p.evaluate(()=>({n:document.querySelector('#np').getAnimations({subtree:true}).length,big:getComputedStyle(document.querySelector('#np .big')).transform,blur:document.querySelectorAll('#np .blur').length,out:document.querySelectorAll('.coverOut,.fx,.gone').length}));
+  const left=await p.evaluate(()=>({n:document.querySelector('#np').getAnimations({subtree:true}).filter(a=>!a.animationName).length,big:getComputedStyle(document.querySelector('#np .big')).transform,blur:document.querySelectorAll('#np .blur').length,out:document.querySelectorAll('.coverOut,.fx,.gone').length}));
   assert.deepEqual(left,{n:1,big:'none',blur:1,out:0});
+  // the cover grows out of the small player's, also when the player is redrawn on the way, and leaves nothing behind
+  await p.evaluate(()=>history.back());await wait(ms*1.6);assert.equal(await p.locator('#np,#npDim').count(),0);
+  const at=q=>p.evaluate(q=>{const r=document.querySelector(q).getBoundingClientRect();return[r.left,r.top,r.width].map(Math.round)},q),near=(a,b,why)=>assert(a.every((x,i)=>Math.abs(x-b[i])<4),why+': '+a+' / '+b);
+  const small=await at('#mini .art');await p.evaluate(()=>{openNP();npHold(document.querySelector('#np'),0)});near(await at('#np .big'),small,'starts on the small cover');
+  await p.evaluate(()=>npHold(document.querySelector('#np'),.5));const half=await at('#np .big');await p.shot(name+'-8-half');
+  await p.evaluate(()=>renderNP());near(await at('#np .big'),half,'a redraw while held');
+  await p.evaluate(()=>npGlide(document.querySelector('#np'),1));await wait(ms*.15);await p.evaluate(()=>renderNP());assert.equal(await p.evaluate(()=>document.querySelector('#np .big').getAnimations().length>0),true,'a redraw on the way carries on');
+  await wait(ms*1.6);assert.equal(await p.evaluate(()=>[...document.querySelectorAll('#np,#np .in,#np .in>*')].every(x=>!x.style.translate&&!x.style.opacity&&getComputedStyle(x).opacity==='1')),true,'settles clean');await p.shot(name+'-9-open');
   // a menu opens, and its copy leaves
   await p.locator('#np-device').click();await wait(ms*.2);await p.shot(name+'-7-menu');await wait(ms);
   await p.locator('.queueMenu button[value=cancel]').click();assert.equal(await p.locator('dialog.queueMenu').count(),0);assert.equal(await p.locator('.queueMenu.gone').count(),1);
