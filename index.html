@@ -1440,7 +1440,7 @@ function userJobs(){
  }
  return jobCache;
 }
-async function mapi(path,opt={}){const r=await fetch(MUSIC_API+path,{...opt,headers:{'X-Emby-Token':auth.token,'Content-Type':'application/json'}});if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error||r.status)}return r.json()}
+async function mapi(path,opt={}){const r=await fetch(MUSIC_API+path,{...opt,headers:{'X-Emby-Token':auth.token,'Content-Type':'application/json'}});if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error||"The music service isn't answering right now. Please try again in a minute.")}return r.json()}
 const ytTrack=x=>({Id:'yt:'+x.videoId,Name:x.title,Artists:x.artists,AlbumArtist:x.artists[0]||'',Album:x.album,RunTimeTicks:(x.duration||0)*1e7,Type:'Audio',yt:x});
 async function ytFetch(v){if(!MUSIC_API)return[];const r=await mapi('/search?q='+encodeURIComponent(v));ytOk=true;const items=(r.results||[]).map(ytTrack);lastYt={q:v,items};return items}
 function catalogRow(label,cards){
@@ -4936,7 +4936,7 @@ async function route(){
   else if(p==='import')await importPage(a);
   else if(p==='add-album')await addAlbumPage();
   else await homePage();
- }catch(e){if(auth?.token)main().innerHTML=`<div class="page"><div class="empty">Something went wrong: ${esc(e.message)}<br><br><button class="btn" onclick="route()">Try again</button></div></div>`}
+ }catch(e){console.error(e);if(auth?.token)main().innerHTML=`<div class="page"><div class="empty">${navigator.onLine?"This page didn't load. Give it another go in a moment.":"You're offline. Connect to the internet and try again."}<br><br><button class="btn" onclick="route()">Try again</button></div></div>`}
  renderMini();
 }
 window.addEventListener('hashchange',()=>{if(!vpOpen&&!npOpen){route();if(!location.hash.startsWith('#/item/')||true)window.scrollTo(0,0)}});
