@@ -202,6 +202,9 @@ select.chip{appearance:none;-webkit-appearance:none;padding-right:14px}
 @keyframes mvLight{from{translate:-28% -24%}50%{translate:20% -10%}to{translate:-6% 28%}}
 body:has(#np) .dhero .move *{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.move{display:none}}
+/* the artist's own animation, when the album has one: fades in over the cover once it really plays */
+.loop{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .5s}
+.loop.on{opacity:1}.move:has(~.loop.on){visibility:hidden;transition:visibility 0s .5s}
 #np .npI{display:flex;align-items:center;gap:14px;width:100%}#np .npT{flex:1;min-width:0}
 #np .npT>*{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
 #np .npT .tt{font-size:23px;font-weight:800;line-height:1.25}#np .npT .ta{color:#ffffffb8;font-size:17px;font-weight:500;line-height:1.4;padding:0}
@@ -1666,6 +1669,7 @@ async function albumPage(it){
  tr.forEach((t,i)=>{if(discs&&t.ParentIndexNumber!==lastDisc){lastDisc=t.ParentIndexNumber;h+=`<h2 style="margin:18px 10px 6px;font-size:14px;color:var(--dim)">Disc ${lastDisc||1}</h2>`}h+=trackRow(t,i,isPl)});
  h+=`</div><div id="more-by"></div></div>`;
  main().innerHTML=h;window.scrollTo(0,0);
+ if(!isPl)loopOn($('.dhero .poster'),it.AlbumArtists?.[0]?.Name||it.AlbumArtist,it.Name,'page');
  bindTracks($('#tl'),tr);
  $('#addCollection').onclick=()=>queueMenu(tr,it.Name,-1,'library:'+it.Id);
  $('#pa').onclick=()=>playTracks(tr,0);
@@ -3435,7 +3439,7 @@ function settingsPage(){
  <label>Home address (tried first)</label><input id="s1" value="${esc(auth.servers[0]||'')}">
  <label>Away address (used when the home one doesn't answer)</label><input id="s2" value="${esc(auth.servers[1]||'')}" placeholder="https://your-public-jellyfin-address">
  <label for="glass">Liquid Glass</label><select id="glass"><option value="0">Off</option><option value="1">On</option></select><small>Translucent, softly layered surfaces. This setting stays on this device.</small>
- <label for="moving">Moving covers</label><select id="moving"><option value="1">On</option><option value="0">Off</option></select><small>Album covers drift gently on Now Playing and album pages. This setting stays on this device.</small>
+ <label for="moving">Moving covers</label><select id="moving"><option value="1">On</option><option value="0">Off</option></select><small>Plays the artist's own animated cover when the album has one, about 5 MB each. Other covers drift gently. This setting stays on this device.</small>
  <label>Video quality</label><select id="q"><option value="140000000">Original (best)</option><option value="40000000">40 Mbps</option><option value="20000000">20 Mbps</option><option value="8000000">8 Mbps (mobile data)</option><option value="3000000">3 Mbps</option></select>
  <label for="musicFilter">Explicit music</label><select id="musicFilter"><option value="0">Show all music</option><option value="1">Hide explicit music</option></select><small>Applies to this account. Unrated music stays visible.</small>
  <label>Automatic lyrics lookup</label><select id="autoLyrics"><option value="0">Jellyfin and imported files only</option><option value="1">Search LRCLIB and Genius using song details</option></select>
@@ -4594,6 +4598,7 @@ function renderNP(){
  $('#np-rep').onclick=()=>{Q.repeat=Q.repeat==='off'?'all':Q.repeat==='all'?'one':'off';renderNP()};
  npGoButtons(t);
  const sk=$('#np-seek');sk.oninput=()=>{sk.dragging=true;$('#np-cur').textContent=clock(sk.value/100*aDur())};sk.onchange=()=>{audio.currentTime=sk.value/100*aDur();sk.dragging=false};
+ loopOn($('#np .big'),t.AlbumArtist||t.Artists?.[0],t.Album,'np',t.Artists?.[0]);
  blurFade(el);npDress(el);redrawn('#np');
 }
 /* ---------- swipe the player: left for the next song, right for the previous one, up to open it, down to put it away ---------- */
@@ -4651,7 +4656,7 @@ function npDress(el){
 }
 // Carries on from wherever the player is now, so letting go halfway or changing your mind never jumps
 function npGlide(el,to,done){
- const from=npNow(el);npClear(el);el.held=false;el.leaving=!!done;el.from=from;el.to=to;
+ const from=npNow(el);npClear(el);el.held=false;el.leaving=!!done;loopPlay();el.from=from;el.to=to;
  const finish=()=>{npClear(el);el.p=to;if(done){el.remove();$('#npDim')?.remove();return}el.style.opacity='';el.classList.remove('moving');const d=$('#npDim');if(d)d.style.opacity=.62};
  if(still()||from===to){finish();return}
  el.classList.add('moving');el.ms=done?CLOSE_MS:OPEN_MS;
@@ -4675,6 +4680,38 @@ function coverMove(){
  const at=`style="animation-delay:-${(performance.now()/1000).toFixed(2)}s"`;
  return`<span class="move" aria-hidden="true"><i ${at}></i><b ${at}></b></span>`;
 }
+// The artist's own animated cover, for albums that have one (server/animated.py finds it and keeps it on the NAS).
+const loopIds=new Map(),loops={}; // one <video> per place: the player is redrawn often, and a new video each time would flash
+function loopFind(artist,album){
+ const k=artist+'\n'+album;
+ if(!loopIds.has(k))loopIds.set(k,mapi('/animated?'+qs({artist,album})).then(r=>r.id||'').catch(()=>{setTimeout(()=>loopIds.delete(k),60000);return''}));
+ return loopIds.get(k);
+}
+async function loopOn(box,artist,album,place,other){
+ if(!box||!artist||!album||!MUSIC_API||!navigator.onLine||navigator.connection?.saveData||still()||!S.get('coverMotion',true))return;
+ const old=loops[place],k=artist+'\n'+album;
+ if(old?.k===k){box.append(old.v);loopPlay();return}
+ let id=await loopFind(artist,album);
+ if(!id&&other&&other!==artist)id=await loopFind(other,album);
+ if(!id||!box.isConnected||!auth)return;
+ const v=document.createElement('video');
+ v.className='loop';v.muted=v.defaultMuted=v.loop=v.playsInline=v.disableRemotePlayback=v.disablePictureInPicture=true;
+ v.setAttribute('aria-hidden','true');v.tabIndex=-1;
+ v.addEventListener('timeupdate',()=>v.classList.add('on'),{once:true});
+ v.src=MUSIC_API+'/animated/'+id+'?'+qs({api_key:auth.token});
+ if(loops[place])loopSee.unobserve(loops[place].v);
+ loops[place]={k,v};box.append(v);loopSee.observe(v);loopPlay();
+}
+// Only play what can be seen: not scrolled away, not under the player, not with the screen off
+const loopSee=new IntersectionObserver(es=>{for(const e of es)e.target.seen=e.isIntersecting;loopPlay()});
+function loopPlay(){
+ const np=$('#np');
+ for(const{v}of Object.values(loops)){
+  if(!v.isConnected)continue;
+  if(v.seen!==false&&!document.hidden&&(!np||np.leaving||np.contains(v)))v.play().catch(()=>{});else v.pause();
+ }
+}
+document.addEventListener('visibilitychange',loopPlay);
 // The old cover carries on out while the new one comes in. It sits outside the player, which is redrawn with the new song.
 function coverOut(d){
  const big=$('#np .big');if(!big||still())return;
@@ -4682,7 +4719,8 @@ function coverOut(d){
  g.className='coverOut';
  Object.assign(g.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px',backgroundImage:c.backgroundImage,borderRadius:c.borderRadius,opacity:c.opacity});
  if($('.move',big))g.innerHTML=coverMove();
- document.body.append(g);
+ const v=$('.loop',big);if(v)g.append(v);
+ document.body.append(g);v?.play().catch(()=>{});
  g.animate([{translate:'0 0',opacity:c.opacity},{translate:-d*coverWay(r.width)+'px 0',opacity:0}],{duration:SWIPE_MS,easing:GLIDE,fill:'forwards'}).onfinish=()=>g.remove();
 }
 // The blurred colours behind the player melt into the next song's

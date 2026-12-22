@@ -42,7 +42,7 @@ const assert=require('node:assert');
   await wait(ms*1.6);assert.equal(await p.evaluate(()=>[...document.querySelectorAll('#np,#np .in,#np .in>*')].every(x=>!x.style.translate&&!x.style.opacity&&getComputedStyle(x).opacity==='1')),true,'settles clean');await p.shot(name+'-9-open');
   // a menu opens, and its copy leaves
   await p.locator('#np-device').click();await wait(ms*.2);await p.shot(name+'-7-menu');await wait(ms);
-  await p.locator('.queueMenu button[value=cancel]').click();assert.equal(await p.locator('dialog.queueMenu').count(),0);assert.equal(await p.locator('.queueMenu.gone').count(),1);
+  await p.locator('.queueMenu button[value=cancel]').click();await wait(30);assert.equal(await p.locator('dialog.queueMenu').count(),0);assert.equal(await p.locator('.queueMenu.gone').count(),1);
   await wait(400);assert.equal(await p.locator('.queueMenu').count(),0);
   await p.evaluate(()=>history.back());await wait(ms*1.6);assert.equal(await p.y(),null);
   // scrolled to the bottom, everything can be seen
