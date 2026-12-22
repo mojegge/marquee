@@ -5295,6 +5295,7 @@ async function playVideo(id,startTicks,opts={}){
   if(!vid.isConnected)return;
   if(window.Hls?.isSupported()){
    const h=hlsObj=new Hls({autoStartLoad:false});
+   h.on(Hls.Events.FRAG_LOADING,(_,data)=>{h.arriving=data.frag});
    h.on(Hls.Events.MANIFEST_PARSED,()=>{
     if(h!==hlsObj)return;
     // For HDR films Jellyfin lists the original picture and a converted copy. Converting 4K is slower than watching it, so take the original.
@@ -5403,7 +5404,14 @@ function openVideoUI(){
   guard?.reset();
   $('#vspin',el).classList.remove('hidden');
   auto?.waiting();
-  timer=setTimeout(()=>vid.restartStream(),session.converted?45000:session.external?15000:session.opts.compat?20000:10000);
+  // A big film that is still arriving is not stuck: restarting it would throw away what came and drop the quality.
+  let seen='',extra=5;
+  const late=()=>{
+   const part=session.external?null:hlsObj?.arriving,now=part?.stats?.loaded?part.sn+':'+part.stats.loaded:'';
+   if(now&&now!==seen&&extra-->0){seen=now;timer=setTimeout(late,4000);return}
+   vid.restartStream();
+  };
+  timer=setTimeout(late,session.converted?45000:session.external?15000:session.opts.compat?20000:10000);
  }
  waitForStream();
  vid.addEventListener('waiting',()=>{if(!vid.paused)waitForStream()});
