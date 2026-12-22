@@ -27,6 +27,10 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 input,select{font:inherit;color:inherit}
 /* It should feel like an app: no pinch or double-tap zoom, no selecting text, no long-press menus. Text boxes still work as normal. */
 html{touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* The player is swiped by hand (see swipeSkip): the browser may only scroll it up and down */
+#mini,#mini *{touch-action:none}#np,#np *{touch-action:pan-y}#np input[type=range]{touch-action:none}#np .in{overflow-x:hidden;overscroll-behavior:contain}
+#np.moving{will-change:translate;border-radius:28px 28px 0 0}
+.coverOut{position:fixed;z-index:61;pointer-events:none;background:var(--panel2) center/cover}
 input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 a,img{-webkit-user-drag:none}
 /* iPhones zoom in on any text box smaller than 16px */
@@ -4363,6 +4367,7 @@ function renderMini(){
  glassLens($('#mini'));refreshAudioOutput();rcRefresh();$('#m-cast').onclick=rcPick;
  $('#m-pp').onclick=toggleAudio;$('#m-next').onclick=()=>next();$('#m-prev').onclick=prev;
  $('#mini .info').onclick=$('#mini .art').onclick=()=>openNP();
+ swipeIn('#mini');
 }
 let npOpen=false,npQueue=false,npLyrics=false;
 let lyricTrack,lyricRequest;
@@ -4476,7 +4481,7 @@ async function showLyrics(t){
  syncLyrics();
 }
 function openNP(){npOpen=true;renderNP();history.pushState({np:1},'',location.hash)}
-function closeNP(){npOpen=false;$('#np')?.remove()}
+function closeNP(){npOpen=false;npLeave()}
 window.addEventListener('popstate',()=>{if(RC.view){closeRemote()}if(npOpen){closeNP()}if(vpOpen){closeVideo()}});
 window.addEventListener('offline',()=>{if(savedSongs.size&&!npOpen&&!vpOpen&&$('#main'))downloadsPage()});
 // Where a song's album and artist open: a library page by id, or the online catalogue for a streamed song.
@@ -4506,7 +4511,7 @@ function npGoButtons(t){
 }
 function renderNP(){
  if(!npOpen)return;const t=Q.list[Q.i];if(!t)return;
- let el=$('#np');if(!el){el=document.createElement('div');el.id='np';document.body.appendChild(el)}
+ const el=npEl();
  el.classList.toggle('paused',audioPaused());
  const fav=t.UserData?.IsFavorite;
  el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-lyrics" aria-pressed="${npLyrics}">Lyrics</button><button id="np-device" aria-label="Device download options" style="min-width:36px;height:40px">${savedSongs.has(t.Id)?ic('check','width=19 height=19'): "•••"}</button><button id="np-cast" aria-label="Your devices" hidden>${ic('cast','width=24 height=24')}</button><button id="np-q" aria-label="Queue">${ic('list','width=24 height=24')}</button></div>
@@ -4530,6 +4535,148 @@ function renderNP(){
  $('#np-artist').onclick=()=>npGo(npPages(t).artist);
  npGoButtons(t);
  const sk=$('#np-seek');sk.oninput=()=>{sk.dragging=true;$('#np-cur').textContent=clock(sk.value/100*aDur())};sk.onchange=()=>{audio.currentTime=sk.value/100*aDur();sk.dragging=false};
+ blurFade(el);swipeIn('#np');
+}
+/* ---------- swipe the player: left for the next song, right for the previous one, up to open it, down to put it away ---------- */
+const SWIPE_PARTS={'#mini':['.art','.info'],'#np':['.big','.tt','.ta','#verses']},SWIPE_MS=340,GLIDE='cubic-bezier(.22,1,.36,1)';
+const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+let swiped=null; // the last skip made by a swipe: the new song slides in from that side, also when the player is redrawn meanwhile
+const swipeBox=el=>el.closest?.('input')?null:el.closest?.('#mini,#np');
+const swipeParts=id=>$$(SWIPE_PARTS[id].map(x=>id+' '+x).join());
+// The full player (this device's or another's). It rises when it's new, and comes back if it was on its way out.
+function npEl(){
+ let el=$('#np');
+ if(!el){el=document.createElement('div');el.id='np';document.body.appendChild(el);el.style.translate=`0 ${innerHeight}px`;npGlide(el,0)}
+ else if(el.leaving)npGlide(el,0);
+ return el;
+}
+// Carries on from wherever the player is now, so letting go halfway or changing your mind never jumps
+function npGlide(el,to,done){
+ const from=parseFloat(getComputedStyle(el).translate.split(' ')[1])||0;
+ el.glide?.cancel();el.leaving=!!done;
+ const finish=()=>{el.glide=null;if(done){el.remove();return}el.style.translate='';el.classList.remove('moving')};
+ if(still()||from===to){finish();return}
+ el.classList.add('moving');el.style.translate=`0 ${to}px`;
+ el.glide=el.animate([{translate:`0 ${from}px`},{translate:`0 ${to}px`}],{duration:done?320:420,easing:GLIDE});
+ el.glide.onfinish=finish;
+}
+function npLeave(){const el=$('#np');if(el&&!el.leaving)npGlide(el,innerHeight,true)}
+function npHold(el,y){el.glide?.cancel();el.glide=null;el.classList.add('moving');el.style.translate=`0 ${Math.max(0,y)}px`}
+function swipeIn(id){
+ const at=swiped?performance.now()-swiped.at:SWIPE_MS;
+ if(at>=SWIPE_MS||still())return;
+ for(const el of swipeParts(id)){
+  const from=swiped.d*(el.classList.contains('big')?el.offsetWidth+30:70);
+  el.animate([{translate:from+'px 0',opacity:0},{translate:'0 0',opacity:1}],{duration:SWIPE_MS,easing:GLIDE}).currentTime=at;
+ }
+}
+// The old cover carries on out while the new one comes in. It sits outside the player, which is redrawn with the new song.
+function coverOut(d){
+ const big=$('#np .big');if(!big||still())return;
+ const r=big.getBoundingClientRect(),c=getComputedStyle(big),g=document.createElement('div');
+ g.className='coverOut';
+ Object.assign(g.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px',backgroundImage:c.backgroundImage,borderRadius:c.borderRadius,opacity:c.opacity});
+ document.body.append(g);
+ g.animate([{translate:'0 0',opacity:c.opacity},{translate:-d*(r.width+30)+'px 0',opacity:0}],{duration:SWIPE_MS,easing:GLIDE,fill:'forwards'}).onfinish=()=>g.remove();
+}
+// The blurred colours behind the player melt into the next song's
+function blurFade(el){
+ const now=$('.blur',el);if(!now)return;
+ const pic=now.style.backgroundImage,t=performance.now();
+ if(el.pic&&el.pic!==pic)el.melt={from:el.pic,at:t};
+ el.pic=pic;
+ if(!el.melt||t-el.melt.at>=600||still())return;
+ const old=now.cloneNode();old.style.backgroundImage=el.melt.from;now.before(old);
+ const a=now.animate([{opacity:0},{opacity:1}],{duration:600,easing:'ease'});a.currentTime=t-el.melt.at;a.onfinish=()=>old.remove();
+}
+// d: 1 is the next song, -1 the previous one. Always a whole song, where the back button first restarts the one playing.
+function swipeSkip(d){
+ const dev=RC.view?RC.devs.find(x=>x.id===RC.view):Q.list[Q.i]?null:rcPlaying()[0];
+ if(RC.view||dev){
+  const s=dev?.state;if(s?.kind!=='music')return;
+  const i=s.qi+d,t=s.q?.[i];
+  if(t)rcSend(dev,{do:'jump',i:s.lo+i,id:t.Id});else if(d>0&&s.repeat==='all')rcSend(dev,{do:'next'});
+  return;
+ }
+ if(!Q.list[Q.i+d]&&!(d>0&&Q.repeat==='all')){toast(d>0?'That was the last song':'This is the first song');return}
+ coverOut(d);swiped={d,at:performance.now()};
+ if(d>0)next();else{report(true);Q.i--;startTrack()}
+}
+function openPlayer(){
+ if(Q.list[Q.i])openNP();else{const d=rcPlaying()[0];if(d)openRemote(d.id)}
+ return $('#np');
+}
+const swipeTop=(el,box)=>{for(;el&&el!==box.parentElement;el=el.parentElement)if(el.scrollTop>0)return false;return true};
+document.addEventListener('touchstart',e=>{
+ const box=swipeBox(e.target);if(!box||e.touches.length>1||box.leaving)return;
+ const el=e.target,id='#'+box.id,p=e.touches[0],x0=p.clientX,y0=p.clientY,top=id==='#np'&&swipeTop(el,box);
+ let way='',np=box,dx=0,dy=0,trail=[[e.timeStamp,x0,y0]];
+ const slide=x=>{for(const part of swipeParts(id)){part.style.translate=x?x+'px 0':'';part.style.opacity=x?Math.max(.3,1-Math.abs(x)/420):''}};
+ const back=()=>{ // not far enough: ease back to the middle
+  const from=swipeParts(id).map(x=>x.style.translate);slide(0);
+  if(!still())swipeParts(id).forEach((x,i)=>from[i]&&x.animate([{translate:from[i]},{translate:'0 0'}],{duration:300,easing:GLIDE}));
+ };
+ const move=ev=>{
+  if(ev.touches.length>1){end();return}
+  const q=ev.touches[0];dx=q.clientX-x0;dy=q.clientY-y0;
+  if(!way){
+   const w=Math.abs(dx)>Math.abs(dy)?'side':id==='#mini'?dy<0?'up':'':top&&dy>0?'down':'';
+   if(Math.hypot(dx,dy)<6){if(w&&ev.cancelable)ev.preventDefault();return} // too early to tell, but Safari would start scrolling
+   if(!w){end();return}
+   way=w;
+   if(way==='up'){np=openPlayer();if(!np){way='';end();return}}
+  }
+  if(ev.cancelable)ev.preventDefault();
+  trail.push([ev.timeStamp,q.clientX,q.clientY]);trail=trail.filter(v=>ev.timeStamp-v[0]<100);
+  if(way==='side')slide(dx);else npHold(np,way==='up'?innerHeight+dy:dy);
+ };
+ const end=ev=>{
+  // On the element itself: it keeps getting the touch even if the player is redrawn under the finger
+  el.removeEventListener('touchmove',move);el.removeEventListener('touchend',end);el.removeEventListener('touchcancel',end);
+  if(!way)return;
+  const [t,x,y]=trail[0],t1=trail.at(-1)[0],lifted=ev?.type==='touchend';
+  const ms=lifted&&ev.timeStamp-t1<90&&t1>t?t1-t:Infinity; // held still before letting go: no speed
+  if(way==='side'){
+   const s=Math.sign(dx),speed=(x0+dx-x)/ms*s,d=-s;
+   if(lifted&&(Math.abs(dx)>30&&speed>.3||Math.abs(dx)>70&&speed>-.2)){
+    const n=Q.i;swipeSkip(d);if(Q.i===n)back();else slide(0);
+   }else back();
+   return;
+  }
+  if(!np.isConnected||np.leaving)return;
+  const speed=(y0+dy-y)/ms; // downwards is positive
+  const show=way==='up'?lifted&&speed<.2&&(speed<-.3||dy<-innerHeight*.25):!(lifted&&speed>-.2&&(speed>.5&&dy>30||dy>innerHeight*.22));
+  if(show)npGlide(np,0);else history.back(); // going back puts the player away, from where it is now
+ };
+ el.addEventListener('touchmove',move,{passive:false});el.addEventListener('touchend',end);el.addEventListener('touchcancel',end);
+},{passive:true});
+// Two fingers on a trackpad. The page keeps gliding after the fingers lift, so one swipe counts once: until it goes quiet, or a sideways one clearly speeds up again.
+{
+ let x=0,y=0,last=0,firedAt=0,peak=0,low=0,g=null;
+ addEventListener('wheel',e=>{
+  if(e.ctrlKey||e.shiftKey)return;
+  const now=e.timeStamp,k=e.deltaMode?16:1,dx=e.deltaX*k,dy=e.deltaY*k;
+  if(now-last>180||!g){
+   const box=swipeBox(e.target);x=y=0;
+   // A mouse wheel moves in big steps from the start. Only a trackpad opens and closes the player.
+   g={id:box&&!box.leaving?'#'+box.id:'',top:!!box&&swipeTop(e.target,box),pad:!e.deltaMode&&Math.abs(dy)<40,axis:'',done:false};
+  }
+  last=now;if(!g.id)return;
+  if(g.done){
+   const v=Math.abs(dx);if(g.axis!=='x')return;
+   if(v>peak)low=peak=v;else low=Math.min(low,v);
+   if(now-firedAt<400||low>peak/3||v<low*3+15)return;
+   x=0;g.done=false;
+  }
+  x=Math.sign(x)===-Math.sign(dx)?dx:x+dx;y+=dy;
+  if(!g.axis&&Math.abs(x)+Math.abs(y)>15)g.axis=Math.abs(x)>Math.abs(y)?'x':'y';
+  if(g.axis==='x'&&Math.abs(x)>=60){g.done=true;firedAt=now;low=peak=Math.abs(dx);swipeSkip(Math.sign(x))}
+  else if(g.axis==='y'&&g.pad&&Math.abs(y)>=80){
+   g.done=true;
+   if(g.id==='#mini'&&y>0)openPlayer();
+   else if(g.id==='#np'&&y<0&&g.top&&(npOpen||RC.view))history.back();
+  }
+ },{passive:true});
 }
 
 /* ---------- watch together: everyone's player follows one timeline kept by server/together.py ---------- */
@@ -4874,11 +5021,11 @@ function rcPick(){
  sheet.showModal();
 }
 function openRemote(id){if(npOpen)closeNP();else history.pushState({rc:1},'',location.hash);RC.view=id;RC.sig='';renderRemote()}
-function closeRemote(){RC.view=null;$('#np')?.remove()}
+function closeRemote(){RC.view=null;npLeave()}
 function renderRemote(){
  if(!RC.view)return;
  const d=RC.devs.find(x=>x.id===RC.view);
- let el=$('#np');if(!el){el=document.createElement('div');el.id='np';document.body.appendChild(el)}
+ const el=npEl();
  const s=d?.state||{kind:'idle'},music=s.kind==='music',art=rcArt(s);
  const canHere=music&&s.q?.length||s.kind==='video'&&s.vid;
  el.classList.toggle('paused',!!s.paused);

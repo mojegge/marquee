@@ -29,6 +29,12 @@ needed, and none should be added to this public repo.
   plus the CSS next to `input,select`. Text boxes keep selecting and pasting, and text boxes on phones must be at least 16px or iPhones zoom in.
 - Only sideways wheel events with nothing left to scroll are cancelled. Never cancel an up/down wheel or touch: that froze the page once.
 
+## Swiping the player
+- Left is the next song, right the previous one, up on the mini player opens Now Playing and down puts it away. By touch (it follows
+  the finger) or two fingers on a trackpad; one swipe is one song. It is the "swipe the player" block in `index.html`.
+- Now Playing and the remote screen share `#np`: get it with `npEl()` and close it with `npLeave()`, or it won't glide. It stays in the
+  page for a moment while it leaves, so check `npOpen`, not whether `#np` exists. Test: `node tests/swipe.js` (needs Playwright).
+
 ## Music service (`server/`)
 - `server/app.py` is a small Python service on the NAS (instant YouTube Music
   search, streaming proxy, "Add to NAS"). The site reaches it same-origin at
