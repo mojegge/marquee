@@ -69,7 +69,7 @@ needed, and none should be added to this public repo.
 
 ## Moving covers
 - `loopOn()` plays the artist's own animated cover on Now Playing and album pages when the album has one. `server/animated.py` finds it
-  (iTunes Search API, then the public album page, same artist and album, this edition first and then another) and keeps the loop in `/app/data/animated`, never in this
+  (iTunes Search API for the artist's list of albums, then the public album page, same artist and album, this edition first and then another) and keeps the loop in `/app/data/animated`, never in this
   repo. No key, sign-in or borrowed token, nothing protected, and no video conversion. Many albums have none: remembered for 14 days.
   Keep the gap between searches, Apple turns away more. Tests: `python -m unittest tests.test_animated`, `node tests/loop.js`.
 - `coverMove()` makes every other cover drift with CSS alone, also on the remote screen.

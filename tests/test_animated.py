@@ -35,9 +35,19 @@ class Animated(unittest.TestCase):
         rows = [{"artistName": "Ana", "collectionName": n, "collectionViewUrl": f"https://music.apple.com/gb/album/{i}?uo=4"}
                 for i, n in enumerate(["Blue", "Blue (Deluxe)", "Blue - EP", "BLUE [Explicit]"])]
         rows.append({"artistName": "Ana Tribute", "collectionName": "Blue", "collectionViewUrl": "https://music.apple.com/gb/album/9"})
-        with mock.patch.object(animated, "get", return_value=json.dumps({"results": rows})):
-            self.assertEqual([p[-1] for p in animated.pages("Ana", "Blue")], ["0", "2", "3"])      # the deluxe one is the fourth
-            self.assertEqual([p[-1] for p in animated.pages("Ana", "Blue (Deluxe)")], ["1", "0", "2"])
+        self.assertEqual([p[-1] for p in animated.matches(rows, "Ana", "Blue")], ["0", "2", "3", "1"])      # the deluxe one last
+        self.assertEqual([p[-1] for p in animated.matches(rows, "Ana", "Blue (Deluxe)")], ["1", "0", "2", "3"])
+
+    def test_album_missing_from_search(self):
+        row = lambda who, name, n, i=7: {"artistName": who, "artistId": i, "collectionName": name, "collectionViewUrl": f"https://music.apple.com/gb/album/{n}"}
+        asked = []
+        def itunes(what, **q):
+            asked.append(what)
+            return [row("Ana", "Red - Single", 1), row("Ana Tribute", "Blue", 2, 8)] if what == "search" else [{"artistName": "Ana"}, row("Ana", "Blue", 3), row("Ana", "Green", 4)]
+        with mock.patch.object(animated, "itunes", itunes):
+            self.assertEqual(animated.pages("Ana", "Blue"), ["https://music.apple.com/gb/album/3"])
+            self.assertEqual(animated.pages("Ana", "Green"), ["https://music.apple.com/gb/album/4"])
+            self.assertEqual(asked, ["search", "lookup"])       # the second album came from the kept list
 
     def test_names(self):
         same = animated.album_name
