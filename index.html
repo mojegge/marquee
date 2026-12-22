@@ -181,6 +181,17 @@ select.chip{appearance:none;-webkit-appearance:none;padding-right:14px}
 #np .top{width:100%;display:flex;justify-content:space-between;align-items:center}
 #np .big{width:min(78vw,420px,max(150px,calc(100vh - 430px)));flex-shrink:0;aspect-ratio:1;border-radius:16px;background:var(--panel2) center/cover;box-shadow:0 30px 80px #000c;transition:transform .3s}
 #np.paused .big{transform:scale(.9)}
+/* moving covers: the still picture drifts and light passes over it. Only compositor properties, so it stays cheap on phones. */
+#np .big,.dhero .poster{position:relative}
+.move{position:absolute;inset:0;overflow:hidden;border-radius:inherit;background:inherit;pointer-events:none;content-visibility:auto}
+.move i{position:absolute;inset:0;background:inherit;will-change:scale,translate,rotate;animation:mvZoom 13s,mvDrift 17s,mvTurn 23s;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-direction:alternate}
+.move b{position:absolute;inset:-60%;background:radial-gradient(circle,#fff5 0,#fff2 18%,#fff0 42%);will-change:translate;animation:mvLight 19s ease-in-out infinite alternate}
+@keyframes mvZoom{from{scale:1.1}to{scale:1.28}}
+@keyframes mvDrift{from{translate:-3% 2%}50%{translate:2% -3%}to{translate:3% 3%}}
+@keyframes mvTurn{from{rotate:-1.5deg}to{rotate:1.5deg}}
+@keyframes mvLight{from{translate:-28% -24%}50%{translate:20% -10%}to{translate:-6% 28%}}
+body:has(#np) .dhero .move *{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.move{display:none}}
 #np .in>div>.tt{font-size:22px;font-weight:800;text-align:left;width:100%}
 #np .in>.ta{color:#ffffffb0;width:100%;margin-top:-14px;cursor:pointer}
 #np .go{display:flex;flex-wrap:wrap;gap:8px;width:100%;margin-top:-6px}#np .go:empty{display:none}#np .go button{padding:8px 14px;border-radius:20px;background:#ffffff1f;color:#fff;font-size:13px;font-weight:700}#np .go button:hover{background:#ffffff33}
@@ -1603,7 +1614,7 @@ async function albumPage(it){
  const tr=(r.Items||[]).filter(musicAllowed);const total=tr.reduce((a,t)=>a+(t.RunTimeTicks||0),0);
  const discs=new Set(tr.map(t=>t.ParentIndexNumber||1)).size>1;
  const fav=it.UserData?.IsFavorite;
- let h=`<a class="back" href="javascript:history.back()">${ic('back','width=22 height=22')}</a><section class="dhero" style="min-height:auto"><div class="bg" style="background-image:url('${img(it,'Primary',600)}');filter:blur(50px) brightness(.5);transform:scale(1.3)"></div><div class="in"><div class="poster sq" style="background-image:url('${img(it,'Primary',600)}')"></div><div><div class="tag">${isPl?'Playlist':'Album'}</div><h3>${ratingBadge(it,r.Items)}${esc(it.Name)}</h3><div class="meta">${it.AlbumArtists?.[0]?`<a href="#/item/${it.AlbumArtists[0].Id}" style="color:var(--ink);font-weight:700">${esc(it.AlbumArtists[0].Name)}</a>`:''}${[it.ProductionYear,`${tr.length} songs`,T(total)].filter(Boolean).map(x=>' · '+x).join('')}</div>
+ let h=`<a class="back" href="javascript:history.back()">${ic('back','width=22 height=22')}</a><section class="dhero" style="min-height:auto"><div class="bg" style="background-image:url('${img(it,'Primary',600)}');filter:blur(50px) brightness(.5);transform:scale(1.3)"></div><div class="in"><div class="poster sq" style="background-image:url('${img(it,'Primary',600)}')">${img(it,'Primary',600)?coverMove():''}</div><div><div class="tag">${isPl?'Playlist':'Album'}</div><h3>${ratingBadge(it,r.Items)}${esc(it.Name)}</h3><div class="meta">${it.AlbumArtists?.[0]?`<a href="#/item/${it.AlbumArtists[0].Id}" style="color:var(--ink);font-weight:700">${esc(it.AlbumArtists[0].Name)}</a>`:''}${[it.ProductionYear,`${tr.length} songs`,T(total)].filter(Boolean).map(x=>' · '+x).join('')}</div>
  <div class="btns"><button class="btn acc" id="pa">${ic('play')}Play</button><button class="btn" id="sa">${ic('shuffle')}Shuffle</button><button class="btn" id="addCollection" aria-label="Queue options">•••</button><button class="btn ic" id="mixa" title="Instant mix">${ic('mix')}</button><button class="btn ic ${fav?'on':''}" data-favbtn="${it.Id}">${ic(fav?'heartf':'heart')}</button></div></div></div></section><div class="sec"><div class="tracks" id="tl">`;
  let lastDisc=null;
  tr.forEach((t,i)=>{if(discs&&t.ParentIndexNumber!==lastDisc){lastDisc=t.ParentIndexNumber;h+=`<h2 style="margin:18px 10px 6px;font-size:14px;color:var(--dim)">Disc ${lastDisc||1}</h2>`}h+=trackRow(t,i,isPl)});
@@ -3378,6 +3389,7 @@ function settingsPage(){
  <label>Home address (tried first)</label><input id="s1" value="${esc(auth.servers[0]||'')}">
  <label>Away address (used when the home one doesn't answer)</label><input id="s2" value="${esc(auth.servers[1]||'')}" placeholder="https://your-public-jellyfin-address">
  <label for="glass">Liquid Glass</label><select id="glass"><option value="0">Off</option><option value="1">On</option></select><small>Translucent, softly layered surfaces. This setting stays on this device.</small>
+ <label for="moving">Moving covers</label><select id="moving"><option value="1">On</option><option value="0">Off</option></select><small>Album covers drift gently on Now Playing and album pages. This setting stays on this device.</small>
  <label>Video quality</label><select id="q"><option value="140000000">Original (best)</option><option value="40000000">40 Mbps</option><option value="20000000">20 Mbps</option><option value="8000000">8 Mbps (mobile data)</option><option value="3000000">3 Mbps</option></select>
  <label for="musicFilter">Explicit music</label><select id="musicFilter"><option value="0">Show all music</option><option value="1">Hide explicit music</option></select><small>Applies to this account. Unrated music stays visible.</small>
  <label>Automatic lyrics lookup</label><select id="autoLyrics"><option value="0">Jellyfin and imported files only</option><option value="1">Search LRCLIB and Genius using song details</option></select>
@@ -3396,6 +3408,8 @@ function settingsPage(){
   try{S.set('liquidGlass',enabled);setLook(look)}
   catch{ $('#glass').value=previous?'1':'0';toast('Could not save Liquid Glass on this device.')}
  };
+ $('#moving').value=S.get('coverMotion',true)?'1':'0';
+ $('#moving').onchange=()=>S.set('coverMotion',$('#moving').value==='1');
  $('#autoLyrics').value=S.get('autoLyrics',true)?'1':'0';
  $('#crossfade').value=autoMix?'auto':mixSeconds;
  $('#q').value=S.get('vq','140000000');$('#mq').value=S.get('mq','0');$('#sub').value=S.get('sub','auto');$('#ap').value=S.get('ap','1');
@@ -4515,7 +4529,7 @@ function renderNP(){
  el.classList.toggle('paused',audioPaused());
  const fav=t.UserData?.IsFavorite;
  el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><div class="top"><button id="np-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${esc(t.Album||'')}</div><button id="np-lyrics" aria-pressed="${npLyrics}">Lyrics</button><button id="np-device" aria-label="Device download options" style="min-width:36px;height:40px">${savedSongs.has(t.Id)?ic('check','width=19 height=19'): "•••"}</button><button id="np-cast" aria-label="Your devices" hidden>${ic('cast','width=24 height=24')}</button><button id="np-q" aria-label="Queue">${ic('list','width=24 height=24')}</button></div>
- ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">${autoMix?'Auto Mix':mixSeconds?'Fade '+mixSeconds+'s':'Mix off'}</button>${autoMix&&MUSIC_API&&Q.list[mixIndex()]?'<button id="mixPreview">Hear next mix</button>':''}<button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')"></div>`}
+ ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">${autoMix?'Auto Mix':mixSeconds?'Fade '+mixSeconds+'s':'Mix off'}</button>${autoMix&&MUSIC_API&&Q.list[mixIndex()]?'<button id="mixPreview">Hear next mix</button>':''}<button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')">${coverMove()}</div>`}
  <div style="width:100%;display:flex;align-items:center;gap:10px"><div class="tt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ratingBadge(t)}${esc(t.Name)}</div>${routeButton('np-air')}${t.yt?`<button id="np-add" class="btn" style="padding:7px 12px;font-size:13px">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=24 height=24'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
  <div class="ta" id="np-artist">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div><div class="go"></div>
  <input type="range" id="np-seek" ${aDur()?'':'disabled'} min="0" max="100" step="0.1" value="${audioProgress()}"><div class="times"><span id="np-cur">${audioElapsed()}</span><span id="np-dur">${audioTotal()}</span></div>
@@ -4572,12 +4586,19 @@ function swipeIn(id){
   el.animate([{translate:from+'px 0',opacity:0},{translate:'0 0',opacity:1}],{duration:SWIPE_MS,easing:GLIDE}).currentTime=at;
  }
 }
+// Gentle motion for a still cover. The player is redrawn often, so the motion is placed by the clock and carries on where it was.
+function coverMove(){
+ if(!S.get('coverMotion',true))return'';
+ const at=`style="animation-delay:-${(performance.now()/1000).toFixed(2)}s"`;
+ return`<span class="move" aria-hidden="true"><i ${at}></i><b ${at}></b></span>`;
+}
 // The old cover carries on out while the new one comes in. It sits outside the player, which is redrawn with the new song.
 function coverOut(d){
  const big=$('#np .big');if(!big||still())return;
  const r=big.getBoundingClientRect(),c=getComputedStyle(big),g=document.createElement('div');
  g.className='coverOut';
  Object.assign(g.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px',backgroundImage:c.backgroundImage,borderRadius:c.borderRadius,opacity:c.opacity});
+ if($('.move',big))g.innerHTML=coverMove();
  document.body.append(g);
  g.animate([{translate:'0 0',opacity:c.opacity},{translate:-d*(r.width+30)+'px 0',opacity:0}],{duration:SWIPE_MS,easing:GLIDE,fill:'forwards'}).onfinish=()=>g.remove();
 }
@@ -5033,7 +5054,7 @@ function renderRemote(){
  el.classList.toggle('paused',!!s.paused);
  const up=music?(s.q||[]).map((x,k)=>[x,k]).slice(s.qi+1,s.qi+6):[];
  el.innerHTML=`<div class="blur" style="background-image:url('${art}')"></div><div class="in"><div class="top"><button id="rc-x">${ic('down','width=30 height=30')}</button><div style="font-size:13px;color:#fffa;font-weight:600">${ic('cast','width=14 height=14 style="vertical-align:-2px"')} ${d?'Playing on '+esc(d.name):'Device closed'}</div><button id="rc-here" style="font-weight:700;padding:9px 12px;border-radius:20px;background:#ffffff20" ${canHere?'':'hidden'}>Play here</button></div>
- <div class="big" style="background-image:url('${art}')"></div>
+ <div class="big" style="background-image:url('${art}')">${music?coverMove():''}</div>
  <div style="width:100%"><div class="tt" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${d?s.kind==='idle'?'Nothing playing':esc(s.title):esc('That window was closed')}</div></div>
  <div class="ta">${esc(s.sub||'')}</div>
  ${s.kind==='idle'?'':`<input type="range" id="rc-seek" min="0" max="${Math.max(1,s.dur||0)}" step="0.5" value="${rcPos(d)}" ${s.dur?'':'disabled'}><div class="times"><span id="rc-cur">${clock(rcPos(d))}</span><span id="rc-dur">${s.dur?clock(s.dur):''}</span></div>
