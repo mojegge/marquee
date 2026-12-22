@@ -123,7 +123,7 @@ select.chip{appearance:none;-webkit-appearance:none;padding-right:14px}
 .dhero::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,var(--bg) 4%,#0b0b10c0 45%,#0b0b1040),linear-gradient(90deg,#0b0b10ee,transparent 70%)}
 .dhero .in{position:relative;z-index:2;display:flex;gap:28px;padding:calc(60px + var(--safe-t)) 28px 24px;align-items:flex-end;width:100%}
 .dhero .poster{width:210px;flex:none;border-radius:14px;box-shadow:0 20px 50px #000a;aspect-ratio:2/3;background:var(--panel2) center/cover}
-.dhero .poster.sq{aspect-ratio:1;width:240px}
+.dhero .poster.sq{aspect-ratio:1;width:clamp(240px,24vw,360px)}
 .dhero h3{font-size:clamp(26px,4.4vw,44px);margin:0 0 8px;letter-spacing:-1px;line-height:1.05}
 .dhero .ov{max-width:720px;color:#dcd9d2;margin:12px 0 0}
 .dhero .tag{color:var(--acc2);font-weight:700;margin-bottom:6px}
@@ -217,12 +217,19 @@ body:has(#np) .dhero .move *{animation-play-state:paused}
 #np .npBar{display:flex;justify-content:space-between;width:100%}#np .npBar button{flex:1;min-width:0;display:grid;justify-items:center;gap:4px;padding:6px 0;color:#ffffffb0;border-radius:12px}#np .npBar [hidden]{display:none}
 #np .npBar svg{width:23px;height:23px}#np .npBar small{font-size:11px;font-weight:600}#np .npBar [aria-pressed=true],#np .npBar .on{color:var(--acc)}
 #np input[type=range]{width:100%}
+/* wide screens: as big a cover as the height allows. 288px is what the controls under it need; close and ••• move to the corners. */
+#np .in.wide{--cov:max(320px,min(900px,46vw,100dvh - 288px));max-width:none;padding-top:24px;padding-bottom:14px;gap:14px;justify-content:center}
+#np .wide>*{max-width:var(--cov)}#np .wide>.big{width:100%;margin:0}#np .wide>.npI{position:relative}
+#np .wide>.grab{display:none}#np .wide>.top{position:fixed;inset:14px 22px auto;width:auto;max-width:none;margin:0;pointer-events:none}#np .wide>.top>button{pointer-events:auto}
+#np .wide .npBy{display:flex;gap:10px;align-items:baseline;overflow:visible}#np .wide .npBy>*{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#np .wide #np-album{font-size:17px;font-weight:500;color:#ffffff8c;text-align:left}#np .wide #np-album small{display:none}
+#np .wide .ctl .pp{width:60px;height:60px}#np .wide .npBar button{display:flex;align-items:center;justify-content:center;gap:6px;padding:7px 0}#np .wide .npBar [hidden]{display:none}#np .wide .npBar svg{width:20px;height:20px;flex:none}
 /* wide screens: the cover and controls on the left, lyrics or queue beside them (.duo, see renderNP) */
-#np .in.duo{display:grid;grid-template-columns:minmax(0,460px) minmax(0,600px);grid-template-rows:auto auto minmax(0,1fr);grid-auto-rows:auto;column-gap:clamp(36px,6vw,100px);justify-content:center;justify-items:center;max-width:none;padding-left:clamp(24px,4vw,64px);padding-right:clamp(24px,4vw,64px)}
-#np .duo>*{grid-column:1}#np .duo>.big{align-self:center;margin:0}
-#np .duo>:is(#verses,.queuePanel){grid-column:2;grid-row:1/span 9;align-self:stretch;height:auto;min-height:0;contain:size}
+#np .in.duo{display:grid;grid-template-columns:var(--cov) minmax(0,620px);grid-template-rows:minmax(0,1fr) repeat(6,auto) minmax(0,1fr);padding-top:10px;padding-bottom:0;column-gap:clamp(36px,6vw,100px);justify-content:center;justify-items:center; padding-left:clamp(62px,5vw,80px);padding-right:clamp(24px,4vw,64px)}
+#np .duo>*{grid-column:1}#np .duo>.big{grid-row:2}#np .duo>.npI{grid-row:3}#np .duo>#np-seek{grid-row:4}#np .duo>.times{grid-row:5}#np .duo>.ctl{grid-row:6}#np .duo>.npBar{grid-row:7}
+#np .duo>:is(#verses,.queuePanel){grid-column:2;grid-row:1/-1;max-width:none;align-self:stretch;height:auto;min-height:0;contain:size}
 #np .duo>#verses{padding:12vh 0;-webkit-mask:linear-gradient(#0000,#000 14%,#000 86%,#0000);mask:linear-gradient(#0000,#000 14%,#000 86%,#0000)}
-#np .duo>.queuePanel{padding:24px 0}
+#np .duo>.queuePanel{padding:44px 0 10px}
 #np .duo>#verses .verse{font-size:clamp(24px,2.5vw,36px)}
 #np .times{width:100%;display:flex;justify-content:space-between;color:#fff9;font-size:12px;margin-top:-12px;font-variant-numeric:tabular-nums}
 #np .ctl{display:flex;justify-content:space-between;align-items:center;width:100%}
@@ -4620,11 +4627,12 @@ function renderNP(){
  if(!npOpen)return;const t=Q.list[Q.i];if(!t)return;
  const el=npEl();
  el.classList.toggle('paused',audioPaused());
- const fav=t.UserData?.IsFavorite,duo=npWide.matches&&(npLyrics||npQueue);
- const big=`<div class="big" style="background-image:url('${img(t,'Primary',800)}')">${coverMove()}</div>`;
- el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in ${duo?'duo':''}"><i class="grab"></i><div class="top"><button id="np-x" aria-label="Close">${ic('down','width=28 height=28')}</button><button id="np-album" disabled>${t.Album?`<small>From the album</small><span>${esc(t.Album)}</span>`:''}</button><button id="np-device" aria-label="More for this song">${ic('more','width=26 height=26')}</button></div>
+ const fav=t.UserData?.IsFavorite,wide=npWide.matches,duo=wide&&(npLyrics||npQueue);
+ const album=`<button id="np-album" disabled>${t.Album?`<small>From the album</small><span>${esc(t.Album)}</span>`:''}</button>`,by=`<button class="ta" id="np-artist" disabled>${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</button>`;
+ const big=`<div class="big" style="background-image:url('${img(t,'Primary',wide?1400:800)}')">${coverMove()}</div>`;
+ el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in ${wide?'wide':''} ${duo?'duo':''}"><i class="grab"></i><div class="top"><button id="np-x" aria-label="Close">${ic('down','width=28 height=28')}</button>${wide?'<i></i>':album}<button id="np-device" aria-label="More for this song">${ic('more','width=26 height=26')}</button></div>
  ${duo?big:''}${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">${autoMix?'Auto Mix':mixSeconds?'Fade '+mixSeconds+'s':'Mix off'}</button>${autoMix&&MUSIC_API&&Q.list[mixIndex()]?'<button id="mixPreview">Hear next mix</button>':''}<button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:big}
- <div class="npI"><div class="npT"><div class="tt">${ratingBadge(t)}${esc(t.Name)}</div><button class="ta" id="np-artist" disabled>${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</button></div>${t.yt?`<button id="np-add" class="btn">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" aria-label="Favourite" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=27 height=27'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
+ <div class="npI"><div class="npT"><div class="tt">${ratingBadge(t)}${esc(t.Name)}</div>${wide?`<div class="npBy">${by}${album}</div>`:by}</div>${t.yt?`<button id="np-add" class="btn">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" aria-label="Favourite" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=27 height=27'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
  <input type="range" id="np-seek" ${aDur()?'':'disabled'} min="0" max="100" step="0.1" value="${audioProgress()}"><div class="times"><span id="np-cur">${audioElapsed()}</span><span id="np-dur">${audioTotal()}</span></div>
  <div class="ctl"><button class="sm ${Q.shuffle?'on':''}" id="np-sh">${ic('shuffle')}</button><button id="np-prev">${ic('prev')}</button><button class="pp" id="np-pp">${ic(audioPaused()?'play':'pause')}</button><button id="np-next">${ic('next')}</button><button class="sm ${Q.repeat!=='off'?'on':''}" id="np-rep">${ic('repeat')}${Q.repeat==='one'?'<sup style="font-size:10px;color:var(--acc)">1</sup>':''}</button></div>
  <div class="npBar"><button id="np-lyrics" aria-pressed="${npLyrics}">${ic('lyrics')}<small>Lyrics</small></button>${routeButton('np-air').replace('</button>','<small>AirPlay</small></button>')}<button id="np-cast" hidden>${ic('cast')}<small>Devices</small></button><button id="np-vibes">${ic('star')}<small>Vibes</small></button><button id="np-q" aria-pressed="${npQueue}">${ic('list')}<small>Queue</small></button></div></div>`;
