@@ -38,6 +38,14 @@ class Animated(unittest.TestCase):
         with mock.patch.object(animated, "get", return_value=json.dumps({"results": rows})):
             self.assertEqual([p[-1] for p in animated.pages("Ana", "Blue")], ["0", "2", "3"])
 
+    def test_names(self):
+        same = animated.album_name
+        self.assertEqual({same("TEC"), same("TEC (2023)"), same("TEC (Bonus)"), same("TEC (Bonus Track Version)"), same("TEC - EP")}, {"tec"})
+        self.assertNotEqual(same("TEC"), same("TEC (Deluxe)"))
+        self.assertEqual(same("1989"), "1989")
+        self.assertIn("gunna", animated.credited("Young Stoner Life, Young Thug & Gunna"))
+        self.assertIn("tylerthecreator", animated.credited("Tyler, The Creator"))
+
     def test_page(self):
         self.assertEqual(animated.loop_link(page({"dictionary": {"motionDetailSquare": {"video": "mine"}}})), "mine")
         self.assertEqual(animated.loop_link(page(None)), "")      # never another album's
@@ -62,8 +70,9 @@ class Animated(unittest.TestCase):
         with mock.patch.object(animated, "pages", side_effect=OSError) as p:
             with self.assertRaises(OSError):
                 animated.find("Ana", "Red")
-            animated.find("Ana", "Red")
-            self.assertEqual(p.call_count, 1)
+            with self.assertRaises(OSError):
+                animated.find("Ana", "Red")
+            self.assertEqual(p.call_count, 1)       # not asked again straight away
             animated._failed.clear()
             with self.assertRaises(OSError):
                 animated.find("Ana", "Red")
