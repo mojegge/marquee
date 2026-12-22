@@ -5477,7 +5477,7 @@ function canPlayFile(ms,index,profile){
   ms.Container.toLowerCase().split(',').some(c=>has(p.Container,c))&&has(p.VideoCodec,video?.Codec)&&has(p.AudioCodec,sound?.Codec));
 }
 // Pressing Play always shows something at once: a loading screen until the player opens, or the reason it couldn't.
-let opening=null;
+let opening=null,playedId=null;   // playedId: the title that has really started since Play was pressed
 function showOpening(id,again){
  opening?.close();
  const el=document.createElement('div'),request=new AbortController();
@@ -5486,7 +5486,7 @@ function showOpening(id,again){
  document.body.append(el);
  const note=$('p',el),me={id,signal:request.signal,timedOut:false};
  const slow=setTimeout(()=>{note.textContent='Still waiting for the server. Titles that aren’t stored on the NAS can take a while.'},5000);
- const late=setTimeout(()=>{me.timedOut=true;request.abort()},60000);
+ const late=setTimeout(()=>{me.timedOut=true;request.abort()},120000);
  const key=e=>{if(e.key==='Escape'){e.stopPropagation();me.close()}};
  me.close=()=>{clearTimeout(slow);clearTimeout(late);removeEventListener('hashchange',me.close);removeEventListener('keydown',key,true);el.remove();if(opening===me)opening=null;request.abort()};
  me.fail=why=>{
@@ -5500,15 +5500,16 @@ function showOpening(id,again){
  return opening=me;
 }
 function openingError(err,timedOut){
- if(timedOut)return 'The server couldn’t open this title within a minute. Its source may be unavailable right now, so try again later or pick something else.';
- if(navigator.onLine===false)return 'This device is offline.';
  const code=/^\d{3}/.exec(err?.message||'')?.[0];
+ if(timedOut||code==='504'||code==='524')return 'The server waited too long for this title. Its source may be unavailable right now, so try again later or pick something else.';
+ if(navigator.onLine===false)return 'This device is offline.';
  return code?'The server couldn’t open this title (error '+code+').':'Marquee couldn’t reach the server.';
 }
 async function playVideo(id,startTicks,opts={}){
  // The open player, Marquee TV and Watch together show their own progress
  if(vpOpen||opts.retryFrom||opts.tv||opts.together)return openVideo(id,startTicks,opts);
  if(opening?.id===id&&!opening.failed)return;
+ playedId=null;
  const me=showOpening(id,()=>playVideo(id,startTicks,opts));
  try{
   await openVideo(id,startTicks,{...opts,openSignal:me.signal});
@@ -5678,7 +5679,7 @@ function openVideoUI(){
  vid.showRecovery=(blocked=false)=>{
   if(V!==session||!el.isConnected)return;
   auto?.cancel();clearWait();ui();
-  recovery.textContent=blocked?'Tap to play':session.external?(session.reason||'Playback stalled')+' · Retry':'Couldn’t resume playback · Retry';
+  recovery.textContent=blocked?'Tap to play':session.external?(session.reason||'Playback stalled')+' · Retry':playedId===session.id?'Couldn’t resume playback · Retry':'No video is arriving for this title · Retry';
   const offer=!blocked&&session.useServer&&!movieConversionEnabled();
   nas.style.display=note.style.display=offer?'':'none';
   options.style.display='block';
@@ -5716,7 +5717,7 @@ function openVideoUI(){
  }
  waitForStream();
  vid.addEventListener('waiting',()=>{if(!vid.paused)waitForStream()});
- vid.addEventListener('playing',()=>{guard?.reset();auto?.playing();clearWait()});
+ vid.addEventListener('playing',()=>{playedId=session.id;guard?.reset();auto?.playing();clearWait()});
  vid.addEventListener('pause',()=>{if(!session.failed&&!vid.error&&(auto||vid.readyState>=2)){guard?.reset();auto?.cancel();clearWait()}});
  vid.addEventListener('play',()=>{if(V!==session)return;$('#v-pp').innerHTML=ic('pause');ui()});vid.addEventListener('pause',()=>{if(V!==session)return;$('#v-pp').innerHTML=ic('play');el.classList.remove('idle');vReport()});
  vid.addEventListener('error',()=>{if(V!==session)return;if(session.external)return session.fail();

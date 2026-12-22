@@ -57,6 +57,7 @@ test('Play shows a loading screen at once, ignores repeat presses and says why i
  assert.match(log.at(-1),/error 500/);
  done=ctx.opening.again();finish.ok();await done;
  assert.deepEqual(log.slice(-3),['show','open','close']);
- assert.match(ctx.openingError(new Error('aborted'),true),/within a minute/);
+ assert.match(ctx.openingError(new Error('aborted'),true),/waited too long/);
+ assert.match(ctx.openingError(new Error('524 /Items/film')),/waited too long/);
  assert.match(ctx.openingError(new TypeError('Failed to fetch')),/couldn’t reach/);
 });
