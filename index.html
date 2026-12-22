@@ -217,6 +217,13 @@ body:has(#np) .dhero .move *{animation-play-state:paused}
 #np .npBar{display:flex;justify-content:space-between;width:100%}#np .npBar button{flex:1;min-width:0;display:grid;justify-items:center;gap:4px;padding:6px 0;color:#ffffffb0;border-radius:12px}#np .npBar [hidden]{display:none}
 #np .npBar svg{width:23px;height:23px}#np .npBar small{font-size:11px;font-weight:600}#np .npBar [aria-pressed=true],#np .npBar .on{color:var(--acc)}
 #np input[type=range]{width:100%}
+/* wide screens: the cover and controls on the left, lyrics or queue beside them (.duo, see renderNP) */
+#np .in.duo{display:grid;grid-template-columns:minmax(0,460px) minmax(0,600px);grid-template-rows:auto auto minmax(0,1fr);grid-auto-rows:auto;column-gap:clamp(36px,6vw,100px);justify-content:center;justify-items:center;max-width:none;padding-left:clamp(24px,4vw,64px);padding-right:clamp(24px,4vw,64px)}
+#np .duo>*{grid-column:1}#np .duo>.big{align-self:center;margin:0}
+#np .duo>:is(#verses,.queuePanel){grid-column:2;grid-row:1/span 9;align-self:stretch;height:auto;min-height:0;contain:size}
+#np .duo>#verses{padding:12vh 0;-webkit-mask:linear-gradient(#0000,#000 14%,#000 86%,#0000);mask:linear-gradient(#0000,#000 14%,#000 86%,#0000)}
+#np .duo>.queuePanel{padding:24px 0}
+#np .duo>#verses .verse{font-size:clamp(24px,2.5vw,36px)}
 #np .times{width:100%;display:flex;justify-content:space-between;color:#fff9;font-size:12px;margin-top:-12px;font-variant-numeric:tabular-nums}
 #np .ctl{display:flex;justify-content:space-between;align-items:center;width:100%}
 #np .ctl button svg{width:30px;height:30px}
@@ -4444,6 +4451,9 @@ function renderMini(){
  redrawn('#mini');
 }
 let npOpen=false,npQueue=false,npLyrics=false;
+// Room for the cover and the lyrics side by side. There, lyrics open with the player unless they were last switched off.
+const npWide=matchMedia('(min-width:900px) and (min-height:520px)');
+npWide.addEventListener('change',()=>renderNP());
 let lyricTrack,lyricRequest;
 function syncLyrics(){
  const box=document.getElementById('verses');
@@ -4453,12 +4463,13 @@ function syncLyrics(){
  while(i>=0 && +rows[i].dataset.time>audio.currentTime)i--;
  const line=rows[i];
  if(box.current===line)return;
+ const first=!('current' in box); // a redrawn player starts at the line being sung instead of rolling down to it
  box.current?.removeAttribute('aria-current');
  box.current=line;
  if(!line){box.scrollTop=0;return}
  line.setAttribute('aria-current','true');
  box.scrollTo({top:line.offsetTop-(box.clientHeight-line.offsetHeight)/2,
-  behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  behavior:first||matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 }
 onAudio('timeupdate',syncLyrics);
 onAudio('seeked',syncLyrics);
@@ -4554,7 +4565,7 @@ async function showLyrics(t){
  }
  syncLyrics();
 }
-function openNP(){npOpen=true;renderNP();history.pushState({np:1},'',location.hash)}
+function openNP(){npOpen=true;if(npWide.matches&&!npQueue&&!npLyrics&&S.get('npSide',true)){npLyrics=true;lyricTrack=null}renderNP();history.pushState({np:1},'',location.hash)}
 function closeNP(){npOpen=false;npLeave()}
 window.addEventListener('popstate',()=>{if(RC.view){closeRemote()}if(npOpen){closeNP()}if(vpOpen){closeVideo()}});
 window.addEventListener('offline',()=>{if(savedSongs.size&&!npOpen&&!vpOpen&&$('#main'))downloadsPage()});
@@ -4585,15 +4596,16 @@ function renderNP(){
  if(!npOpen)return;const t=Q.list[Q.i];if(!t)return;
  const el=npEl();
  el.classList.toggle('paused',audioPaused());
- const fav=t.UserData?.IsFavorite;
- el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in"><i class="grab"></i><div class="top"><button id="np-x" aria-label="Close">${ic('down','width=28 height=28')}</button><button id="np-album" disabled>${t.Album?`<small>From the album</small><span>${esc(t.Album)}</span>`:''}</button><button id="np-device" aria-label="More for this song">${ic('more','width=26 height=26')}</button></div>
- ${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">${autoMix?'Auto Mix':mixSeconds?'Fade '+mixSeconds+'s':'Mix off'}</button>${autoMix&&MUSIC_API&&Q.list[mixIndex()]?'<button id="mixPreview">Hear next mix</button>':''}<button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:`<div class="big" style="background-image:url('${img(t,'Primary',800)}')">${coverMove()}</div>`}
+ const fav=t.UserData?.IsFavorite,duo=npWide.matches&&(npLyrics||npQueue);
+ const big=`<div class="big" style="background-image:url('${img(t,'Primary',800)}')">${coverMove()}</div>`;
+ el.innerHTML=`<div class="blur" style="background-image:url('${img(t,'Primary',300)}')"></div><div class="in ${duo?'duo':''}"><i class="grab"></i><div class="top"><button id="np-x" aria-label="Close">${ic('down','width=28 height=28')}</button><button id="np-album" disabled>${t.Album?`<small>From the album</small><span>${esc(t.Album)}</span>`:''}</button><button id="np-device" aria-label="More for this song">${ic('more','width=26 height=26')}</button></div>
+ ${duo?big:''}${npLyrics?`<div id="verses" aria-label="Lyrics">Loading lyrics…</div>`:npQueue?`<div class="queuePanel"><div class="queueTop"><b>Queue · ${Q.list.length}</b><button id="mixToggle" aria-pressed="${!!mixSeconds}">${autoMix?'Auto Mix':mixSeconds?'Fade '+mixSeconds+'s':'Mix off'}</button>${autoMix&&MUSIC_API&&Q.list[mixIndex()]?'<button id="mixPreview">Hear next mix</button>':''}<button id="clearQ">Clear queue</button></div><div class="queue tracks withart" id="npql">${Q.list.map((x,i)=>trackRow(x,i,true,true)).join('')}</div></div>`:big}
  <div class="npI"><div class="npT"><div class="tt">${ratingBadge(t)}${esc(t.Name)}</div><button class="ta" id="np-artist" disabled>${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</button></div>${t.yt?`<button id="np-add" class="btn">${ic('dl','width=16 height=16')}${addLabel(t)}</button>`:`<button id="np-fav" aria-label="Favourite" data-fav="${t.Id}">${ic(fav?'heartf':'heart','width=27 height=27'+(fav?' style="color:var(--acc)"':''))}</button>`}</div>
  <input type="range" id="np-seek" ${aDur()?'':'disabled'} min="0" max="100" step="0.1" value="${audioProgress()}"><div class="times"><span id="np-cur">${audioElapsed()}</span><span id="np-dur">${audioTotal()}</span></div>
  <div class="ctl"><button class="sm ${Q.shuffle?'on':''}" id="np-sh">${ic('shuffle')}</button><button id="np-prev">${ic('prev')}</button><button class="pp" id="np-pp">${ic(audioPaused()?'play':'pause')}</button><button id="np-next">${ic('next')}</button><button class="sm ${Q.repeat!=='off'?'on':''}" id="np-rep">${ic('repeat')}${Q.repeat==='one'?'<sup style="font-size:10px;color:var(--acc)">1</sup>':''}</button></div>
  <div class="npBar"><button id="np-lyrics" aria-pressed="${npLyrics}">${ic('lyrics')}<small>Lyrics</small></button>${routeButton('np-air').replace('</button>','<small>AirPlay</small></button>')}<button id="np-cast" hidden>${ic('cast')}<small>Devices</small></button><button id="np-vibes">${ic('star')}<small>Vibes</small></button><button id="np-q" aria-pressed="${npQueue}">${ic('list')}<small>Queue</small></button></div></div>`;
  $('#np-x').onclick=()=>history.back();
- $('#np-lyrics').onclick=()=>{npQueue=false;if(!npLyrics)lyricTrack=null;npLyrics=!npLyrics;renderNP()};
+ $('#np-lyrics').onclick=()=>{npQueue=false;if(!npLyrics)lyricTrack=null;npLyrics=!npLyrics;if(npWide.matches)S.set('npSide',npLyrics);renderNP()};
  if(npLyrics)showLyrics(t);
  $('#np-device').onclick=()=>{const p=npPages(t);queueMenu([t],t.Name,-1,null,[p.album&&['Go to album',()=>npGo(p.album)],p.artist&&['Go to artist',()=>npGo(p.artist)]].filter(Boolean))};
  $('#np-vibes').onclick=()=>loadFun().then(()=>vibesMenu()).catch(e=>toast(e.message));
