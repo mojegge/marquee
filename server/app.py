@@ -362,6 +362,7 @@ import albums
 import covers
 import music_scope
 import movie_index
+import subtitles
 _analysis_slots = threading.Semaphore(1)  # ~450 MB peak each; the music service has 1 GiB
 
 def analyze_src(src, token):
@@ -1107,6 +1108,8 @@ class H(BaseHTTPRequestHandler):
                 if kind in ("artists", "albums") and 2 <= len(value) <= 200:
                     return self.send_json(catalog(kind, value))
                 return self.send_json({"error": "Invalid catalog request"}, 400)
+            if path == "/subtitles" and method == "GET":
+                return subtitles.serve(self, JF, tok, qs)
             if path == "/lyrics" and method == "GET":
                 from lyrics import genius
                 title = qs.get("title", [""])[0].strip()

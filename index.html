@@ -5623,11 +5623,13 @@ async function openVideo(id,startTicks,opts={}){
   url=target.href;
  }
  const streams=ms.MediaStreams||[];
- const subs=streams.filter(s=>s.Type==='Subtitle');const auds=streams.filter(s=>s.Type==='Audio');
+ const allSubs=streams.filter(s=>s.Type==='Subtitle');const auds=streams.filter(s=>s.Type==='Audio');
  const curAudio=opts.audio??opts.picked??ms.DefaultAudioStreamIndex;
  delete opts.picked;
  let curSub=opts.sub;
- if(curSub===undefined){const pref=S.get('sub','auto');const a=auds.find(x=>x.Index===curAudio);
+ if(curSub===undefined){const pref=S.get('sub','auto');
+  const subs=allSubs.slice().sort((a,b)=>!!b.IsTextSubtitleStream-!!a.IsTextSubtitleStream);   // text ones start quickly, picture ones need the film converted
+  const a=auds.find(x=>x.Index===curAudio);
   if(pref==='always')curSub=(subs.find(s=>/en/i.test(s.Language||'')&&!s.IsForced)||subs[0])?.Index;
   else if(pref==='auto')curSub=(subs.find(s=>s.IsForced&&(!a?.Language||!s.Language||s.Language===a.Language))||(a&&a.Language&&!/^en/i.test(a.Language)?subs.find(s=>/^en/i.test(s.Language||'')):null))?.Index;
   if(curSub===undefined)curSub=-1}
@@ -5637,7 +5639,7 @@ async function openVideo(id,startTicks,opts={}){
  }
  delete opts.retryFrom;delete opts.retrySignal;
  const transcodeStart=method==='Transcode'?startTicks/1e7:0;
- V={it,id,ms,pb,url,method,hls,burn,subs,auds,curAudio,curSub,offset:method==='Transcode'&&!hls?startTicks/1e7:0,startSec:startTicks/1e7,next:null,opts};
+ V={it,id,ms,pb,url,method,hls,burn,subs:allSubs,auds,curAudio,curSub,offset:method==='Transcode'&&!hls?startTicks/1e7:0,startSec:startTicks/1e7,next:null,opts};
  opening?.close();openVideoUI();
  const vid=$('#vp video');
  if(hls&&!canNativeHls()){
@@ -5664,15 +5666,89 @@ async function openVideo(id,startTicks,opts={}){
  // up next
  if(it.Type==='Episode')api(`/Shows/${it.SeriesId}/Episodes?${qs({userId:U(),StartItemId:it.Id,Limit:2,Fields:'Overview'})}`).then(r=>{if(V&&V.id===id)V.next=(r.Items||[]).find(x=>x.Id!==id)||null}).catch(()=>{});
 }
-function addSubTrack(vid){
+// Jellyfin reads a whole film before it hands over subtitles built into it (many minutes). Marquee's own service reads them a
+// stretch at a time from where you are, so lines appear within seconds and a jump just starts a new stretch.
+const SUB_AHEAD=90;
+function builtInSub(s,subs){return s.IsTextSubtitleStream&&!s.IsExternal?subs.filter(x=>!x.IsExternal).sort((a,b)=>a.Index-b.Index).indexOf(s):-1}
+// The first moment from t on that hasn't been read yet.
+function subNext(t,have){
+ for(const r of have.slice().sort((a,b)=>a.from-b.from))if(t>=r.from-1&&t<r.to)t=r.to;
+ return t;
+}
+function streamSubs(vid,tr,n,giveUp){
+ const session=V,have=[],seen=new Set(),blank=URL.createObjectURL(new Blob(['WEBVTT\n\n'],{type:'text/vtt'}));
+ let job=null,fails=0,wait=0,opened=false;
+ const live=()=>V===session&&tr.parentNode===vid&&vid.isConnected;
+ const slow=setTimeout(()=>{if(live()&&!opened)toast('Loading subtitles…')},1200);
+ const stop=()=>{clearInterval(timer);clearTimeout(slow);vid.removeEventListener('seeking',look);job?.ctl.abort();job=null;URL.revokeObjectURL(blank)};
+ function add(c){
+  const key=c.s.toFixed(1)+c.t,shift=session.method==='Transcode'&&!session.hls?session.offset:0;
+  if(seen.has(key)||c.e<=shift)return;
+  seen.add(key);
+  try{tr.track.addCue(new VTTCue(Math.max(0,c.s-shift),c.e-shift,c.t))}catch{}
+ }
+ async function read(from){
+  const me=job={from,at:from,ctl:new AbortController()};
+  let done=false;
+  try{
+   const r=await fetch('/api/subtitles?'+qs({item:session.id,source:session.ms.Id,track:n,from:from.toFixed(1)}),{signal:me.ctl.signal,cache:'no-store',headers:{'X-Emby-Token':auth.token}});
+   if(!r.ok||!/event-stream/.test(r.headers.get('content-type')||''))throw Error('subtitles '+r.status);
+   const reader=r.body.getReader(),text=new TextDecoder();let buf='';
+   for(;;){
+    const {value,done:over}=await reader.read();
+    if(over)break;
+    buf+=text.decode(value,{stream:true});
+    const parts=buf.split('\n\n');buf=parts.pop();
+    for(const p of parts){
+     const data=/^data: (.*)$/m.exec(p)?.[1];if(!data||!live())continue;
+     const d=JSON.parse(data);opened=true;
+     if(/^event: end/m.test(p)){have.push({from,to:d.to});done=true;fails=0}
+     else if(d.t){me.at=Math.max(me.at,d.s);add(d)}
+    }
+   }
+  }catch{}
+  if(job!==me)return;   // replaced by a newer stretch, or stopped
+  job=null;
+  if(done||!live())return;
+  if(me.at>from)have.push({from,to:me.at});   // keep what arrived before it broke off
+  else if(++fails>=2&&!opened){stop();giveUp();return}
+  wait=Date.now()+Math.min(30000,2000*2**fails);
+ }
+ function look(){
+  if(!live())return stop();
+  const t=vTime(vid);
+  if(job&&vid.readyState&&(t<job.from-1||vid.seeking&&t>job.at+30)){
+   const old=job;job=null;wait=0;
+   if(old.at>old.from)have.push({from:old.from,to:old.at});
+   old.ctl.abort();
+  }
+  if(job||!vid.readyState||Date.now()<wait)return;
+  const next=subNext(t,have),end=(session.ms.RunTimeTicks||0)/1e7;
+  if(next-t>SUB_AHEAD||end&&next>=end-1)return;
+  read(next===t?Math.max(0,t-6):next);
+ }
+ const timer=setInterval(look,1000);
+ vid.addEventListener('seeking',look);
+ tr.src=blank;
+ if(vid.readyState)look();else read(Math.max(0,session.startSec-6));   // don't wait for the film to open
+}
+// Picture subtitles are drawn into the video by the server, so changing those needs a new stream. Text ones never do.
+function subInPicture(){
+ const on=V.subs.find(x=>x.Index===V.curSub);
+ return V.method==='Transcode'&&(!!on&&(on.DeliveryMethod==='Encode'||!on.IsTextSubtitleStream)||/[?&]SubtitleMethod=Encode/i.test(V.url)&&/[?&]SubtitleStreamIndex=\d/i.test(V.url));
+}
+function addSubTrack(vid,whole){
  $$('track',vid).forEach(t=>t.remove());
  const s=V.subs.find(x=>x.Index===V.curSub);
  if(!s||V.burn)return;
  if(s.DeliveryMethod==='Encode'||!s.IsTextSubtitleStream&&!s.DeliveryUrl)return; // burned in by server
  const src=s.DeliveryUrl?base+s.DeliveryUrl.replace(/\.(srt|ass|ssa|subrip)\b/,'.vtt'):`${base}/Videos/${V.id}/${V.ms.Id}/Subtitles/${s.Index}/0/Stream.vtt?api_key=${auth.token}`;
- const tr=document.createElement('track');tr.kind='subtitles';tr.label=s.DisplayTitle||s.Language||'Subtitles';tr.srclang=(s.Language||'en').slice(0,2);tr.src=src;tr.default=true;
+ const tr=document.createElement('track');tr.kind='subtitles';tr.label=s.DisplayTitle||s.Language||'Subtitles';tr.srclang=(s.Language||'en').slice(0,2);tr.default=true;
+ const n=whole?-1:builtInSub(s,V.subs);
+ if(n<0)tr.src=src;
  vid.appendChild(tr);
  tr.track.mode='showing';
+ if(n>=0)streamSubs(vid,tr,n,()=>addSubTrack(vid,true));   // the slow way only if the quick one doesn't work
  tr.onload=()=>{if(tr.parentNode===vid)tr.track.mode='showing'};
  tr.onerror=()=>{if(tr.parentNode===vid)toast('Subtitles failed to load. Try CC → Burn in for TV.')};
 }
@@ -5851,7 +5927,7 @@ function openVideoUI(){
      playVideo(V.id,pos,{...V.opts,burn:true,audio:V.curAudio,sub:si}).catch(()=>toast('Could not enable TV subtitles.'));
      return;
     }
-    if(!V.burn&&(si===-1||s&&s.IsTextSubtitleStream&&s.DeliveryMethod!=='Encode'&&V.method!=='Transcode')){V.curSub=si;V.opts.sub=si;addSubTrack(vid);if(si===-1)for(const t of vid.textTracks)t.mode='disabled';m.remove()}
+    if(!V.burn&&(si===-1||s&&s.IsTextSubtitleStream&&s.DeliveryMethod!=='Encode')&&!subInPicture()){V.curSub=si;V.opts.sub=si;addSubTrack(vid);if(si===-1)for(const t of vid.textTracks)t.mode='disabled';m.remove();vReport()}
     else playVideo(V.id,pos,{...V.opts,burn:si>=0&&V.burn,sub:si,audio:V.curAudio})}
    else if(b.dataset.a!==undefined)playVideo(V.id,pos,{...V.opts,audio:+b.dataset.a,sub:V.curSub,forceTranscode:V.method==='Transcode'});
    else if(b.dataset.q){S.set('vq',b.dataset.q);playVideo(V.id,pos,{...V.opts,audio:V.curAudio,sub:V.curSub})}
