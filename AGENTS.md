@@ -180,6 +180,14 @@ on squash merges too.
   and throws on failure. Titles not stored on the NAS can keep `PlaybackInfo` waiting for a minute or more, so never leave Play without feedback.
 - Tests: `node --test tests/video_start.js`.
 
+## Subtitles
+- Jellyfin's own subtitle address reads the whole film first (16 to 26 minutes was measured), so never use it for text tracks inside a file unless
+  the quick way failed. `streamSubs` asks `GET /api/subtitles?item=&source=&track=&from=` (`server/subtitles.py`) for 5 minutes at a time from where
+  you are, adds the lines as they arrive, and starts a new stretch after a jump. Separate subtitle files still come from Jellyfin.
+- Changing a text track never restarts the film. Picture ones (PGS, DVD) are drawn into the video by the server, so those do (`subInPicture`).
+- It must be an event stream: the tunnel holds back other kinds of answer until they are complete.
+- Tests: `python3 -m unittest tests.test_subtitles`, `node --test tests/subtitles.js`.
+
 ## Watch together
 
 Rooms where every player follows one timeline (`server/together.py`, "watch together" block in
