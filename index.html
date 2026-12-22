@@ -427,7 +427,8 @@ button.route.active{color:var(--acc)!important}
 .demand .addon input{flex-basis:100%}
 #movieStatus:not(:empty){padding:14px 0;color:var(--ink)}
 /* ===== Layout and type shared by every look ===== */
-@font-face{font-family:Gothic;src:url(font-gothic.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:Fraktur;src:url(font-fraktur.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:FrakturText;src:url(font-fraktur.woff2) format("woff2");font-weight:100 900;font-display:swap;size-adjust:120%}
 @font-face{font-family:Bubble;src:url(font-bubble.woff2) format("woff2");font-weight:400 900;font-display:swap}
 @font-face{font-family:Soft;src:url(font-soft-500.woff2) format("woff2");font-weight:400 600;font-display:swap}
 @font-face{font-family:Soft;src:url(font-soft-700.woff2) format("woff2");font-weight:700 900;font-display:swap}
@@ -634,12 +635,15 @@ h2 a:hover{color:var(--acc)}
 --heart:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 19'%3E%3Cpath d='M10 18 1.6 9.6A5 5 0 0 1 10 4a5 5 0 0 1 8.4 5.6z'/%3E%3C/svg%3E")}
 [data-look=kuromi]{--bg:#0c0812;--bgc:12 8 18;--panel:#171022;--panel2:#231832;--line:#c9a4ff24;--ink:#f8f0fc;--dim:#a898bc;--acc:#ff7ab8;--acc2:#c9a4ff;
 --bar:#0f0a17f5;--pop:#1c1329;--field:#150e20;--edge:#3a2a55;--soft:#eadff5;--on:#1f0a18;--lace:#c9a4ff66;--num:#150e20;
---fh:Gothic,Georgia,serif;--fhw:600;--fhs:0;--hs:1}
+--fh:Fraktur,Georgia,serif;--fnum:Fraktur;--fhw:600;--fhs:0;--hs:1}
 [data-look=baby]{--bg:#fff3f8;--bgc:255 243 248;--panel:#ffe6f0;--panel2:#ffd9e8;--line:#f3a9c866;--ink:#64304a;--dim:#8a5570;--acc:#d6407f;--acc2:#a9dcf7;
 --bar:#fffafcf7;--pop:#fffafc;--field:#fffafc;--edge:#f7bcd5;--soft:#74405a;--on:#64304a;--btn:#ffffffcc;--btnh:#fff;--link:#2f7ba6;--check:#a9dcf7;--lace:#f7a9c9;--num:#ffe6f0;--rad:20px;
 --fnum:Bubble;--round:Soft,Round,ui-rounded,system-ui,sans-serif;--fh:Bubble,Soft,sans-serif;--fhw:400;--fhs:.01em;--hs:.84;color-scheme:light}
-[data-look=kuromi]{--round:Round,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+[data-look=kuromi]{--round:FrakturText,Round,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 [data-look=kuromi] body,[data-look=baby] body{font-family:var(--round)}
+/* blackletter can't be read in capitals or spread out */
+[data-look=kuromi] :is(.wk,.wsum small,#vp .menu h4){text-transform:none;letter-spacing:0}
+[data-look=kuromi] :is(#s1,#s2){font-family:Round,sans-serif}
 /* little touches only the dressed-up looks get */
 [data-look] #top::after{content:"";position:absolute;left:0;right:0;top:100%;height:9px;opacity:0;transition:opacity .25s;background:radial-gradient(circle at 9px 0,var(--bar) 8px,var(--lace) 8.3px 9px,transparent 9.4px) 0 0/18px 9px repeat-x;pointer-events:none}
 [data-look] #top.solid::after{opacity:1}

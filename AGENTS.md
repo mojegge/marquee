@@ -160,7 +160,7 @@ on squash merges too.
   Never commit character artwork: it belongs to its owner and this repo is public.
 - The owner's own pictures (`ART`: logo, hero, loader) are files on the NAS (`/app/data/theme`), set in Settings and served by
   `GET /api/theme/<slot>` with a token, so they never show on the sign-in page. `PUT` is admin only.
-- Fonts `font-*.woff2`: Grenze Gotisch and M PLUS Rounded 1c (kuromi), Cherry Bomb One and Fredoka (baby), all SIL Open Font License.
+- Fonts `font-*.woff2`: UnifrakturCook for all text, picked by the owner, with M PLUS Rounded 1c for letters it lacks (kuromi), Cherry Bomb One and Fredoka (baby), all SIL Open Font License.
 - Home rows load one at a time as they come near the screen (`lazy` in `homePage`). Add new rows there, and keep requests light.
 - Library search runs in the browser: `libraryIndex()` loads names once and `searchIndex()` ranks them (typos, accents,
   artist + title together). Test with `node --test tests/search.js`. Keep the `const fold=` ... `let songIndex=null` block free of DOM code.
