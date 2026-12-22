@@ -35,6 +35,13 @@ needed, and none should be added to this public repo.
 - Now Playing and the remote screen share `#np`: get it with `npEl()` and close it with `npLeave()`, or it won't glide. It stays in the
   page for a moment while it leaves, so check `npOpen`, not whether `#np` exists. Test: `node tests/swipe.js` (needs Playwright).
 
+## Animations
+- The owner wants lots of them, smooth, and slower on phones (`PHONE`, `SLOW`, `--mo`). Script ones are in the "animations" block of
+  `index.html`, simple ones in the CSS under the same heading. Only move translate, scale, rotate and opacity.
+- The player is redrawn all the time: put its moves in `redrawn()` with a start time, so a redraw picks them up instead of restarting them.
+- Never hide something first and rely on an animation to show it. Everything is off with reduced motion (`still()`).
+  Test: `node tests/motion.js`.
+
 ## Music service (`server/`)
 - `server/app.py` is a small Python service on the NAS (instant YouTube Music
   search, streaming proxy, "Add to NAS"). The site reaches it same-origin at
