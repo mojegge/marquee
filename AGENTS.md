@@ -163,7 +163,7 @@ on squash merges too.
 ## Starting films and choosing the soundtrack
 - Chrome and Edge now answer yes to "can you play HLS?". Never use that alone to mean Safari: use `canNativeHls()`. Offering them Dolby (AC-3/E-AC-3)
   makes the first try fail and the film restart as a 720p conversion.
-- `pickAudio` skips audio description and commentary, and prefers English unless the default track is the title's `OriginalLanguage`; a track picked in the player always wins. `canPlayFile` stops us playing a file untouched when the
+- `pickAudio` skips audio description and commentary, and prefers English unless the default track is the title's `OriginalLanguage`; a track picked in the player always wins. Send `MediaSourceId` with any track number or Jellyfin ignores it. `canPlayFile` stops us playing a file untouched when the
   browser would use a different track. Then Jellyfin repackages it (video copied, sound converted), which is much quicker than a full conversion.
 - Tests: `node --test tests/video_start.js`.
 

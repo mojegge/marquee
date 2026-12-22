@@ -5448,7 +5448,8 @@ async function playVideo(id,startTicks,opts={}){
  if(burn){
   profile.SubtitleProfiles=profile.SubtitleProfiles.map(p=>({...p,Method:'Encode'}));
  }
- const playbackInfo=(audio,direct)=>api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',signal:opts.retrySignal,body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true}:{}),...((burn||opts.compat)?{AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,AudioStreamIndex:audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:direct&&!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
+ // Jellyfin ignores the soundtrack and subtitle numbers unless the file they belong to is named too.
+ const playbackInfo=(audio,direct,file=V?.id===id?V.ms?.Id:undefined)=>api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',signal:opts.retrySignal,body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true}:{}),...((burn||opts.compat)?{AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,MediaSourceId:file,AudioStreamIndex:audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:direct&&!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
  if(!canNativeHls())loadHls().catch(()=>{hlsLoad=null});   // most films need it, so fetch it while the server answers
  let direct=!opts.remux,pb=await playbackInfo(opts.audio,direct);
  const first=pb.MediaSources?.[0];
@@ -5460,7 +5461,7 @@ async function playVideo(id,startTicks,opts={}){
   if(want!==(opts.audio??first.DefaultAudioStreamIndex)||offered&&!direct){
    // Ask again for exactly this soundtrack. Without direct play Jellyfin repackages the file, and only converts what it must.
    if(!direct)profile.DirectPlayProfiles=[];
-   pb=await playbackInfo(want,direct);
+   pb=await playbackInfo(want,direct,first.Id);
   }
   opts={...opts,picked:want};
  }
