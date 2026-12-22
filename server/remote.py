@@ -12,6 +12,17 @@ _cv = threading.Condition()
 _users = {}         # user id -> {"ver": int, "devs": {dev: {...}}, "cmds": {dev: [..]}}
 
 
+_rooms = {"ver": 1, "list": []}      # open watch-together rooms, shown to everyone signed in
+
+
+def announce(rooms):
+    with _cv:
+        if rooms != _rooms["list"]:
+            _rooms["list"] = rooms
+            _rooms["ver"] += 1
+            _cv.notify_all()
+
+
 def _u(uid):
     return _users.setdefault(uid, {"ver": 0, "devs": {}, "cmds": {}})
 
@@ -65,8 +76,8 @@ def command(uid, to, cmd):
         return True
 
 
-def poll(uid, dev, ver):
-    """Wait until there's a command for this window or the device list changed."""
+def poll(uid, dev, ver, rooms=None):
+    """Wait until there's a command for this window, or the devices or open rooms changed."""
     end = time.time() + WAIT
     with _cv:
         while True:
@@ -76,6 +87,7 @@ def poll(uid, dev, ver):
             if dev in u["devs"]:
                 u["devs"][dev]["seen"] = now
             cmds = u["cmds"].pop(dev, [])
-            if cmds or u["ver"] != ver or now >= end:
-                return {"ver": u["ver"], "cmds": cmds, "devices": _list(u, dev), "now": now}
+            if cmds or u["ver"] != ver or rooms not in (None, _rooms["ver"]) or now >= end:
+                return {"ver": u["ver"], "cmds": cmds, "devices": _list(u, dev), "now": now,
+                        "rooms": _rooms["list"], "roomsVer": _rooms["ver"]}
             _cv.wait(min(5, end - now))

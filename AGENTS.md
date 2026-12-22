@@ -122,3 +122,21 @@ on squash merges too.
 - Home rows load one at a time as they come near the screen (`lazy` in `homePage`). Add new rows there, and keep requests light.
 - Library search runs in the browser: `libraryIndex()` loads names once and `searchIndex()` ranks them (typos, accents,
   artist + title together). Test with `node --test tests/search.js`. Keep the `const fold=` ... `let songIndex=null` block free of DOM code.
+
+## Watch together
+
+Rooms where every player follows one timeline (`server/together.py`, "watch together" block in
+`index.html`). It does not use Jellyfin's SyncPlay.
+
+- The room says "at server time `at` the film is at `pos`". Each window works out the server's clock
+  from its quickest `GET /api/together/time` round trips and places itself (`tgTick`, 10 times a second).
+  A play is set a moment ahead so all screens start together; small gaps are closed by playing up to 8%
+  faster or slower; bigger ones by waiting on a frame just ahead of the room (`TG.jump`).
+- `/api/together/{create,join,leave,act,poll,time}`, signed-in users only, in memory. Changes arrive by
+  long poll, which passes through the existing nginx and tunnel. After a restart (410) the first window
+  back brings the room with it (`revive`).
+- After a skip or a new film the room waits up to 10 s for everyone to buffer. Late joiners never hold it up.
+- Open rooms reach other windows through the remote-control poll (`rooms`), which shows the Join banner.
+- In a room, anything that plays, pauses or seeks the video must go through `vToggle` / `vSeekTo`, and
+  opening another film through `playVideo`, or that screen will simply be pulled back to the room.
+- Tests: `python3 -m unittest tests.test_together`.

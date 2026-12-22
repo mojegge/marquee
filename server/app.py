@@ -1186,6 +1186,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(j)
             if path.startswith("/remote/"):
                 return self.remote(path[8:], method, qs, user)
+            if path.startswith("/together/"):
+                import together
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 20000)) or b"{}") if method == "POST" else {}
+                return self.send_json(*together.handle(path[10:], method, qs, user, body if isinstance(body, dict) else {}))
             if path == "/jobs":
                 with _lock:
                     mine = music_scope.recent(jobs, user["Id"])
@@ -1205,7 +1210,8 @@ class H(BaseHTTPRequestHandler):
                 ver = int((qs.get("ver") or ["-1"])[0])
             except ValueError:
                 ver = -1
-            return self.send_json(remote.poll(uid, dev, ver))
+            rooms = (qs.get("rooms") or [""])[0]
+            return self.send_json(remote.poll(uid, dev, ver, int(rooms) if re.fullmatch(r"-?\d{1,9}", rooms) else None))
         if method != "POST":
             return self.send_json({"error": "not found"}, 404)
         n = int(self.headers.get("Content-Length") or 0)
