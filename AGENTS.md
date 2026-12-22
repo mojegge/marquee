@@ -66,8 +66,11 @@ needed, and none should be added to this public repo.
   Test: `python -m unittest tests.test_covers`.
 
 ## Moving covers
-- `coverMove()` makes a still cover drift with CSS alone, on Now Playing, the remote screen and album pages. It is not the artist's own
-  animation: Apple says its motion artwork isn't available to other apps, so don't scrape it or borrow the web player's token.
+- `loopOn()` plays the artist's own animated cover on Now Playing and album pages when the album has one. `server/animated.py` finds it
+  (iTunes Search API, then the public album page, exact artist and album only) and keeps the loop in `/app/data/animated`, never in this
+  repo. No key, sign-in or borrowed token, nothing protected, and no video conversion. Many albums have none: remembered for 14 days.
+  Keep the gap between searches, Apple turns away more. Tests: `python -m unittest tests.test_animated`, `node tests/loop.js`.
+- `coverMove()` makes every other cover drift with CSS alone, also on the remote screen.
 - Animate only `scale`, `translate`, `rotate` and `opacity`. Now Playing is redrawn on every play and pause, so the motion is placed by the
   clock (`animation-delay`) or it would jump. Off in Settings, or with reduced motion, means the plain cover.
   Test: `node tests/cover_motion.js` (needs Playwright).

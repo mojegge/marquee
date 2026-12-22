@@ -1117,6 +1117,20 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json(genius(title, artist, qs.get("featured", [""])[0][:150]))
                 except (OSError, ValueError, KeyError, TypeError):
                     return self.send_json({}, 503)
+            if path == "/animated" and method == "GET":
+                import animated
+                artist, album = qs.get("artist", [""])[0].strip(), qs.get("album", [""])[0].strip()
+                if not (0 < len(artist) <= 200 and 0 < len(album) <= 300):
+                    return self.send_json({"id": ""})
+                try:
+                    return self.send_json({"id": animated.find(artist, album)})
+                except Exception as e:
+                    log("animated cover lookup failed", type(e).__name__, str(e)[:120])
+                    return self.send_json({"id": ""}, 503)
+            m = re.fullmatch(r"/animated/([0-9a-f]{24})", path)
+            if m and method in ("GET", "HEAD"):
+                import animated
+                return animated.send(self, m.group(1), method)
             if path == "/search" and method == "GET":
                 q = (qs.get("q") or [""])[0].strip()
                 return self.send_json({"results": search(q) if len(q) > 1 else []})
