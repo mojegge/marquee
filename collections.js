@@ -577,14 +577,14 @@ X trilogy|tt18925334 tt22048412
 Zootopia|tt2948356 tt26443597`;
 
 document.head.insertAdjacentHTML('beforeend',`<style>
-.colcard .im{background-position:center 25%}
+.colcard .im>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 25%}
 .colcard .im::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgb(0 0 0/.72),rgb(0 0 0/.12))}
 .colcard .fan{position:absolute;z-index:1;left:14px;top:12%;height:76%;display:flex}
-.colcard .fan i{height:100%;aspect-ratio:2/3;border-radius:7px;background:#333 center/cover;box-shadow:0 4px 14px rgb(0 0 0/.55);margin-right:-26px;position:relative}
-.colcard .fan i:nth-child(1){z-index:3}.colcard .fan i:nth-child(2){z-index:2;scale:.9;transform-origin:left}.colcard .fan i:nth-child(3){z-index:1;scale:.8}
+.colcard .fan img{height:100%;aspect-ratio:2/3;object-fit:cover;border-radius:7px;background:var(--panel2);box-shadow:0 4px 14px rgb(0 0 0/.55);margin-right:-26px;position:relative}
+.colcard .fan img:nth-child(1){z-index:3}.colcard .fan img:nth-child(2){z-index:2;scale:.9;transform-origin:left}.colcard .fan img:nth-child(3){z-index:1;scale:.8}
 .colcard .prog{z-index:2}
 .colgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:22px 16px}.colgrid .card{width:auto}
-@media (max-width:820px){.colgrid{grid-template-columns:1fr 1fr;gap:18px 12px}.colcard .fan{left:9px}.colcard .fan i{margin-right:-22px}}
+@media (max-width:820px){.colgrid{grid-template-columns:1fr 1fr;gap:18px 12px}.colcard .fan{left:9px}.colcard .fan img{margin-right:-22px}}
 .colfilms .card .no{position:absolute;z-index:1;left:7px;top:7px;min-width:26px;height:26px;padding:0 7px;border-radius:13px;background:rgb(0 0 0/.72);color:#fff;font-weight:800;font-size:13px;display:grid;place-items:center}
 .colfilms .card.next .im{box-shadow:0 0 0 3px var(--acc)}
 .dhero.coltop{min-height:min(56vh,520px)}
@@ -670,10 +670,11 @@ function colNext(run){
  const half=l.filter(x=>x.UserData?.PlaybackPositionTicks).sort((a,b)=>String(b.UserData.LastPlayedDate||'').localeCompare(a.UserData.LastPlayedDate||''))[0];
  return half||l.find(x=>!x.UserData?.Played)||l[0];
 }
+// Pictures load as they come near the screen: the page with every collection has hundreds
 function colCard(c){
  const l=[...c.have.values()],back=l.find(x=>x.BackdropImageTags?.length&&!x.UserData?.Played)||l.find(x=>x.BackdropImageTags?.length);
  const fan=colRun(c,c.orders[0]).filter(x=>x.it).map(x=>img(x.it,'Primary',200)).filter(Boolean).slice(0,3);
- return`<a class="card wide colcard" href="#/collection/${c.id}"><div class="im" ${back?`style="background-image:url('${img(back,'Backdrop',500)}')"`:''}><div class="fan">${fan.map(u=>`<i style="background-image:url('${u}')"></i>`).join('')}</div>${c.seen?`<div class="prog"><i style="width:${c.seen/c.n*100}%"></i></div>`:''}</div><div class="t">${esc(c.name)}</div><div class="s">${c.n} films${c.seen?` · ${c.seen===c.n?'all':c.seen} watched`:''}</div></a>`;
+ return`<a class="card wide colcard" href="#/collection/${c.id}"><div class="im">${back?`<img loading="lazy" src="${img(back,'Backdrop',500)}" alt="">`:''}<div class="fan">${fan.map(u=>`<img loading="lazy" src="${u}" alt="">`).join('')}</div>${c.seen?`<div class="prog"><i style="width:${c.seen/c.n*100}%"></i></div>`:''}</div><div class="t">${esc(c.name)}</div><div class="s">${c.n} films${c.seen?` · ${c.seen===c.n?'all':c.seen} watched`:''}</div></a>`;
 }
 let colHome=null; // {key, at, html}: coming back to Home shouldn't ask again
 async function colRow(){
@@ -713,7 +714,7 @@ async function colPage(id){
   }
   if(open)h+='</div>';
   main().innerHTML=`<a class="back" href="javascript:history.back()">${ic('back','width=22 height=22')}</a><section class="dhero film coltop"><div class="bg" style="background-image:url('${img(back,'Backdrop',1920)}')"></div><div class="in"><div><h3>${esc(c.name)}</h3>
-  <div class="meta">${[c.n+' films',c.seen?(all?'All watched':c.seen+' watched'):'',T(l.reduce((s,x)=>s+(x.RunTimeTicks||0),0))+' in total'].filter(Boolean).join(' · ')}</div>
+  <div class="meta">${[c.n+' films',c.seen?(all?'All watched':c.seen+' watched'):'',l.every(x=>x.RunTimeTicks)&&T(l.reduce((s,x)=>s+x.RunTimeTicks,0))+' in total'].filter(Boolean).join(' · ')}</div>
   <div class="btns"><button class="btn pri" data-play="${next.Id}" data-type="Movie">${ic('play')}${pos?'Resume':all?'Start again:':'Play'} ${esc(next.Name)}</button></div></div></div></section>
   <div class="sec colfilms">${c.orders.length>1?`<div class="bar">${c.orders.map(x=>`<button class="chip ${x===o?'on':''}" data-order="${esc(x.name)}">${esc(x.name)}</button>`).join('')}</div>`:''}${h}${c.missing.length&&look.home!=='kids'?`<p class="colmiss">Not in your library: ${esc(c.missing.map(f=>f.t).join(', '))}</p>`:''}</div>`;
   $$('[data-order]').forEach(b=>b.onclick=()=>{S.set('colOrder:'+U(),{...S.get('colOrder:'+U(),{}),[c.id]:b.dataset.order});draw()});
