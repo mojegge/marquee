@@ -65,7 +65,7 @@ in an embedded Python 3.12 x64 runtime with numpy 2.2.6, onnxruntime-directml
 __SHA__ in tools/first/Install.cmd with its SHA-256.
 
 The GPU worker verifies a checksum-pinned MDX instrumental model, processes
-one track at a time and checks again every 15 minutes. The cache under
+two audio reads in parallel with one GPU job and one write, and checks again every 15 minutes. The cache under
 music/.marquee-stems is ignored by Jellyfin. Each result uses 5.3 MB of
 stereo PCM. Vocals are the residual and need no separate file.
 
