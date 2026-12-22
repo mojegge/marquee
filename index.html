@@ -3302,6 +3302,11 @@ function settingsPage(){
  <p class="meta">Tip: on iPhone, tap Share → Add to Home Screen to use it like a normal app.</p></div>`;
  $('#musicFilter').value=hideExplicit()?'1':'0';
  $('#glass').value=S.get('liquidGlass',false)?'1':'0';
+ $('#glass').onchange=()=>{
+  const previous=S.get('liquidGlass',false),enabled=$('#glass').value==='1';
+  try{S.set('liquidGlass',enabled);setLook(look)}
+  catch{ $('#glass').value=previous?'1':'0';toast('Could not save Liquid Glass on this device.')}
+ };
  $('#autoLyrics').value=S.get('autoLyrics',true)?'1':'0';
  $('#crossfade').value=autoMix?'auto':mixSeconds;
  $('#q').value=S.get('vq','140000000');$('#mq').value=S.get('mq','0');$('#sub').value=S.get('sub','auto');$('#ap').value=S.get('ap','1');
@@ -3313,7 +3318,6 @@ function settingsPage(){
    if(auth?.userId!==uid||!$('#musicFilter'))return;
    S.set('musicFilter:'+uid,enabled);
   }
-  S.set('liquidGlass',$('#glass').value==='1');setLook(look);
   setMix($('#crossfade').value);S.set('autoLyrics',$('#autoLyrics').value==='1');lyricTrack=null;auth.servers=[$('#s1').value.trim().replace(/\/$/,''),$('#s2').value.trim().replace(/\/$/,'')].filter(Boolean);S.set('auth',auth);S.set('vq',$('#q').value);S.set('mq',$('#mq').value);S.set('sub',$('#sub').value);S.set('ap',$('#ap').value);toast('Saved');if(changed)location.reload()};
  $('#out').onclick=logout;artSettings();
 }
