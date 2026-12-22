@@ -25,6 +25,12 @@ html{overscroll-behavior:none}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
 input,select{font:inherit;color:inherit}
+/* It should feel like an app: no pinch or double-tap zoom, no selecting text, no long-press menus. Text boxes still work as normal. */
+html{touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+a,img{-webkit-user-drag:none}
+/* iPhones zoom in on any text box smaller than 16px */
+@media (pointer:coarse){input,select,textarea{font-size:max(16px,1em)}select.chip{font-size:16px}}
 img{display:block}
 .hidden{display:none!important}
 /* layout */
@@ -685,6 +691,46 @@ html[data-liquid-glass=true] :is(.btn.pri,.btn.acc,.btn.choose,.chip.on,#mini .p
 <script src="config.js"></script>
 <script>
 "use strict";
+/* ---------- app feel: no zoom, no swipe back, no long-press menus ---------- */
+{
+ const stop=e=>{if(e.cancelable)e.preventDefault()},field='input,select,textarea',hard={passive:false};
+ // The nearest thing around el that can still scroll by d along one axis
+ const scroller=(el,x,d)=>{
+  for(;el&&el!==document.body&&el!==document.documentElement;el=el.parentElement){
+   const c=getComputedStyle(el),pos=x?el.scrollLeft:el.scrollTop,room=x?el.scrollWidth-el.clientWidth:el.scrollHeight-el.clientHeight;
+   if(/auto|scroll/.test(x?c.overflowX:c.overflowY)&&(d<0?pos>1:pos<room-1))return el;
+   if(c.position==='fixed')return null;
+  }
+  return x?null:document.scrollingElement;
+ };
+ // Safari ignores the viewport's zoom limit, so its pinch is stopped here
+ for(const t of['gesturestart','gesturechange'])document.addEventListener(t,stop,hard);
+ // Trackpads: a pinch arrives as ctrl+wheel, and a sideways swipe with nothing left to scroll would go back a page. Up and down is never touched.
+ addEventListener('wheel',e=>{if(e.ctrlKey||Math.abs(e.deltaX)>Math.abs(e.deltaY)&&!scroller(e.target,true,e.deltaX))stop(e)},hard);
+ document.addEventListener('contextmenu',e=>{if(e.pointerType==='touch'&&!e.target.closest(field))stop(e)});
+ document.addEventListener('dragstart',e=>{if(!e.target.closest?.(field))stop(e)});
+ // iPhone and iPad: swiping in from the edge goes back unless the touch is claimed as it starts. That also claims its taps and scrolling, so do those here.
+ if(/Apple/.test(navigator.vendor)&&navigator.maxTouchPoints>0){
+  const EDGE=22;let t=null;
+  document.addEventListener('touchstart',e=>{
+   t=null;const p=e.touches[0];
+   if(e.touches.length>1||p.clientX>EDGE&&p.clientX<innerWidth-EDGE||e.target.closest(field+',label,iframe'))return;
+   stop(e);t={el:document.elementFromPoint(p.clientX,p.clientY)||e.target,x:p.clientX,y:p.clientY,moved:false,at:Date.now()};
+  },hard);
+  document.addEventListener('touchmove',e=>{
+   if(!t)return;const p=e.touches[0],dx=t.x-p.clientX,dy=t.y-p.clientY;
+   // Snapping stays off for a row dragged this way: turning it back on makes the browser jump to where the row was
+   if(!t.moved){if(Math.hypot(dx,dy)<8)return;t.moved=true;t.side=Math.abs(dx)>Math.abs(dy);if(t.side&&!t.el.closest('.sw')&&(t.row=scroller(t.el,true,dx)||scroller(t.el,true,-dx)))t.row.style.scrollSnapType='none'}
+   t.x=p.clientX;t.y=p.clientY;
+   if(t.side)t.row?.scrollBy({left:dx,behavior:'instant'});else if(!t.el.closest('.sw'))scroller(t.el,false,dy)?.scrollBy({top:dy,behavior:'instant'});
+  },{passive:true});
+  document.addEventListener('touchend',()=>{
+   const k=t;t=null;if(!k||k.moved||Date.now()-k.at>600||k.el.closest(':disabled'))return;
+   document.activeElement?.blur?.();k.el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window,clientX:k.x,clientY:k.y}));
+  });
+  document.addEventListener('touchcancel',()=>{t=null});
+ }
+}
 /* ---------- icons ---------- */
 const I={
 home:'<path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/>',

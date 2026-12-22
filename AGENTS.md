@@ -24,6 +24,11 @@ needed, and none should be added to this public repo.
   position, and a song that's already cached starts from the copy.
 - Search: Enter only closes the keyboard. It must not auto-play anything.
 
+## App feel (no zoom, swipe back or selecting)
+- The owner wants no zooming, no swiping back and no selectable text. It is the "app feel" script block at the top of the JS in `index.html`,
+  plus the CSS next to `input,select`. Text boxes keep selecting and pasting, and text boxes on phones must be at least 16px or iPhones zoom in.
+- Only sideways wheel events with nothing left to scroll are cancelled. Never cancel an up/down wheel or touch: that froze the page once.
+
 ## Music service (`server/`)
 - `server/app.py` is a small Python service on the NAS (instant YouTube Music
   search, streaming proxy, "Add to NAS"). The site reaches it same-origin at
