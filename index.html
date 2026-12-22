@@ -5407,16 +5407,17 @@ function jellyfinRecovery(session,vid,showRetry){
  }
  return {restart,cancel,playing,waiting};
 }
-// The normal soundtrack: Jellyfin's choice, unless that is audio description, a commentary, or a dub of something that also has English.
-function pickAudio(auds,def){
- const text=a=>[a.Title,a.DisplayTitle].filter(Boolean).join(' ');
- const eng=a=>/^en/i.test(a.Language||'');
+// The normal soundtrack: Jellyfin's choice, unless that is audio description or a commentary, or another language talking
+// over something that also has English. A film's own original language (Japanese for Ponyo) is left alone.
+const langCode=l=>({eng:'en',jpn:'ja',fre:'fr',fra:'fr',ger:'de',deu:'de',spa:'es',ita:'it',rus:'ru',kor:'ko',chi:'zh',zho:'zh',por:'pt',hin:'hi',pol:'pl',
+ dut:'nl',nld:'nl',swe:'sv',dan:'da',nor:'no',fin:'fi',tur:'tr',ara:'ar',ukr:'uk'})[(l||'').toLowerCase()]||(l||'').toLowerCase().split('-')[0];
+function pickAudio(auds,def,original){
  const cur=auds.find(a=>a.Index===def)||auds[0];
  if(!cur)return def;
- const normal=auds.filter(a=>!extraAudio(text(a)));
- const dub=!eng(cur)&&/\b(dub(?:bed)?|[mda]vo)\b/i.test(text(cur));
- if(normal.includes(cur)&&!dub)return cur.Index;
- return ((dub?null:normal.find(a=>(a.Language||'')===(cur.Language||'')))||normal.find(eng)||(normal.includes(cur)?cur:normal[0])||cur).Index;
+ const normal=auds.filter(a=>!extraAudio([a.Title,a.DisplayTitle].filter(Boolean).join(' ')));
+ const english=normal.find(a=>langCode(a.Language)==='en'),lang=langCode(cur.Language);
+ if(english&&lang!=='en'&&(!original||langCode(original)!==lang))return english.Index;
+ return (normal.includes(cur)?cur:normal.find(a=>langCode(a.Language)===lang)||english||normal[0]||cur).Index;
 }
 // Jellyfin can offer the untouched file when the browser can't play its sound, and a browser always plays a file's own
 // first track, whichever one was asked for. Both used to cost a failed start or play the wrong soundtrack.
@@ -5447,19 +5448,20 @@ async function playVideo(id,startTicks,opts={}){
  if(burn){
   profile.SubtitleProfiles=profile.SubtitleProfiles.map(p=>({...p,Method:'Encode'}));
  }
- const playbackInfo=(audio,direct)=>api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',signal:opts.retrySignal,body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true}:{}),...((burn||opts.compat)?{AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,AudioStreamIndex:audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:direct&&!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
+ // Jellyfin ignores the soundtrack and subtitle numbers unless the file they belong to is named too.
+ const playbackInfo=(audio,direct,file=V?.id===id?V.ms?.Id:undefined)=>api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',signal:opts.retrySignal,body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true}:{}),...((burn||opts.compat)?{AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,MediaSourceId:file,AudioStreamIndex:audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:direct&&!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
  if(!canNativeHls())loadHls().catch(()=>{hlsLoad=null});   // most films need it, so fetch it while the server answers
  let direct=!opts.remux,pb=await playbackInfo(opts.audio,direct);
  const first=pb.MediaSources?.[0];
  if(first&&!burn&&!opts.compat){
   const tracks=(first.MediaStreams||[]).filter(s=>s.Type==='Audio');
-  const want=opts.audio??pickAudio(tracks,first.DefaultAudioStreamIndex);
+  const want=opts.audio??pickAudio(tracks,first.DefaultAudioStreamIndex,it.OriginalLanguage);
   const offered=first.SupportsDirectPlay||first.SupportsDirectStream&&!first.TranscodingUrl;
   if(offered&&!canPlayFile(first,want,profile))direct=false;
   if(want!==(opts.audio??first.DefaultAudioStreamIndex)||offered&&!direct){
    // Ask again for exactly this soundtrack. Without direct play Jellyfin repackages the file, and only converts what it must.
    if(!direct)profile.DirectPlayProfiles=[];
-   pb=await playbackInfo(want,direct);
+   pb=await playbackInfo(want,direct,first.Id);
   }
   opts={...opts,picked:want};
  }
