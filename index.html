@@ -3080,7 +3080,8 @@ async function addAlbumPage(){
  const id=S.get('albup');
  if(!alb&&id){ // the app was closed after the files had arrived
   main().innerHTML='<div class="loader"><i></i></div>';
-  const st=await albApi('/'+id).catch(()=>null);
+  // no answer is not "gone": only a 404 may clear an upload that's waiting
+  const st=await albApi('/'+id).catch(e=>{if(e.status!==404)throw new Error("The NAS isn't answering. Your upload is still there.");return null});
   if(!onAddAlbum())return;
   if(!alb&&st&&['checking','ready','saving'].includes(st.state)){
    alb={id,phase:st.state,albums:st.albums,skipped:st.skipped||[],found:(st.albums||[]).map(a=>({artist:a.artist,album:a.album}))};
