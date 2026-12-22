@@ -119,8 +119,35 @@ def page_ids(item):
     return {"albumId": album_of(item)[1], "artistId": artist}
 
 
+FILTER_DIR = os.environ.get("MUSIC_FILTER_DIR", "/app/data/music-filter")
+
+
+def music_filter(uid, enabled=None):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", uid):
+        raise ValueError("Invalid user")
+    path = os.path.join(FILTER_DIR, uid)
+    if enabled is True:
+        os.makedirs(FILTER_DIR, exist_ok=True)
+        with open(path, "a"):
+            pass
+    elif enabled is False:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+    return os.path.isfile(path)
+
+
+def rating(item):
+    explicit = item.get("isExplicit") is True or item.get("explicit") is True
+    title = str(item.get("title") or "").strip()
+    explicit = explicit or bool(re.search(r"[(\[]explicit(?: version)?[)\]]$", title, re.I))
+    clean = item.get("isClean") is True or bool(re.search(r"[(\[]clean(?: version| edit)?[)\]]$", title, re.I))
+    return {"explicit": explicit, "clean": not explicit and clean}
+
+
 def catalog_card(item, kind):
-    return {"id": item["browseId"], "title": item.get("artist") or item.get("title") or "",
+    return {**(rating(item) if kind == "album" else {}), "id": item["browseId"], "title": item.get("artist") or item.get("title") or "",
             "kind": kind, "thumb": thumb(item), "artist": ", ".join(names(item)),
             "year": item.get("year")}
 
@@ -162,12 +189,16 @@ def catalog(kind, value):
         for t in tracks:
             if not t.get("videoId") or t.get("isAvailable") is False:
                 continue
-            out["tracks"].append({"videoId": t["videoId"], "title": t.get("title") or "",
+            out["tracks"].append({**rating(t), "videoId": t["videoId"], "title": t.get("title") or "",
                 "artists": names(t) or ([title] if artist else names(data)),
                 "album": album_of(t)[0] if artist else title,
                 "duration": t.get("duration_seconds") or 0, "thumb": thumb(t) or out["thumb"],
                 **({"albumId": page_ids(t)["albumId"], "artistId": value} if artist else
                    {"albumId": value, "artistId": page_ids(t)["artistId"] or page_ids(data)["artistId"]})})
+        if not artist:
+            out.update(rating(data))
+            if any(t["explicit"] for t in out["tracks"]):
+                out.update(explicit=True, clean=False)
     if len(_search_cache) > 500:
         _search_cache.clear()
     if not out.get("partial"):
@@ -192,7 +223,7 @@ def search(q):
             "album": album_of(r)[0],
             "duration": r.get("duration_seconds") or 0,
             "thumb": thumb(r),
-            "explicit": bool(r.get("isExplicit")),
+            **rating(r),
             **page_ids(r),
         })
     # Leaks, remixes and unreleased songs only exist as videos: add those when no song has all the words
@@ -534,6 +565,8 @@ def tag(folder, title, job):
                     f["artist"] = job["artist"]
                     f["albumartist"] = job["artist"]
                 f["album"] = job.get("album") or "Singles"
+                if n.endswith(".opus") and (job.get("explicit") or job.get("clean")):
+                    f["ITUNESADVISORY"] = "1" if job.get("explicit") else "2"
                 f.save()
     except Exception as e:
         log("tagging failed", e)
@@ -581,10 +614,13 @@ def _run_add(job, token, uid, bulk=False):
         job.update(state="error", message=str(e)[:300])
 
 def batch_adder(tok, uid):
+    hide = music_filter(uid)
     library = None
 
     def add(t):
         nonlocal library
+        if hide and t.get("explicit"):
+            return "skipped"
         import spotify
         if library is None:
             try:
@@ -613,7 +649,7 @@ def batch_adder(tok, uid):
             with _lock:
                 if jobs.get((uid, vid), {}).get("state") in ("queued", "working", "done"):
                     return "skipped"
-                j = jobs[uid, vid] = dict(videoId=vid, title=t["title"], artist=artist, album=album,
+                j = jobs[uid, vid] = dict(videoId=vid, title=t["title"], artist=artist, album=album, explicit=t.get("explicit"), clean=t.get("clean"),
                                      state="queued", message="Queued", at=time.time())
             _run_add(j, tok, uid, bulk=True)
             if j["state"] == "error":
@@ -1100,6 +1136,14 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json({"error": "Spotify said no (%s). Is the playlist public?" % e.code}, 422)
             if path == "/albums" or path.startswith("/albums/"):
                 return albums.handle(self, method, path, user, lambda: refresh_jellyfin(tok))
+            if path == "/music-filter" and method in ("GET", "POST"):
+                value = None
+                if method == "POST":
+                    flag = qs.get("enabled", [""])[0]
+                    if flag not in ("0", "1"):
+                        return self.send_json({"error": "Invalid preference"}, 400)
+                    value = flag == "1"
+                return self.send_json({"enabled": music_filter(user["Id"], value)})
             if path == "/theme" and method == "GET":
                 return self.send_json(look_for(user))
             m = re.fullmatch(r"/theme/pal/([a-z0-9]{1,30})", path)
@@ -1181,7 +1225,7 @@ class H(BaseHTTPRequestHandler):
                     if j and j["state"] in ("queued", "working", "done"):
                         return self.send_json(j)
                     j = jobs[uid, vid] = {"videoId": vid, "title": body.get("title"), "artist": body.get("artist"),
-                                     "album": body.get("album"), "state": "queued", "message": "Queued", "at": time.time()}
+                                     "album": body.get("album"), **rating(body), "state": "queued", "message": "Queued", "at": time.time()}
                 threading.Thread(target=run_add, args=(j, tok, uid), daemon=True).start()
                 return self.send_json(j)
             m = re.fullmatch(r"/match(?:/([A-Z0-9]{5}))?", path)

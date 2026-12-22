@@ -101,6 +101,8 @@ def alternate(track, results):
         return None
     for row in results:
         if (row.get('videoId') != track['videoId'] and re.fullmatch(r'[\w-]{11}', row.get('videoId') or '')
+                and bool(row.get('explicit')) == bool(track.get('explicit'))
+                and bool(row.get('clean')) == bool(track.get('clean'))
                 and key(row.get('title')) == key(track['title'])
                 and key(track['artists'][0]) in {key(a) for a in row.get('artists', [])}
                 and abs((row.get('duration') or 0) - track['duration']) <= 4):

@@ -26,6 +26,25 @@ class Catalog(unittest.TestCase):
         self.ytm = p.start()
         self.addCleanup(p.stop)
 
+    def test_ratings(self):
+        self.ytm.get_album.return_value = {"title": "LP", "tracks": [
+            song("a", "LP", isExplicit=True), song("b", "LP", isExplicit=False),
+            song("c", "LP", isClean=True)]}
+        result = app.catalog("album", "release")
+        self.assertTrue(result["explicit"])
+        self.assertEqual([(t["explicit"], t["clean"]) for t in result["tracks"]],
+                         [(True, False), (False, False), (False, True)])
+        self.assertTrue(app.catalog_card({"browseId": "release", "explicit": True}, "album")["explicit"])
+
+    def test_filter_is_per_user(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder, patch.object(app, "FILTER_DIR", folder):
+            self.assertTrue(app.music_filter("one", True))
+            self.assertFalse(app.music_filter("two"))
+            self.assertTrue(app.music_filter("one"))
+            self.assertEqual(app.batch_adder("", "one")({"explicit": True}), "skipped")
+            self.assertFalse(app.music_filter("one", False))
+
     def test_album_page_songs_have_the_album_as_plain_text(self):
         self.ytm.get_album.return_value = {"title": "LP", "artists": [{"name": "Band", "id": "UCband"}],
             "tracks": [song("a", "LP"), song("b", None), song("c", "LP", isAvailable=False),
