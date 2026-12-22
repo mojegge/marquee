@@ -638,7 +638,7 @@ async function colLoad(sets,again){
  const map=await colIndex(again),want=[...new Set(sets.flatMap(c=>c.films).flatMap(f=>map[f.k]||[]))],got=new Map();
  const parts=[];for(let i=0;i<want.length;i+=100)parts.push(want.slice(i,i+100));
  for(const p of parts){
-  const r=await api(`/Items?${qs({userId:U(),Ids:p.join(','),Fields:'ProductionYear,Genres,OfficialRating,Overview',ImageTypeLimit:1,EnableImageTypes:'Primary,Backdrop',EnableTotalRecordCount:false,CollapseBoxSetItems:false})}`);
+  const r=await api(`/Items?${qs({userId:U(),Ids:p.join(','),Fields:'Genres',ImageTypeLimit:1,EnableImageTypes:'Primary,Backdrop',EnableTotalRecordCount:false,CollapseBoxSetItems:false})}`);
   (r.Items||[]).forEach(x=>got.set(x.Id,x));
  }
  // Titles were moved or replaced since the list was made: make it again, once
