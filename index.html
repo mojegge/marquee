@@ -1554,7 +1554,7 @@ async function itemPage(id){
  <div class="btns"><button class="btn pri" data-play="${it.Id}" data-type="${it.Type}">${ic('play')}${pos&&it.Type==='Movie'?'Resume '+clock((it.RunTimeTicks-pos)/1e7)+' left':it.Type==='Series'?'Play next episode':'Play'}</button>
  ${pos&&it.Type==='Movie'?`<button class="btn" id="fromstart">Start over</button>`:''}
  ${it.RemoteTrailers?.length?`<button class="btn" data-trailer="${esc(it.RemoteTrailers[0].Url)}">${ic('trailer')}Trailer</button>`:''}
- ${MUSIC_API?`<button class="btn" id="together">${ic('party')}Watch together</button>`:''}
+ ${MUSIC_API?`<button class="btn" id="together" data-id="${it.Id}">${ic('party')}Watch together</button>`:''}
  <button class="btn ic ${played?'on':''}" id="watched" title="Mark watched">${ic('check')}</button>
  <button class="btn ic ${fav?'on':''}" data-favbtn="${it.Id}" title="Favourite">${ic(fav?'heartf':'heart')}</button></div>
  <p class="ov">${esc(it.Overview||'')}</p>${dir?`<div class="meta" style="margin-top:10px">Directed by ${esc(dir)}</div>`:''}</div></div></section><div class="sec">`;
@@ -1564,7 +1564,7 @@ async function itemPage(id){
  h+=`<div id="similar"></div></div>`;
  main().innerHTML=h;window.scrollTo(0,0);
  $('[data-trailer]')?.addEventListener('click',e=>playTrailer(e.currentTarget.dataset.trailer));
- $('#together')?.addEventListener('click',async()=>{const x=it.Type==='Series'?await nextUp(it.Id):it;if(x)tgStart(x,(x.UserData?.PlaybackPositionTicks||0)/1e7);else toast('Nothing to play here')});
+ tgButton();$('#together')?.addEventListener('click',async()=>{const x=it.Type==='Series'?await nextUp(it.Id):it;if(x)tgStart(x,(x.UserData?.PlaybackPositionTicks||0)/1e7);else toast('Nothing to play here')});
  $('#fromstart')?.addEventListener('click',()=>playVideo(it.Id,0));
  $('[data-favbtn]').onclick=e=>toggleFav(it.Id,e.currentTarget);
  $('#watched').onclick=async e=>{const on=e.currentTarget.classList.contains('on');await api(`/UserPlayedItems/${it.Id}?${qs({userId:U()})}`,{method:on?'DELETE':'POST'});e.currentTarget.classList.toggle('on');toast(on?'Marked unwatched':'Marked watched');if(it.Type==='Series')seasons(it)};
@@ -4535,7 +4535,7 @@ function renderNP(){
 /* ---------- watch together: everyone's player follows one timeline kept by server/together.py ---------- */
 I.party='<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.4c2.1.8 3.5 2.7 3.5 5.6"/>';
 const TG_FUN=['😂','😱','❤️','🔥','😭','👏','💀','🍿'];
-const TG={on:false,room:null,off:0,rtt:0,samples:[],gen:0,ctl:null,lead:.9,lag:.03,gaps:[],gap:null,fun:0,rooms:[],roomsVer:0,dismissed:''};
+const TG={on:false,room:null,off:0,rtt:0,samples:[],gen:0,ctl:null,lead:.9,lag:.03,gaps:[],gap:null,fun:0,rooms:[],roomsVer:0};
 const tgDev=devId+'-'+Math.random().toString(36).slice(2,8);  // two tabs of one browser are two viewers
 const tgClock=()=>performance.now()/1000;
 const tgNow=()=>tgClock()+TG.off;
@@ -4557,7 +4557,7 @@ async function tgPing(n){
  const best=quick.filter(s=>s.rtt<=quick[0].rtt*1.4+.004).slice(0,3);
  TG.rtt=best[0].rtt;TG.off=best.reduce((n,s)=>n+s.off,0)/best.length;
 }
-const tgItem=it=>({id:it.Id,title:(it.Type==='Episode'&&it.SeriesName)||it.Name,sub:it.Type==='Episode'?`S${it.ParentIndexNumber}:E${it.IndexNumber} · ${it.Name}`:String(it.ProductionYear||'')});
+const tgItem=it=>({id:it.Id,title:(it.Type==='Episode'&&it.SeriesName)||it.Name,sub:it.Type==='Episode'?`S${it.ParentIndexNumber}:E${it.IndexNumber} · ${it.Name}`:String(it.ProductionYear||''),dur:(it.RunTimeTicks||0)/1e7});
 function tgExpected(){const s=TG.room.st;return s.pos+(s.playing&&!s.wait?Math.max(0,tgNow()-s.at):0)}
 function tgApply(r){
  if(!TG.on||TG.room&&TG.room.code===r.code&&r.ver<TG.room.ver)return;
@@ -4613,6 +4613,7 @@ function tgEnter(r){
  tgApply(r);tgLoop();tgBanner();
 }
 async function tgStart(it,pos){
+ const open=!TG.on&&!vpOpen&&tgRoomFor(it.Id);if(open)return tgJoin(open.code);
  try{
   const vid=tgVid(),here=vid&&V.id===it.Id;
   await tgPing(5);
@@ -4628,7 +4629,7 @@ async function tgJoin(code){
 function tgLeave(){
  if(!TG.on)return;
  fetch(MUSIC_API+'/together/leave',{method:'POST',keepalive:true,headers:rcHdr(),body:JSON.stringify({dev:tgDev,code:TG.room.code})}).catch(()=>{});
- TG.dismissed=TG.room.code;TG.on=false;TG.gen++;TG.ctl?.abort();clearInterval(TG.timer);clearInterval(TG.beat);clearTimeout(TG.startT);TG.room=null;TG.jump=null;TG.loading=false;
+ tgHide(TG.room.code);TG.on=false;TG.gen++;TG.ctl?.abort();clearInterval(TG.timer);clearInterval(TG.beat);clearTimeout(TG.startT);TG.room=null;TG.jump=null;TG.loading=false;
  const vid=tgVid();if(vid)vid.playbackRate=1;
  $('#tg-panel')?.remove();tgPaint();tgBanner();
 }
@@ -4744,7 +4745,7 @@ function tgPanel(show){
  const vp=$('#vp');if(!vp||!TG.on||!TG.room)return;
  $('.menu:not(#tg-panel)',vp)?.remove();
  const m=old||document.createElement('div');m.id='tg-panel';m.className='menu';
- m.innerHTML=`<h4>Watching together</h4><div class="code">${esc(TG.room.code)}</div><small>Anyone signed in to your Marquee sees a Join button. Or send them the link.</small>${TG.room.people.map(p=>`<div class="who"><i></i>${esc(p.name)}${p.me?' (you)':''}<span>${tgGap(p)}</span></div>`).join('')}<button data-t="share">${navigator.share?'Send the link':'Copy the link'}</button><button data-t="leave">Leave the room</button>`;
+ m.innerHTML=`<h4>Watching together</h4><div class="code">${esc(TG.room.code)}</div><small>Everyone else on your Marquee gets an invite. On your own devices, open the same title and press Join. Or send the link.</small>${TG.room.people.map(p=>`<div class="who"><i></i>${esc(p.name)}${p.me?' (you)':''}<span>${tgGap(p)}</span></div>`).join('')}<button data-t="share">${navigator.share?'Send the link':'Copy the link'}</button><button data-t="leave">Leave the room</button>`;
  m.onclick=async e=>{
   const t=e.target.closest('[data-t]')?.dataset.t;
   if(t==='leave'){tgLeave();toast('You left the room')}
@@ -4752,15 +4753,27 @@ function tgPanel(show){
  };
  if(!old)vp.append(m);
 }
+// Closed invites stay closed, also after a reload: that room, and the same people starting the same film again tonight.
+const tgHidden=()=>S.get('tgHide',[]).filter(h=>Date.now()-h.t<12*3600e3);
+function tgHide(...keys){S.set('tgHide',[...tgHidden().filter(h=>!keys.includes(h.k)),...keys.map(k=>({k,t:Date.now()}))].slice(-60))}
+const tgWho=r=>r.people.map(p=>r.item.id+'|'+p);
+function tgInvites(r){
+ if(r.idle||r.people.includes(auth?.userName))return false;       // forgotten rooms, and your own
+ const no=new Set(tgHidden().map(h=>h.k));
+ return !no.has(r.code)&&!tgWho(r).every(k=>no.has(k));
+}
+const tgRoomFor=id=>TG.rooms.slice().reverse().find(r=>r.item.id===id);
+function tgButton(){const b=$('#together');if(b)b.innerHTML=ic('party')+(!TG.on&&tgRoomFor(b.dataset.id)?'Join':'Watch together')}
 function tgBanner(){
- const r=!TG.on&&TG.rooms.slice().reverse().find(x=>x.code!==TG.dismissed);let b=$('#tg-banner');
+ tgButton();
+ const r=!TG.on&&TG.rooms.slice().reverse().find(tgInvites);let b=$('#tg-banner');
  if(!r||vpOpen||!$('#main')||location.hash.toUpperCase().endsWith('/TOGETHER/'+r.code)){b?.remove();return}
  const sig=JSON.stringify(r);if(b?.dataset.sig===sig)return;
  if(!b){b=document.createElement('div');b.id='tg-banner';document.body.append(b)}
  b.dataset.sig=sig;
  b.innerHTML=`<div class="im" style="background-image:url('${base}/Items/${encodeURIComponent(r.item.id)}/Images/Primary?fillWidth=120&quality=85')"></div><div class="tx"><b>${esc(r.item.title)}</b><span>${esc([...new Set(r.people)].join(', '))} watching now</span></div><button class="btn pri">Join</button><button class="x" aria-label="Hide">×</button>`;
  $('.pri',b).onclick=()=>{b.remove();tgJoin(r.code)};
- $('.x',b).onclick=()=>{TG.dismissed=r.code;tgBanner()};
+ $('.x',b).onclick=()=>{tgHide(r.code,...tgWho(r));tgBanner()};
 }
 function tgPage(code){
  code=String(code||'').toUpperCase();setTimeout(tgBanner);const r=TG.rooms.find(x=>x.code===code);

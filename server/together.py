@@ -21,12 +21,14 @@ ALIVE = 40            # a window not heard from for this long has gone
 WAIT = 20             # long-poll hold, seconds
 HOLD = 10             # longest a room waits for a slow window
 STALL_EVERY = 45      # one window can hold the room for buffering this often
+IDLE = 300            # a room on pause this long stops inviting people
 MAX_ROOMS, MAX_PEOPLE = 40, 20
 LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 EMOJI = {"😂", "😱", "❤️", "🔥", "😭", "👏", "💀", "🍿"}
 
 _cv = threading.Condition()
 _rooms = {}
+_sweeping = False
 
 
 class Gone(Exception):
@@ -47,7 +49,8 @@ def _item(d):
     vid = str(d.get("id") or "")
     if not re.fullmatch(r"[\w-]{1,64}", vid):
         raise ValueError("bad item")
-    return {"id": vid, "title": str(d.get("title") or "Video")[:120], "sub": str(d.get("sub") or "")[:120]}
+    return {"id": vid, "title": str(d.get("title") or "Video")[:120], "sub": str(d.get("sub") or "")[:120],
+            "dur": _num(d.get("dur"))}
 
 
 def _expected(r, now):
@@ -84,8 +87,17 @@ def _check_wait(r, now):
     _cv.notify_all()
 
 
+def _idle(r, now):
+    """Nobody is really watching: left on pause, or the film has run out. It can still be joined."""
+    s, dur = r["st"], r["item"]["dur"]
+    if not s["playing"] or s["wait"]:
+        return now - s["at"] > IDLE
+    return bool(dur) and _expected(r, now) >= dur
+
+
 def _announce():
-    remote.announce([{"code": r["code"], "item": r["item"], "people": [m["name"] for m in r["people"].values()]}
+    now = time.time()
+    remote.announce([{"code": r["code"], "item": r["item"], "idle": _idle(r, now), "people": [m["name"] for m in r["people"].values()]}
                      for r in _rooms.values() if r["people"]])
 
 
@@ -101,7 +113,17 @@ def _prune(now):
             changed = True
     if changed:
         _cv.notify_all()
-        _announce()
+    _announce()         # only wakes anyone if the list is different
+
+
+def _sweep():
+    """While rooms are open, clear out windows that vanished. Their own polls can't: they've stopped."""
+    global _sweeping
+    with _cv:
+        while _rooms:
+            _cv.wait(5)
+            _prune(time.time())
+        _sweeping = False
 
 
 def _view(r, dev, now):
@@ -130,12 +152,16 @@ def _enter(r, user, dev, rtt, now):
 
 
 def _open(code, item, pos, playing, user, dev, rtt, now):
+    global _sweeping
     if len(_rooms) >= MAX_ROOMS:
         raise ValueError("Too many rooms are open")
     r = _rooms[code] = {"code": code, "item": item, "people": {}, "seq": 0, "ver": 0, "fun": [], "n": 0}
     _enter(r, user, dev, rtt, now)
     _set(r, now, playing, pos, wait=True, by=r["people"][dev]["name"])
     _announce()
+    if not _sweeping:
+        _sweeping = True
+        threading.Thread(target=_sweep, daemon=True).start()
     return r
 
 

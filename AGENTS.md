@@ -152,7 +152,10 @@ Rooms where every player follows one timeline (`server/together.py`, "watch toge
   long poll, which passes through the existing nginx and tunnel. After a restart (410) the first window
   back brings the room with it (`revive`).
 - After a skip or a new film the room waits up to 10 s for everyone to buffer. Late joiners never hold it up.
-- Open rooms reach other windows through the remote-control poll (`rooms`), which shows the Join banner.
+- Open rooms reach other windows through the remote-control poll (`rooms`), which shows the Join banner. Never to someone in the
+  room under the same login, never for an `idle` room (paused 5 min, or the film ran out), and never again once closed
+  (`tgHide`, kept 12 h). The film's own page always offers Join while its room is open.
+- A window that dies silently stops polling, so `_sweep` clears it. Don't rely on polls alone for that.
 - In a room, anything that plays, pauses or seeks the video must go through `vToggle` / `vSeekTo`, and
   opening another film through `playVideo`, or that screen will simply be pulled back to the room.
 - Tests: `python3 -m unittest tests.test_together`.
