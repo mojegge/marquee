@@ -33,6 +33,13 @@ needed, and none should be added to this public repo.
 - The updater syncs `server/` to the NAS too; `app.py` restarts itself when it
   changes. All settings are environment variables set on the NAS, never in git.
 
+## Add album (own files)
+- Music › "Add album" (`#/add-album`, `addAlbumPage`) takes a folder, songs or a zip the person already has, and `server/albums.py`
+  saves it to `Artist/Album` in the music library. Endpoints are listed at the top of that file. Test: `python -m unittest tests.test_albums`.
+- The proxy allows 1 MB per request and the NAS is short on memory: files go up in 960 KB pieces written straight to disk. Never
+  read a whole upload into memory. Upload state is on disk, so a service restart doesn't lose it.
+- File names from the browser or a zip are hints only. Never build a path from them; use `safe_name()` on the checked artist, album and titles.
+
 ## Spotify import
 - `#/import` page (also opens when a Spotify link is pasted into Search).
   `POST /api/import/spotify {url}` (`server/spotify.py`) reads the public embed

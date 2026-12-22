@@ -319,6 +319,7 @@ def prepare(vid):
 
 # ---------- auto mix analysis ----------
 import mixer
+import albums
 import movie_index
 _analysis_slots = threading.Semaphore(1)  # ~450 MB peak each; the music service has 1 GiB
 
@@ -1077,6 +1078,8 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)}, 422)
                 except urllib.error.HTTPError as e:
                     return self.send_json({"error": "Spotify said no (%s). Is the playlist public?" % e.code}, 422)
+            if path == "/albums" or path.startswith("/albums/"):
+                return albums.handle(self, method, path, user, lambda: refresh_jellyfin(tok))
             if path == "/theme" and method == "GET":
                 return self.send_json(look_for(user))
             m = re.fullmatch(r"/theme/pal/([a-z0-9]{1,30})", path)
@@ -1401,14 +1404,17 @@ def watchdog():
         time.sleep(30)
         try:
             if os.path.getmtime(__file__) != CODE_MTIME or os.path.getmtime(MIXER_FILE) != MIXER_MTIME or _code_stamp() != CODE_STAMP:
+                if albums.busy():
+                    continue  # finish tagging and moving an uploaded album first
                 log("code changed, restarting"); os._exit(3)
         except FileNotFoundError:
             pass
-        if time.time() - started > 86400 and time.localtime().tm_hour == 4 and not any(j["state"] == "working" for j in jobs.values()):
+        if time.time() - started > 86400 and time.localtime().tm_hour == 4 and not albums.busy() and not any(j["state"] == "working" for j in jobs.values()):
             log("daily restart"); os._exit(3)
 
 if __name__ == "__main__":
     threading.Thread(target=movie_index.warm, daemon=True).start()
+    threading.Thread(target=albums.resume, daemon=True).start()
     threading.Thread(target=watchdog, daemon=True).start()
     log(f"Marquee music service on :{PORT}, jellyfin={JF or 'unset'}, lidarr={'on' if LIDARR else 'off'}, yt-dlp {yt_dlp.version.__version__}")
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
