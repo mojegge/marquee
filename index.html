@@ -460,6 +460,30 @@ h2 a:hover{color:var(--acc)}
 .wbanner span{font-family:var(--fh);font-size:calc(32px*var(--hs));line-height:1;font-weight:600}
 [data-look=kuromi] .c-grad{background:linear-gradient(135deg,#ff7ab8,#b48cff);color:#1a0a16}
 .homefoot{display:flex}
+/* add an album from your own files */
+.withAct{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}.withAct h1{margin:4px 0}
+.addAl{max-width:860px}.addAl p{color:var(--dim);line-height:1.5;margin:0 0 16px;max-width:60ch}
+.addAl a.up{display:inline-block;color:var(--dim);font-weight:700;margin-bottom:10px}
+.drop{border:2px dashed var(--edge);border-radius:22px;padding:38px 22px;text-align:center;background:var(--panel)}
+.drop.over{border-color:var(--acc);background:var(--panel2)}
+.drop b{display:block;font-size:18px;margin-bottom:6px}.drop .btns{justify-content:center}
+.addAl .note{font-size:13.5px;margin-top:14px}
+.addAl .warn{color:var(--ink);background:var(--panel2);border-radius:14px;padding:12px 16px;max-width:none}
+.upbar{height:10px;border-radius:10px;background:var(--panel2);overflow:hidden;margin:16px 0 10px}.upbar i{display:block;height:100%;width:0;border-radius:10px;background:var(--acc);transition:width .3s}
+.alb{background:var(--panel);border-radius:22px;padding:20px;margin-bottom:20px}
+.alb .hd{display:grid;grid-template-columns:170px minmax(0,1fr);gap:20px;margin-bottom:14px}
+.alb .cov{position:relative;display:block;width:100%;aspect-ratio:1;border-radius:14px;background:var(--panel2) center/cover;overflow:hidden;cursor:pointer}
+.alb .cov span{position:absolute;left:0;right:0;bottom:0;padding:9px 6px;font-size:13px;font-weight:700;text-align:center;background:rgb(var(--bgc)/.82);color:var(--ink)}
+.alb .cov input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.alb .fl{display:grid;gap:10px;align-content:start}.alb .fl label{display:grid;gap:4px;color:var(--dim);font-size:13px;font-weight:700}
+.alb input[type=text]{width:100%;min-width:0;font-size:16px;padding:9px 14px;border:2px solid var(--edge);border-radius:14px;background:var(--field);color:var(--ink);outline:0}
+.alb input[type=text]:focus{border-color:var(--acc)}
+.alb .so{display:grid;grid-template-columns:28px minmax(0,1fr) 46px auto;gap:8px;align-items:center;padding:4px 0}
+.alb .so .n,.alb .so .d{color:var(--dim);font-variant-numeric:tabular-nums;text-align:right;font-size:14px}
+.alb .so .mv{display:flex}.alb .so button{width:36px;height:40px;display:grid;place-items:center;color:var(--dim);border-radius:10px}
+.alb .so button:hover{color:var(--ink);background:var(--panel2)}.alb .so button:disabled{opacity:.25;pointer-events:none}.alb .so svg{width:18px;height:18px}
+.alb h4{margin:16px 0 4px;color:var(--dim);font-size:14px}
+@media (max-width:540px){.alb{padding:14px;border-radius:18px}.alb .hd{grid-template-columns:104px minmax(0,1fr);gap:14px}.alb .cov span{font-size:11.5px;padding:6px 2px}.alb .so{grid-template-columns:22px minmax(0,1fr) auto;gap:6px}.alb .so .d{display:none}.alb .so button{width:32px}.drop{padding:26px 14px}}
 /* hover preview */
 #peek{position:absolute;z-index:24;width:360px;border-radius:14px;overflow:hidden;background:var(--pop);box-shadow:0 0 0 2px var(--acc2),0 24px 60px #000c;cursor:pointer;transform-origin:center}
 #peek .pim{aspect-ratio:16/9;background:var(--panel2) center/cover;position:relative}
@@ -610,6 +634,7 @@ trailer:'<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10
 };
 I.star='<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>';
 I.dl='<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>';
+I.plus='<path d="M12 5v14M5 12h14"/>';I.up='<path d="m6 15 6-6 6 6"/>';
 I.cast='<rect x="2" y="4" width="14" height="10" rx="1.5"/><path d="M1 18h11"/><rect x="16" y="9" width="6" height="11" rx="1.5"/>';
 I.yt='<rect x="2" y="5" width="20" height="14" rx="4"/><path d="m10 9 5 3-5 3z" fill="currentColor"/>';
 const ic=(n,s='')=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${s}>${I[n]}</svg>`;
@@ -1004,7 +1029,7 @@ async function musicPage(libId){
  setNav('music');
  const ml=libs.music;if(!libId){if(!ml?.length){main().innerHTML='<div class="page"><h1>Music</h1><a class="chip" href="#/downloads">Downloaded</a><div class="empty">No music library found.</div></div>';return}libId=ml[0].Id}
  const tabs=[['home','Listen now'],['albums','Albums'],['artists','Artists'],['songs','Songs'],['playlists','Playlists'],['favs','Favourites']];
- main().innerHTML=`<div class="page"><h1>Music</h1><div class="bar"><a class="chip" href="#/downloads">Downloaded</a>${tabs.map(([k,t])=>`<button class="chip ${k===musicTab?'on':''}" data-mt="${k}">${t}</button>`).join('')}<a class="chip" href="#/wrapped">${ic('star','width=14 height=14 style="vertical-align:-2px"')} Wrapped</a>${MUSIC_API?'<a class="chip" href="#/import">Import from Spotify</a>':''}<button class="chip" id="shuf">${ic('shuffle','width=14 height=14 style="vertical-align:-2px"')} Shuffle all</button></div><div id="mbody"><div class="loader"><i></i></div></div></div>`;
+ main().innerHTML=`<div class="page"><div class="withAct"><h1>Music</h1>${MUSIC_API?`<a class="btn acc" href="#/add-album">${ic('plus')}Add album</a>`:''}</div><div class="bar"><a class="chip" href="#/downloads">Downloaded</a>${tabs.map(([k,t])=>`<button class="chip ${k===musicTab?'on':''}" data-mt="${k}">${t}</button>`).join('')}<a class="chip" href="#/wrapped">${ic('star','width=14 height=14 style="vertical-align:-2px"')} Wrapped</a>${MUSIC_API?'<a class="chip" href="#/import">Import from Spotify</a>':''}<button class="chip" id="shuf">${ic('shuffle','width=14 height=14 style="vertical-align:-2px"')} Shuffle all</button></div><div id="mbody"><div class="loader"><i></i></div></div></div>`;
  $$('[data-mt]').forEach(b=>b.onclick=()=>{musicTab=b.dataset.mt;musicPage(libId)});
  $('#shuf').onclick=async()=>{const r=await api(`/Items?${qs({userId:U(),ParentId:libId,IncludeItemTypes:'Audio',Recursive:true,SortBy:'Random',Limit:200,Fields:'MediaSources'})}`);playTracks(r.Items,0)};
  const body=$('#mbody');
@@ -2941,6 +2966,193 @@ async function importPage(savedId){
  if(+S.get('spimpAuto',0)&&$('#spUrl').value){S.set('spimpAuto',0);form.requestSubmit()}
 }
 
+/* add an album from your own files (server/albums.py). The upload lives in `alb`, so it carries on while you look around. */
+let alb=null;
+const ALB_AUDIO=/\.(mp3|flac|m4a|ogg|opus|wav|aiff?|wma)$/i,ALB_PIC=/\.(jpe?g|png|webp)$/i;
+const onAddAlbum=()=>location.hash==='#/add-album';
+async function albApi(path,opt={}){
+ const r=await fetch(MUSIC_API+'/albums'+path,{...opt,headers:{'X-Emby-Token':auth.token,'Content-Type':typeof opt.body==='string'?'application/json':'application/octet-stream'}});
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok)throw Object.assign(new Error(j.error||'The NAS did not answer ('+r.status+').'),{status:r.status,data:j});
+ return j;
+}
+const albWait=ms=>new Promise(r=>setTimeout(r,ms));
+// The music service restarts for a moment after an update, so keep trying unless it says no.
+async function albTry(fn,job,tries=40){
+ for(let i=0;;i++){
+  try{return await fn()}
+  catch(e){if(job!==alb||i>=tries||[400,403,404,409,413,415,507].includes(e.status)||e.status===401&&i>4)throw e;await albWait(Math.min(15000,800*1.5**i))}
+ }
+}
+async function albDropped(dt){ // files and whole folders dragged in
+ const out=[],walk=async(en,path)=>{
+  if(en.isFile){const f=await new Promise((ok,no)=>en.file(ok,no)).catch(()=>null);if(f)out.push({f,name:path+f.name})}
+  else if(en.isDirectory){const rd=en.createReader();for(;;){const l=await new Promise((ok,no)=>rd.readEntries(ok,no)).catch(()=>[]);if(!l.length)break;for(const x of l)await walk(x,path+en.name+'/')}}
+ };
+ const ens=[...dt.items||[]].map(i=>i.webkitGetAsEntry?.()).filter(Boolean),files=[...dt.files||[]];
+ if(ens.length)for(const en of ens)await walk(en,'');else for(const f of files)out.push({f,name:f.name});
+ return out;
+}
+function albForget(){const id=alb?.id||S.get('albup');alb=null;S.set('albup',null);if(id)albApi('/'+id,{method:'DELETE'}).catch(()=>{})}
+function albFail(job,e){if(job!==alb)return;const m=e.message||'Something went wrong.';albForget();alb={phase:'pick',error:m};if(onAddAlbum())renderAddAlbum();else toast('Album not added: '+m)}
+async function albSend(list){
+ const use=list.filter(({f,name})=>f.size&&!/(^|\/)(\.|__MACOSX\/)/.test(name)&&(ALB_AUDIO.test(name)||/\.zip$/i.test(name)||ALB_PIC.test(name)&&f.size<15*1048576));
+ if(!use.some(x=>!ALB_PIC.test(x.name))){alb={phase:'pick',error:list.length?'No songs in there. Marquee takes MP3, FLAC, M4A, OGG, Opus, WAV, AIFF, WMA, or a zip of them.':'Nothing was picked.'};renderAddAlbum();return}
+ const total=use.reduce((a,x)=>a+x.f.size,0),job=alb={phase:'sending',total,sent:0,count:use.filter(x=>ALB_AUDIO.test(x.name)).length};
+ renderAddAlbum();
+ let lock=null;const awake=async()=>{try{if(document.visibilityState==='visible')lock=await navigator.wakeLock?.request('screen')}catch{}};
+ awake();document.addEventListener('visibilitychange',awake);
+ try{
+  const {id,chunk}=await albTry(()=>albApi('',{method:'POST',body:JSON.stringify({files:use.map(x=>({name:x.name,size:x.f.size}))})}),job,5);
+  if(job!==alb){albApi('/'+id,{method:'DELETE'}).catch(()=>{});return}
+  job.id=id;S.set('albup',id);
+  let n=0,k=0;
+  const next=()=>{while(n<use.length&&k*chunk>=use[n].f.size){n++;k=0}return n<use.length?[n,k++]:null};
+  await Promise.all([1,2,3].map(async()=>{
+   for(let p;job===alb&&(p=next());){
+    const [i,j]=p,b=use[i].f.slice(j*chunk,(j+1)*chunk);
+    await albTry(()=>albApi(`/${id}/${i}/${j}`,{method:'PUT',body:b}),job);
+    job.sent+=b.size;albBar();
+   }
+  }));
+  if(job!==alb)return;
+  await albTry(()=>albApi('/'+id+'/check',{method:'POST',body:'{}'}),job);
+  job.phase='checking';renderAddAlbum();albFollow(job);
+ }catch(e){albFail(job,e)}
+ finally{document.removeEventListener('visibilitychange',awake);lock?.release?.().catch(()=>{})}
+}
+async function albFollow(job){
+ try{
+  for(;;){
+   const st=await albTry(()=>albApi('/'+job.id),job);
+   if(job!==alb)return;
+   if(st.state==='error')throw new Error(st.error);
+   if(st.state==='ready'){
+    Object.assign(job,{phase:'ready',albums:st.albums,skipped:st.skipped||[]});
+    if(onAddAlbum())renderAddAlbum();else toast('Your album is ready to check in Music › Add album');
+    return;
+   }
+   if(st.state==='done'){S.set('albup',null);job.phase='done';job.saved=st.saved;songIndex=null;if(onAddAlbum())renderAddAlbum();else toast('Your album is on the NAS now');albFind(job);return}
+   await albWait(1200);
+  }
+ }catch(e){albFail(job,e)}
+}
+async function albFind(job){ // Jellyfin notices the new folder by itself, usually within a minute or two
+ for(let i=0;i<30&&job===alb&&job.found.some(x=>!x.id);i++){
+  for(const x of job.found.filter(x=>!x.id)){
+   const r=await api(`/Items?${qs({userId:U(),searchTerm:x.album,Recursive:true,IncludeItemTypes:'MusicAlbum',Limit:30})}`).catch(()=>({Items:[]}));
+   const it=(r.Items||[]).find(a=>a.Name.toLowerCase()===x.album.toLowerCase()&&(a.AlbumArtist||'').toLowerCase()===x.artist.toLowerCase());
+   if(it){x.id=it.Id;songIndex=null}
+  }
+  if(job===alb&&onAddAlbum())renderAddAlbum();
+  if(job.found.some(x=>!x.id))await albWait(8000);
+ }
+ job.gaveUp=true;if(job===alb&&onAddAlbum())renderAddAlbum();
+}
+function albBar(){const i=$('.upbar i');if(!i||alb?.phase!=='sending')return;const p=alb.sent/alb.total;i.style.width=(p*100).toFixed(1)+'%';$('#upTxt').textContent=`${Math.floor(p*100)}% · ${albSize(alb.sent)} of ${albSize(alb.total)}`}
+const albSize=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':b>=1e6?Math.round(b/1e6)+' MB':Math.ceil(b/1e3)+' KB';
+async function albCover(a,file){
+ try{
+  const u=URL.createObjectURL(file),im=new Image();im.src=u;
+  await im.decode();
+  const s=Math.min(1,1200/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');
+  c.width=Math.round(im.naturalWidth*s);c.height=Math.round(im.naturalHeight*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);
+  const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.88));
+  await albApi(`/${alb.id}/cover/${a.id}`,{method:'PUT',body:b});
+  a.cover=true;a.pic=URL.createObjectURL(b);renderAddAlbum();
+ }catch(e){toast('That picture could not be used')}
+}
+async function albSave(merge){
+ const job=alb;job.error='';job.exists=null;job.phase='saving';renderAddAlbum();
+ try{
+  await albTry(()=>albApi('/'+job.id+'/save',{method:'POST',body:JSON.stringify({merge:!!merge,albums:job.albums.map(a=>({artist:a.artist,album:a.album,year:a.year,cover:a.cover?a.id:null,tracks:a.tracks.map(t=>({file:t.file,title:t.title,num:t.num,disc:t.disc}))}))})}),job);
+  job.found=job.albums.map(a=>({artist:a.artist.trim(),album:a.album.trim()}));
+  albFollow(job);
+ }catch(e){
+  if(job!==alb)return;
+  if(e.status===404)return albFail(job,e);
+  job.phase='ready';if(e.data?.exists)job.exists=e.data.exists;else job.error=e.message;
+  renderAddAlbum();window.scrollTo(0,0);
+ }
+}
+async function addAlbumPage(){
+ setNav('music');
+ const id=S.get('albup');
+ if(!alb&&id){ // the app was closed after the files had arrived
+  main().innerHTML='<div class="loader"><i></i></div>';
+  const st=await albApi('/'+id).catch(()=>null);
+  if(!onAddAlbum())return;
+  if(!alb&&st&&['checking','ready','saving'].includes(st.state)){
+   alb={id,phase:st.state,albums:st.albums,skipped:st.skipped||[],found:(st.albums||[]).map(a=>({artist:a.artist,album:a.album}))};
+   if(st.state!=='ready')albFollow(alb);
+  }else if(!alb)albForget();
+ }
+ renderAddAlbum();
+}
+function renderAddAlbum(){
+ if(!onAddAlbum())return;
+ const j=alb||{phase:'pick'},ios=/iPhone|iPad/.test(navigator.userAgent)||navigator.maxTouchPoints>1&&/Mac/.test(navigator.userAgent);
+ const folders='webkitdirectory' in HTMLInputElement.prototype&&!ios&&!/Android/.test(navigator.userAgent);
+ let h='<a class="up" href="#/music">‹ Music</a><h1>Add album</h1>';
+ if(j.error)h+=`<p class="warn" role="alert">${esc(j.error)}</p>`;
+ if(j.phase==='pick')h+=`<p>Put an album you have as files onto your NAS: something you bought, a Bandcamp download or a CD you ripped. You check the details before it's saved.</p>
+  <div class="drop" id="drop"><b>${folders?'Drop a folder, songs or a zip here':'Choose the songs, or a zip of the album'}</b><div class="btns">${folders?'<button class="btn acc" id="pickDir">Choose folder</button>':''}<button class="btn ${folders?'':'acc'}" id="pickFiles">Choose files</button></div></div>
+  <p class="note">MP3, FLAC, M4A, OGG, Opus, WAV, AIFF, WMA or zip, up to 8 GB at a time. ${ios?'In Files, tap ••• then Select to pick several songs.':'A folder with several albums in it works too.'}</p>
+  <input type="file" id="fFiles" multiple hidden>${folders?'<input type="file" id="fDir" webkitdirectory hidden>':''}`;
+ else if(j.phase==='sending')h+=`<p>Sending ${j.count?j.count+(j.count===1?' song':' songs'):'your zip'} to the NAS. You can look around Marquee meanwhile, just don't close it.</p><div class="upbar"><i></i></div><div id="upTxt" class="meta"></div><div class="btns"><button class="btn" id="albStop">Cancel</button></div>`;
+ else if(j.phase==='checking'||j.phase==='saving')h+=`<div class="loader"><i></i></div><p style="text-align:center;margin:auto">${j.phase==='saving'?'Saving to your music library…':'Reading the song details…'}</p>`;
+ else if(j.phase==='done')h+=`<p>${j.saved===1?'1 song is':j.saved+' songs are'} on your NAS.</p><div class="tracks">${j.found.map(x=>`<div class="alb" style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap"><div style="min-width:0;overflow-wrap:anywhere"><b>${esc(x.album)}</b><div class="meta">${esc(x.artist)}</div></div>${x.id?`<a class="btn acc" href="#/item/${x.id}">Open album</a>`:`<span class="meta">${j.gaveUp?'Saved. Jellyfin has not listed it yet, so look in Albums later.':'Jellyfin is adding it, about a minute…'}</span>`}</div>`).join('')}</div><div class="btns"><button class="btn" id="albMore">Add another</button></div>`;
+ else{
+  const many=j.albums.length>1;
+  if(j.exists)h+=`<div class="warn" role="alert" style="margin-bottom:16px">${j.exists.map(x=>`<b>${esc(x.album)}</b> by ${esc(x.artist)} is already on your NAS with ${x.songs} song${x.songs===1?'':'s'}.`).join('<br>')}<div class="btns"><button class="btn acc" id="albMerge">Add only the missing songs</button></div></div>`;
+  h+=`<p>${many?`Found ${j.albums.length} albums. `:''}Check the details and fix anything that's wrong, then save.</p>`;
+  if(j.skipped.length)h+=`<p class="warn">Left out because ${j.skipped.length===1?'it':'they'} couldn't be read: ${j.skipped.slice(0,6).map(esc).join(', ')}${j.skipped.length>6?` and ${j.skipped.length-6} more`:''}</p>`;
+  if(many)h+='<div class="btns" style="margin:0 0 16px"><button class="btn" id="albOne">Put it all in one album</button></div>';
+  h+=j.albums.map((a,i)=>{
+   const discs=new Set(a.tracks.map(t=>t.disc)).size>1;let last=0;
+   return `<section class="alb" data-a="${i}"><div class="hd"><label class="cov"><input type="file" accept="image/*" data-cov aria-label="Choose a cover picture"><span>${a.cover?'Change cover':'Add a cover'}</span></label><div class="fl"><label>Artist<input type="text" data-f="artist" maxlength="200" value="${esc(a.artist)}"></label><label>Album<input type="text" data-f="album" maxlength="200" value="${esc(a.album)}"></label><label>Year<input type="text" data-f="year" inputmode="numeric" maxlength="4" value="${esc(a.year)}"></label></div></div>
+   ${a.tracks.map((t,k)=>`${discs&&t.disc!==last?(last=t.disc,`<h4>Disc ${t.disc}</h4>`):''}<div class="so" data-k="${k}"><span class="n">${t.num||k+1}</span><input type="text" data-t maxlength="300" aria-label="Song ${k+1} title" value="${esc(t.title)}"><span class="d">${clock(t.seconds)}</span><span class="mv"><button data-mv="-1" aria-label="Move up" ${k?'':'disabled'}>${ic('up')}</button><button data-mv="1" aria-label="Move down" ${k<a.tracks.length-1?'':'disabled'}>${ic('down')}</button><button data-rm aria-label="Leave this song out">${ic('close')}</button></span></div>`).join('')}
+   ${many?'<div class="btns"><button class="btn" data-skip>Leave this album out</button></div>':''}</section>`}).join('');
+  h+=`<div class="btns"><button class="btn acc" id="albSave">Save ${many?j.albums.length+' albums':'album'} to NAS</button><button class="btn" id="albStop">Cancel</button></div>`;
+ }
+ main().innerHTML=`<div class="page addAl">${h}</div>`;
+ const on=(s,f)=>{const e=$(s);if(e)e.onclick=f};
+ on('#albStop',()=>{albForget();renderAddAlbum()});on('#albMore',()=>{alb=null;renderAddAlbum()});
+ on('#albSave',()=>albSave());on('#albMerge',()=>albSave(true));
+ on('#pickFiles',()=>$('#fFiles').click());on('#pickDir',()=>$('#fDir').click());
+ for(const s of ['#fFiles','#fDir']){const e=$(s);if(e)e.onchange=()=>{if(e.files.length)albSend([...e.files].map(f=>({f,name:f.webkitRelativePath||f.name})))}}
+ const page=$('.addAl');
+ page.ondragover=e=>{e.preventDefault();$('#drop')?.classList.add('over')};
+ page.ondragleave=e=>{if(!page.contains(e.relatedTarget))$('#drop')?.classList.remove('over')};
+ page.ondrop=async e=>{e.preventDefault();if(alb&&alb.phase!=='pick')return;$('#drop')?.classList.remove('over');albSend(await albDropped(e.dataTransfer))};
+ if(j.phase==='sending')albBar();
+ if(j.phase!=='ready')return;
+ on('#albOne',()=>{
+  const all=j.albums,f=all[0],same=all.every(a=>norm(a.artist)===norm(f.artist)),cov=all.find(a=>a.cover)||f;
+  const tracks=all.flatMap(a=>a.tracks);tracks.forEach((t,i)=>{t.num=i+1;t.disc=1});
+  j.albums=[{...cov,artist:same?f.artist:'Various Artists',album:f.album,year:f.year,tracks}];renderAddAlbum();
+ });
+ $$('.alb',page).forEach(sec=>{
+  const a=j.albums[+sec.dataset.a],cov=$('.cov',sec);
+  if(a.pic)cov.style.backgroundImage=`url(${a.pic})`;
+  else if(a.cover)fetch(`${MUSIC_API}/albums/${j.id}/cover/${a.id}`,{headers:{'X-Emby-Token':auth.token}}).then(r=>r.ok?r.blob():null).then(b=>{if(b&&!a.pic){a.pic=URL.createObjectURL(b);cov.style.backgroundImage=`url(${a.pic})`}}).catch(()=>{});
+  $('[data-cov]',sec).onchange=e=>{if(e.target.files[0])albCover(a,e.target.files[0])};
+  $$('[data-f]',sec).forEach(e=>e.oninput=()=>{a[e.dataset.f]=e.value});
+  const skip=$('[data-skip]',sec);if(skip)skip.onclick=()=>{j.albums=j.albums.filter(x=>x!==a);renderAddAlbum()};
+  $$('.so',sec).forEach(row=>{
+   const k=+row.dataset.k,t=a.tracks[k];
+   $('[data-t]',row).oninput=e=>{t.title=e.target.value};
+   $('[data-rm]',row).onclick=()=>{if(a.tracks.length<2){toast('An album needs at least one song');return}a.tracks.splice(k,1);renderAddAlbum()};
+   $$('[data-mv]',row).forEach(b=>b.onclick=()=>{
+    const d=+b.dataset.mv,o=a.tracks[k+d];[t.num,o.num]=[o.num,t.num];[t.disc,o.disc]=[o.disc,t.disc];
+    a.tracks[k]=o;a.tracks[k+d]=t;renderAddAlbum();
+    const again=$$('.alb')[+sec.dataset.a].querySelectorAll('.so')[k+d]?.querySelector(`[data-mv="${d}"]:not(:disabled)`);again?.focus({preventScroll:true});
+   });
+  });
+ });
+}
+window.addEventListener('beforeunload',e=>{if(alb?.phase==='sending')e.preventDefault()});
+
 /* settings */
 function settingsPage(){
  setNav('settings');
@@ -4693,7 +4905,7 @@ function loginPage(msg){
    const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',j.User.Name);start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
-function logout(){if(auth?.userId)setMovieConversion(false);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];clearArt();songIndex=null;loginPage()}
+function logout(){if(auth?.userId)setMovieConversion(false);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];clearArt();songIndex=null;alb=null;S.set('albup',null);loginPage()}
 
 /* ---------- router ---------- */
 async function route(){
@@ -4713,6 +4925,7 @@ async function route(){
   else if(p==='settings')settingsPage();
   else if(p==='wrapped')await wrappedPage();
   else if(p==='import')await importPage(a);
+  else if(p==='add-album')await addAlbumPage();
   else await homePage();
  }catch(e){if(auth?.token)main().innerHTML=`<div class="page"><div class="empty">Something went wrong: ${esc(e.message)}<br><br><button class="btn" onclick="route()">Try again</button></div></div>`}
  renderMini();
