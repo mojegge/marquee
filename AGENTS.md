@@ -57,6 +57,13 @@ needed, and none should be added to this public repo.
 - Stem files are named after a song's size and date: anything that edits a song must rename its stem too (see `swap`).
   Test: `python -m unittest tests.test_covers`.
 
+## Moving covers
+- `coverMove()` makes a still cover drift with CSS alone, on Now Playing, the remote screen and album pages. It is not the artist's own
+  animation: Apple says its motion artwork isn't available to other apps, so don't scrape it or borrow the web player's token.
+- Animate only `scale`, `translate`, `rotate` and `opacity`. Now Playing is redrawn on every play and pause, so the motion is placed by the
+  clock (`animation-delay`) or it would jump. Off in Settings, or with reduced motion, means the plain cover.
+  Test: `node tests/cover_motion.js` (needs Playwright).
+
 ## Spotify import
 - `#/import` page (also opens when a Spotify link is pasted into Search).
   `POST /api/import/spotify {url}` (`server/spotify.py`) reads the public embed
