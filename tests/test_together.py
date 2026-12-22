@@ -1,4 +1,4 @@
-import os, sys, unittest
+import os, sys, time, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 import remote, together
@@ -95,6 +95,44 @@ class Together(unittest.TestCase):
         self.assertEqual(remote._rooms["list"][-1]["people"], ["Ann"])
         post("leave", "a1", code=self.code)
         self.assertEqual(remote._rooms["list"], [])
+
+    def test_a_window_that_vanished_stops_inviting_people(self):
+        # phone locked or laptop shut: nobody is left to poll, and it never said goodbye
+        self.start("a1")
+        self.clock.now += together.ALIVE + 1
+        for _ in range(100):
+            with together._cv:
+                together._cv.notify_all()   # hurry the sweeper's next look
+            if not remote._rooms["list"]:
+                break
+            time.sleep(0.02)
+        self.assertEqual((remote._rooms["list"], together._rooms), ([], {}))
+
+    def idle(self):
+        together.poll("a1", self.code, -1)
+        return remote._rooms["list"][-1]["idle"]
+
+    def test_a_forgotten_room_goes_quiet_but_can_still_be_joined(self):
+        self.start("a1")
+        self.assertFalse(self.idle())
+        self.act("a1", do="pause")
+        self.assertFalse(self.idle())
+        for _ in range(12):                 # the window is still open, on pause
+            self.clock.now += 30
+            quiet = self.idle()
+        self.assertTrue(quiet)
+        self.act("a1", do="play")
+        self.assertFalse(self.idle())
+        self.assertEqual(post("join", "b1", B, code=self.code)[1], 200)
+
+    def test_a_finished_film_goes_quiet(self):
+        self.code = post("create", "a1", item={**FILM, "dur": 100}, pos=60)[0]["code"]
+        self.start("a1")
+        self.assertFalse(self.idle())
+        self.clock.now += 39
+        self.assertFalse(self.idle())
+        self.clock.now += 2
+        self.assertTrue(self.idle())
 
 
 if __name__ == "__main__":
