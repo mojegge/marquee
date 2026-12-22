@@ -12,6 +12,7 @@ DIR = os.environ.get("ANIMATED_DIR", "/app/data/animated")
 COUNTRY = os.environ.get("ANIMATED_COUNTRY", "gb")
 KEEP = 4 * 1024 ** 3        # the oldest loops go when the folder grows past this
 MAX_VIDEO = 40 * 1024 * 1024
+NONE = ".none2"             # change it when the matching gets better, so albums that had none are looked up again
 AGAIN = 14 * 86400          # look again for an album that had none
 WAIT = 120                  # after an error, leave that album alone for a while
 SIDE = (480, 800)           # sharp enough for a phone, small enough to load quickly
@@ -24,6 +25,14 @@ def album_name(s):
     """Without what doesn't change the cover: "- Single", a year added by a tagger, or bonus songs. Deluxe editions stay apart."""
     s = re.sub(r"\s+-\s+(?:Single|EP)\s*$", "", s or "", flags=re.I)
     return covers.norm(re.sub(r"\s*[(\[](?:(?:19|20)\d\d|bonus(?: tracks?)?(?: version| edition)?)[)\]]\s*$", "", s, flags=re.I))
+
+def base_name(s):
+    """The album whatever its edition: "Fighting Demons" for the Deluxe and the Complete Edition. Never drops "(Live)" or "(Taylor's Version)"."""
+    words = r"deluxe|complete|expanded|anniversary|special edition|collector|platinum|bonus|remaster"
+    old = None
+    while s != old:
+        old, s = s, re.sub(r"\s*(?:\((?:19|20)\d\d\)|[(\[](?:explicit|clean)[)\]]|[(\[](?![^)\]]*\b(?:live|remix|acoustic|instrumental)\b)[^()\[\]]*\b(?:%s)[^()\[\]]*[)\]])\s*$" % words, "", s or "", flags=re.I)
+    return album_name(s)
 
 def credited(name):
     """Everyone in "Young Stoner Life, Young Thug & Gunna", and the whole name for a band that has a comma or & in it."""
@@ -45,14 +54,15 @@ def get(url, host, limit):
     return data
 
 def pages(artist, album):
-    """Album pages that are certainly this album (there can be an explicit and a clean one)."""
+    """Pages of this album: explicit, clean, and other editions, as often only one of them has the animation."""
     global _last
     time.sleep(max(0, min(GAP, _last + GAP - time.time())))
     _last = time.time()
     q = urllib.parse.urlencode({"term": f"{artist} {album}", "entity": "album", "country": COUNTRY, "limit": 25})
     found = json.loads(get("https://itunes.apple.com/search?" + q, "itunes.apple.com", 2 ** 20)).get("results") or []
-    out = [r.get("collectionViewUrl") or "" for r in found
-           if covers.norm(artist) in credited(r.get("artistName")) and album_name(r.get("collectionName")) == album_name(album)]
+    mine = [r for r in found if covers.norm(artist) in credited(r.get("artistName"))]
+    out = [r.get("collectionViewUrl") or "" for same in (album_name, base_name)     # this very edition first, then another one
+           for r in mine if same(r.get("collectionName")) == same(album)]
     return list(dict.fromkeys(x.split("?")[0] for x in out if x))[:3]
 
 def loop_link(html):
@@ -116,7 +126,7 @@ def known(k):
     if os.path.exists(os.path.join(DIR, k + ".mp4")):
         return True
     try:
-        if time.time() - os.stat(os.path.join(DIR, k + ".none")).st_mtime < AGAIN:
+        if time.time() - os.stat(os.path.join(DIR, k + NONE)).st_mtime < AGAIN:
             return False
     except OSError:
         pass
@@ -146,7 +156,7 @@ def find(artist, album):
                             tidy()
                             break
                     if not have:
-                        open(os.path.join(DIR, k + ".none"), "w").close()
+                        open(os.path.join(DIR, k + NONE), "w").close()
                 except Exception:
                     _failed[k] = time.time()
                     raise
