@@ -1014,6 +1014,12 @@ function loadFun(){return funJob||=(async()=>{
  if(!VER.now)await verCheck();
  await new Promise((ok,no)=>{const s=document.createElement('script');s.src='fun.js?'+VER.now;s.onload=ok;s.onerror=()=>{s.remove();no(Error('Could not load the Playground'))};document.head.append(s)});
 })().catch(e=>{funJob=null;throw e})}
+// Film collections (collections.js): Marvel in order, James Bond... Kept in its own file, loaded when one is about to be shown.
+let colJob=null;
+function loadCols(){return colJob||=(async()=>{
+ if(!VER.now)await verCheck();
+ await new Promise((ok,no)=>{const s=document.createElement('script');s.src='collections.js?'+VER.now;s.onload=ok;s.onerror=()=>{s.remove();no(Error('Could not load the collections'))};document.head.append(s)});
+})().catch(e=>{colJob=null;throw e})}
 const FUN=[['tv','Marquee TV','Live channels from your library','tv'],['visuals','Visuals','Trippy pictures that move to the music','star'],['sing','Sing along','Big words, quieter vocals','music'],['sound','Sound lab','Slowed, sped up, 8D and more','mix'],['quiz','Guess the song','Ten songs, beat the clock','search'],['match','Movie match','Swipe on two phones, see what you both want','heart'],['crate','Film crate','Crack one open, watch what drops','shuffle']];
 const funCards=()=>FUN.map(([id,t,s,i],n)=>`<a class="card wide funcard f${n}" href="#/fun/${id}"><div class="im">${ic(i)}</div><div class="t">${t}</div><div class="s">${s}</div></a>`).join('');
 const barState=()=>$('#top')?.classList.toggle('solid',scrollY>40);
@@ -1228,6 +1234,7 @@ async function kidsHome(){
  h+=`<div class="parade" aria-hidden="true">${look.pals.map(()=>'<i data-pal></i>').join('')}</div><div class="nook"><a class="btn" href="#/fun">Playground</a><a class="btn" href="#/movies">All films</a><a class="btn" href="#/shows">All shows</a><a class="btn" href="#/music">Music</a></div>`;
  h+=`<div class="homefoot"><a href="#/settings">${ic('gear','width=16 height=16 style="vertical-align:-3px"')} Settings</a><button class="ver" data-ver>${verLabel()}</button></div></div>`;
  homeIO?.disconnect();main().innerHTML=h;$$('#rows>.rw').forEach(x=>x.insertAdjacentHTML('beforeend','<i class="palpeek" data-pal></i>'));runHero(hero);fillPals();
+ loadCols().then(()=>colRow()).then(x=>{const at=$$('#rows>.rw').find(r=>/Cosy cartoons/.test(r.textContent))||$$('#rows>.rw').at(-1);if(x&&at)at.insertAdjacentHTML('afterend',x)}).catch(()=>{});
 }
 const heroHtml=hero=>hero.length?`<section class="hero" id="hero">${hero.map((it,i)=>`<div class="bg" ${i?`data-bg="${img(it,'Backdrop',1920)}"`:`style="background-image:url('${img(it,'Backdrop',1920)}')"`}></div>`).join('')}<div class="pal"></div><div class="txt"></div><div class="dots">${hero.map((_,i)=>`<b class="${i?'':'on'}"></b>`).join('')}</div></section>`:'';
 async function homePage(){
@@ -1252,6 +1259,7 @@ async function homePage(){
  h+=rowWrap('Playground',funCards(),'','#/fun');
  // Everything below loads only when it's about to scroll into view, a row at a time, so the server isn't hit all at once
  const lazy=[
+  async()=>{await loadCols();return colRow()},
   async()=>rowHtml('My list',await items({IncludeItemTypes:'Movie,Series',Filters:'IsFavorite',SortBy:'DateCreated',SortOrder:'Descending',Limit:24})),
   async()=>top10Html('Top 10 films',bestOf(await items({IncludeItemTypes:'Movie',Fields:'ProductionYear,CriticRating',SortBy:'CommunityRating,SortName',SortOrder:'Descending',Limit:120}))),
   ...views.filter(v=>v.CollectionType!=='music'&&v.CollectionType!=='playlists').map(v=>async()=>rowHtml('New in '+v.Name,await api(`/Items/Latest?${qs({...light,ParentId:v.Id,Limit:18,GroupItems:true})}`),'','#/lib/'+v.Id)),
@@ -1313,7 +1321,7 @@ async function libPage(kind,libId){
  const siblings=views.filter(x=>x.CollectionType===v.CollectionType);
  main().innerHTML=`<div class="page"><h1>${esc(v.Name)}</h1>${type==='Movie'?'<div id="movieFinder"></div>':type==='Series'?'<div id="showFinder"></div>':''}<div class="bar">${siblings.length>1?siblings.map(s=>`<a class="chip ${s.Id===libId?'on':''}" href="#/lib/${s.Id}">${esc(s.Name)}</a>`).join(''):''}
  <select class="chip" id="sort"><option value="DateCreated,SortName|Descending">Recently added</option><option value="SortName|Ascending">A–Z</option><option value="PremiereDate,SortName|Descending">Release date</option><option value="CommunityRating,SortName|Descending">Rating</option><option value="Random|Ascending">Shuffle</option>${type==='Series'?'<option value="DatePlayed,SortName|Descending">Recently watched</option>':''}</select>
- <button class="chip ${st.filter==='all'?'on':''}" data-f="all">All</button><button class="chip ${st.filter==='unplayed'?'on':''}" data-f="unplayed">Unwatched</button><button class="chip ${st.filter==='fav'?'on':''}" data-f="fav">Favourites</button>
+ <button class="chip ${st.filter==='all'?'on':''}" data-f="all">All</button><button class="chip ${st.filter==='unplayed'?'on':''}" data-f="unplayed">Unwatched</button><button class="chip ${st.filter==='fav'?'on':''}" data-f="fav">Favourites</button>${type==='Movie'?'<a class="chip" href="#/collections">Collections</a>':''}
  <select class="chip" id="genre"><option value="">All genres</option></select></div><div class="grid" id="grid"></div><div id="more"></div></div>`;
  if(type==='Movie')setupMovies();
  if(type==='Series')setupShows();
@@ -1674,6 +1682,7 @@ async function itemPage(id){
  <button class="btn ic ${fav?'on':''}" data-favbtn="${it.Id}" title="Favourite">${ic(fav?'heartf':'heart')}</button></div>
  <p class="ov">${esc(it.Overview||'')}</p>${dir?`<div class="meta" style="margin-top:10px">Directed by ${esc(dir)}</div>`:''}</div></div></section><div class="sec">`;
  if(it.Type==='Series')h+=`<div id="seasons"></div>`;
+ if(it.Type==='Movie'){h+='<div id="partof"></div>';loadCols().then(()=>colPartOf(it)).catch(()=>{})}
  const cast=(it.People||[]).filter(p=>p.Type==='Actor').slice(0,24);
  if(cast.length)h+=`<h2>Cast</h2><div class="row people">${cast.map(p=>`<div class="card"><div class="im" style="background-image:url('${p.PrimaryImageTag?`${base}/Items/${p.Id}/Images/Primary?fillWidth=200&quality=85&tag=${p.PrimaryImageTag}`:''}')">${p.PrimaryImageTag?'':`<div class="ph">${esc(p.Name[0])}</div>`}</div><div class="t">${esc(p.Name)}</div><div class="s">${esc(p.Role||'')}</div></div>`).join('')}</div>`;
  h+=`<div id="similar"></div></div>`;
@@ -3182,6 +3191,7 @@ async function searchPage(){
   ].filter(x=>x[1]).sort((x,y)=>y[0]-x[0]);
   h+=parts.map(x=>x[1]).join('');
   lastLocalSongs=songs;res.innerHTML=h;
+  loadCols().then(()=>colSearch(v)).then(x=>{if(x&&!stale())res.insertAdjacentHTML('afterbegin',x)}).catch(()=>{});
   // Episodes come from the server (there can be thousands), after everything else
   api(`/Items?${qs({userId:U(),searchTerm:v,Recursive:true,IncludeItemTypes:'Episode',Limit:12,ImageTypeLimit:1,EnableImageTypes:'Primary,Thumb'})}`).then(r=>{if(!stale())res.insertAdjacentHTML('beforeend',rowHtml('Episodes',r.Items,'wide'))}).catch(()=>{});
   if(songs.length){const st=$('#st');bindTracks(st,songs);const m=$('#moreSongs');if(m)m.onclick=()=>{st.insertAdjacentHTML('beforeend',songs.slice(8).map((x,i)=>trackRow(x,i+8,true)).join(''));m.remove()}}
@@ -6131,6 +6141,8 @@ async function route(){
   else if(p==='wrapped')await wrappedPage();
   else if(p==='import')await importPage(a);
   else if(p==='add-album')await addAlbumPage();
+  else if(p==='collections'){await loadCols();await colsPage()}
+  else if(p==='collection'){await loadCols();await colPage(a)}
   else if(p==='together')tgPage(a);
   else if(p==='fun'){await loadFun();await funPage(a,b)}
   else await homePage();

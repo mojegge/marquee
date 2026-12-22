@@ -165,6 +165,14 @@ on squash merges too.
 - Library search runs in the browser: `libraryIndex()` loads names once and `searchIndex()` ranks them (typos, accents,
   artist + title together). Test with `node --test tests/search.js`. Keep the `const fold=` ... `let songIndex=null` block free of DOM code.
 
+## Collections (`collections.js`)
+- Home's Collections row, `#/collections`, `#/collection/<id>`, the chips on a film's page and collection results in Search. Loaded by `loadCols()`
+  when needed. The lists are written by hand at the top of the file: a film is `title|year|IMDb id`, a collection has one or more running orders.
+- They don't use Jellyfin's own collections (TMDb Box Sets): those miss orders that cross series, and a login only sees them if it
+  has access to the Collections folder. Films someone doesn't have are left out; two films make a collection.
+- `colIndex()` asks for every film once an hour per device (ids and paths only). Don't make that request heavier or more frequent.
+- The same film can be there twice: the stored copy opens, and having watched either copy counts. Test: `node tests/collections.js`.
+
 ## Profile button and several people on one device
 - `#who` in the top bar opens `whoMenu()`: switch, add another person, Settings, Sign out. On phones it takes the Settings icon's place.
 - Others signed in on this device are in `mq_people`, each with their own token and device id. `changePerson()` reloads the page so nothing in
