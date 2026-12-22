@@ -15,7 +15,8 @@ const assert=require('node:assert');
  await swipe(await p.mid('#mini .info'),120,4);assert.equal(await p.i(),1,'mini right is previous');await rest();
  await swipe(await p.mid('#mini .info'),-25,0,{hold:200});assert.equal(await p.i(),1,'a nudge does nothing');assert.equal(await p.y(),null);
  // up: follows the finger, falls back if let go early, opens if pulled far
- await swipe(await p.mid('#mini .info'),0,-90,{hold:200,half:async()=>{const y=await p.y();assert(y>740&&y<770,'follows the finger, got '+y)}});
+ const Y=await p.evaluate(()=>document.querySelector('#mini').getBoundingClientRect().top);
+ await swipe(await p.mid('#mini .info'),0,-90,{hold:200,half:async()=>{const y=await p.y();assert(Math.abs(y-Y+90)<6,'follows the finger, got '+y)}});
  await rest();assert.equal(await p.y(),null,'let go early: stays closed');assert.equal(await p.evaluate(()=>npOpen),false);
  await swipe(await p.mid('#mini .info'),0,-420,{hold:200,half:()=>p.shot('1-pull-up')});await rest();assert.equal(await p.y(),0,'opens');await p.shot('2-open');
  await swipe(await p.mid('#np .big'),-60,3,{steps:4,wait:10});assert.equal(await p.i(),2,'flick on the cover');await p.waitForTimeout(60);await p.shot('4-skip');await rest();
