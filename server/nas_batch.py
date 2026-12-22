@@ -42,6 +42,7 @@ def run(state, kind, ident, catalog, add, refresh):
         for track in tracks:
             if state['cancel']:
                 break
+            track = dict(track)
             state['track'] = track['title']
             try:
                 outcome = add(track)
@@ -50,12 +51,15 @@ def run(state, kind, ident, catalog, add, refresh):
             if outcome == 'failed' and not state['cancel']:
                 # A second attempt handles short upstream failures without
                 # restarting an entire discography or looping indefinitely.
+                track['retry'] = True
                 time.sleep(2)
                 if not state['cancel']:
                     try:
                         outcome = add(track)
                     except Exception:
                         outcome = 'failed'
+            if outcome == 'failed':
+                state.setdefault('failures', []).append(dict(title=track['title'], reason=reason(track.get('error',''))))
             state[outcome] += 1
             state['processed'] += 1
         state['phase'] = 'done'
@@ -88,3 +92,28 @@ def request(key, action, catalog, add, refresh):
     if status['phase'] == 'saving' and status['saved']:
         status['eta'] = round((now-status['saving']) * (status['total']-status['processed']) / max(1,status['processed']))
     return status, 200
+
+
+def alternate(track, results):
+    def key(text):
+        return ''.join(c for c in (text or '').casefold() if c.isalnum())
+    if not track.get('artists') or not track.get('duration'):
+        return None
+    for row in results:
+        if (row.get('videoId') != track['videoId'] and re.fullmatch(r'[\w-]{11}', row.get('videoId') or '')
+                and key(row.get('title')) == key(track['title'])
+                and key(track['artists'][0]) in {key(a) for a in row.get('artists', [])}
+                and abs((row.get('duration') or 0) - track['duration']) <= 4):
+            return row['videoId']
+
+
+def reason(message):
+    text = message.lower()
+    for term, label in [('permission denied', 'NAS write denied'), ('no space left', 'NAS full'),
+                        ('storage unavailable', 'Music folder unavailable'), ('403', 'Source refused access'),
+                        ('sign in', 'Source requires sign-in'), ('unavailable', 'Recording unavailable'),
+                        ('timed out', 'Source timed out'), ('format', 'Audio format unavailable'),
+                        ('missing audio', 'Audio file missing')]:
+        if term in text:
+            return label
+    return 'Could not save audio'

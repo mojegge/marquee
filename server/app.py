@@ -601,6 +601,14 @@ def batch_adder(tok, uid):
                     for c in library.get(spotify.norm(t["title"]), []))
         if owned or (os.path.isfile(target) and os.path.getsize(target) > 0):
             return "skipped"
+        if t.get('retry'):
+            import nas_batch
+            try:
+                replacement = nas_batch.alternate(t, search(artist + " " + t["title"]))
+                if replacement:
+                    vid = replacement
+            except Exception:
+                pass
         with _add_slots:
             with _lock:
                 if jobs.get((uid, vid), {}).get("state") in ("queued", "working", "done"):
@@ -608,6 +616,8 @@ def batch_adder(tok, uid):
                 j = jobs[uid, vid] = dict(videoId=vid, title=t["title"], artist=artist, album=album,
                                      state="queued", message="Queued", at=time.time())
             _run_add(j, tok, uid, bulk=True)
+            if j["state"] == "error":
+                t["error"] = j["message"]
             return "saved" if j["state"] == "done" else "failed"
     return add
 

@@ -33,3 +33,9 @@ class Batch(unittest.TestCase):
         batch.run(state, 'album', 'LP', catalog, add, lambda: None)
         self.assertEqual(state['processed'], 1)
         self.assertEqual(state['phase'], 'stopped')
+
+    def test_alternate(self):
+        track=dict(title='Example', artists=['Singer'], duration=200, videoId='a'*11)
+        other=dict(track, videoId='b'*11)
+        self.assertIsNone(batch.alternate(track,[track,dict(other,duration=240),dict(other,artists=['Other'])]))
+        self.assertEqual(batch.alternate(track,[other]),'b'*11)

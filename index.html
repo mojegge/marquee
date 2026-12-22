@@ -1475,7 +1475,8 @@ function bindNasBatch(kind,id){
    const title=checking?'Checking releases'+(total?' '+done+'/'+total:'…'):
     s.phase==='error'?'Couldn’t load tracks':(s.phase==='stopped'?'Stopped · ':'')+done+'/'+total+' tracks · '+summary;
    note.textContent=title+' · '+clock(s.elapsed)+' elapsed'+(active&&!checking?(s.eta!=null?' · ~'+clock(s.eta)+' left':' · Estimating…'):'')+
-    (s.track?' · '+s.track:'')+(s.partial?' · Some releases unavailable':'');
+    (s.track?' · '+s.track:'')+(s.partial?' · Some releases unavailable':'')+
+    (s.failures||[]).map(f=>' · '+f.title+' — '+f.reason).join('');
    if(active)timer=setTimeout(()=>update(),2500);
   }catch(e){
    if(!box.isConnected||v!==version)return;
