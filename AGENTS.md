@@ -165,6 +165,12 @@ on squash merges too.
 - Library search runs in the browser: `libraryIndex()` loads names once and `searchIndex()` ranks them (typos, accents,
   artist + title together). Test with `node --test tests/search.js`. Keep the `const fold=` ... `let songIndex=null` block free of DOM code.
 
+## Profile button and several people on one device
+- `#who` in the top bar opens `whoMenu()`: switch, add another person, Settings, Sign out. On phones it takes the Settings icon's place.
+- Others signed in on this device are in `mq_people`, each with their own token and device id. `changePerson()` reloads the page so nothing in
+  memory crosses over. Anything new kept in localStorage must have the user id in its key, or be added to `MINE`.
+- Signing out forgets only that person. Test: `node tests/profile.js`.
+
 ## Starting films and choosing the soundtrack
 - Chrome and Edge now answer yes to "can you play HLS?". Never use that alone to mean Safari: use `canNativeHls()`. Offering them Dolby (AC-3/E-AC-3)
   makes the first try fail and the film restart as a 720p conversion.
