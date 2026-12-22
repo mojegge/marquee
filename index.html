@@ -346,9 +346,44 @@ button.route.active{color:var(--acc)!important}
 #np .queue{display:block;min-height:0;overscroll-behavior:contain}
 @media(prefers-reduced-motion:no-preference){
  @keyframes revealMusic{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
- .queueMenu[open],.recordShelf,.recordHead,#npql{animation:revealMusic .22s ease-out}
+ .recordShelf,.recordHead{animation:revealMusic .22s ease-out}
  .recordShelf img,.moreTrack,.queueMenu button,.btn{transition:transform .16s ease,background-color .16s ease}
  .recordShelf a:active img,.moreTrack:active,.queueMenu button:active,.btn:active{transform:scale(.96)}
+}
+/* ---------- animations (the moves made by script are in the "animations" block) ---------- */
+#np .in>.tt,#mini .pb i{transform-origin:left}
+.fx{position:fixed;z-index:95;pointer-events:none;left:0;top:0}
+.fx svg{display:block;width:100%;height:100%}
+@media(prefers-reduced-motion:no-preference){
+ :root{--mo:.34s;--spring:cubic-bezier(.34,1.56,.64,1);--glide:cubic-bezier(.32,.72,0,1)}
+ @media(pointer:coarse){:root{--mo:.55s}}
+ /* pressing anything */
+ .card .im,.tr,.nav svg,.chip,#np button,#mini .ctl button,.rcUp button{transition:transform .22s var(--spring),background-color .16s ease,box-shadow .16s ease,opacity .2s ease}
+ .btn{transition:transform .22s var(--spring),background-color .16s ease}
+ .card:active .im{transform:scale(.95)}.tr:active{transform:scale(.98)}
+ .chip:active{transform:scale(.93)}.nav:active svg,#np button:not(.verse):active,#mini .ctl button:active{transform:scale(.86)}
+ /* messages float up, wait, and leave */
+ .toast{animation:toast 2.4s both}
+ @keyframes toast{0%{translate:0 40px;scale:.85;opacity:0;animation-timing-function:var(--spring)}16%{translate:0 0;scale:1;opacity:1}84%{translate:0 0;scale:1;opacity:1;animation-timing-function:ease-in}100%{translate:0 20px;scale:.94;opacity:0}}
+ /* menus and films */
+ .queueMenu[open],#outputs[open]{animation:menuIn var(--mo) var(--glide)}
+ .queueMenu[open]::backdrop,#outputs[open]::backdrop{animation:dimIn var(--mo) ease}
+ .queueMenu.gone{position:fixed;z-index:90;margin:0;pointer-events:none;animation:menuOut .24s ease-in forwards}
+ @keyframes menuIn{from{translate:0 60px;scale:.92;opacity:0}}
+ @keyframes menuOut{to{translate:0 40px;scale:.95;opacity:0}}
+ @keyframes dimIn{from{opacity:0}}
+ #vp{animation:dimIn var(--mo) ease}
+ .queueMenu[open] button{animation:itemIn var(--mo) var(--glide) backwards}
+ .queueMenu button:nth-of-type(1){animation-delay:.05s}.queueMenu button:nth-of-type(2){animation-delay:.09s}.queueMenu button:nth-of-type(3){animation-delay:.13s}.queueMenu button:nth-of-type(n+4){animation-delay:.17s}
+ @keyframes itemIn{from{translate:0 18px;opacity:0}}
+ /* little bars on the song that's playing, moving only while it plays */
+ .tr.playing .th{position:relative;overflow:hidden}
+ .tr.playing .th::after{content:"";position:absolute;inset:0;background:linear-gradient(#fff,#fff) 11px 100%/4px 30%,linear-gradient(#fff,#fff) 18px 100%/4px 30%,linear-gradient(#fff,#fff) 25px 100%/4px 30%,#0008;background-repeat:no-repeat;background-origin:content-box;padding-bottom:11px;animation:bars 1.1s ease-in-out infinite alternate;animation-play-state:paused}
+ .singing .tr.playing .th::after{animation-play-state:running}
+ @keyframes bars{0%{background-size:4px 25%,4px 62%,4px 40%,auto}30%{background-size:4px 60%,4px 28%,4px 66%,auto}65%{background-size:4px 34%,4px 64%,4px 24%,auto}100%{background-size:4px 66%,4px 38%,4px 58%,auto}}
+ #verses .verse{transform-origin:left center;transition:opacity .45s ease,scale .45s var(--glide)}
+ #verses[data-timed] button.verse:not([aria-current=true]){scale:.95}
+ #mini .pb i{transition:width .3s linear}
 }
 [data-download-status][hidden]{display:none!important}
 #dlProgress{position:fixed;top:calc(10px + var(--safe-t));right:14px;background:var(--panel2);z-index:50;box-shadow:0 3px 16px #0008}
@@ -4278,6 +4313,7 @@ function startTrack(){
  announceTrack(t);
 }
 function announceTrack(t){
+ songChange(t);
  renderMini();renderNP();
  $$('.tr').forEach(r=>r.classList.toggle('playing',r.dataset.tid===t.Id));
  if(!t.yt&&!localMode&&navigator.onLine)api('/Sessions/Playing',{method:'POST',body:{ItemId:t.Id,CanSeek:true,PlayMethod:'DirectStream',PositionTicks:0,IsPaused:false}}).catch(()=>{});
@@ -4377,11 +4413,11 @@ if('mediaSession' in navigator){
 function renderMini(){
  const w=$('#miniwrap');if(!w)return;const t=Q.list[Q.i];
  if(!t){rcMini(w);return}
- w.innerHTML=`<div id="mini"><div class="art" style="background-image:url('${img(t,'Primary',150)}')"></div><div class="info"><div class="tt">${ratingBadge(t)}${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div></div><div class="ctl"><button id="m-cast" aria-label="Your devices" hidden>${ic('cast')}</button>${routeButton('m-air')}<button class="hidem" id="m-prev">${ic('prev')}</button><button class="pp" id="m-pp">${ic(audioPaused()?'play':'pause')}</button><button id="m-next">${ic('next')}</button></div><div class="pb"><i></i></div></div>`;
+ w.innerHTML=`<div id="mini"><div class="art" style="background-image:url('${img(t,'Primary',150)}')"></div><div class="info"><div class="tt">${ratingBadge(t)}${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div></div><div class="ctl"><button id="m-cast" aria-label="Your devices" hidden>${ic('cast')}</button>${routeButton('m-air')}<button class="hidem" id="m-prev">${ic('prev')}</button><button class="pp" id="m-pp">${ic(audioPaused()?'play':'pause')}</button><button id="m-next">${ic('next')}</button></div><div class="pb"><i style="width:${audioProgress()}%"></i></div></div>`;
  glassLens($('#mini'));refreshAudioOutput();rcRefresh();$('#m-cast').onclick=rcPick;
  $('#m-pp').onclick=toggleAudio;$('#m-next').onclick=()=>next();$('#m-prev').onclick=prev;
  $('#mini .info').onclick=$('#mini .art').onclick=()=>openNP();
- swipeIn('#mini');
+ redrawn('#mini');
 }
 let npOpen=false,npQueue=false,npLyrics=false;
 let lyricTrack,lyricRequest;
@@ -4472,7 +4508,7 @@ async function showLyrics(t){
  if(!box.isConnected)return;
  const rows=lyricRows(data),timed=isTimed(rows);
  box.replaceChildren();
- box.timed=timed;
+ box.timed=timed;box.toggleAttribute('data-timed',timed);
  if(timed)rows.sort((a,b)=>a.Start-b.Start);
  else{
   const note=document.createElement('p');
@@ -4549,7 +4585,7 @@ function renderNP(){
  $('#np-artist').onclick=()=>npGo(npPages(t).artist);
  npGoButtons(t);
  const sk=$('#np-seek');sk.oninput=()=>{sk.dragging=true;$('#np-cur').textContent=clock(sk.value/100*aDur())};sk.onchange=()=>{audio.currentTime=sk.value/100*aDur();sk.dragging=false};
- blurFade(el);swipeIn('#np');
+ blurFade(el);redrawn('#np');
 }
 /* ---------- swipe the player: left for the next song, right for the previous one, up to open it, down to put it away ---------- */
 const SWIPE_PARTS={'#mini':['.art','.info'],'#np':['.big','.tt','.ta','#verses']},PHONE=matchMedia('(pointer:coarse)').matches;
@@ -4578,11 +4614,12 @@ function npGlide(el,to,done){
 }
 function npLeave(){const el=$('#np');if(el&&!el.leaving)npGlide(el,innerHeight,true)}
 function npHold(el,y){el.glide?.cancel();el.glide=null;el.classList.add('moving');el.style.translate=`0 ${Math.max(0,y)}px`}
+const coverWay=w=>innerWidth<600?w+30:180; // on a wide screen the player is a column, so covers cross over inside it
 function swipeIn(id){
  const at=swiped?performance.now()-swiped.at:SWIPE_MS;
  if(at>=SWIPE_MS||still())return;
  for(const el of swipeParts(id)){
-  const from=swiped.d*(el.classList.contains('big')?el.offsetWidth+30:70);
+  const from=swiped.d*(el.classList.contains('big')?coverWay(el.offsetWidth):70);
   el.animate([{translate:from+'px 0',opacity:0},{translate:'0 0',opacity:1}],{duration:SWIPE_MS,easing:GLIDE}).currentTime=at;
  }
 }
@@ -4600,7 +4637,7 @@ function coverOut(d){
  Object.assign(g.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px',backgroundImage:c.backgroundImage,borderRadius:c.borderRadius,opacity:c.opacity});
  if($('.move',big))g.innerHTML=coverMove();
  document.body.append(g);
- g.animate([{translate:'0 0',opacity:c.opacity},{translate:-d*(r.width+30)+'px 0',opacity:0}],{duration:SWIPE_MS,easing:GLIDE,fill:'forwards'}).onfinish=()=>g.remove();
+ g.animate([{translate:'0 0',opacity:c.opacity},{translate:-d*coverWay(r.width)+'px 0',opacity:0}],{duration:SWIPE_MS,easing:GLIDE,fill:'forwards'}).onfinish=()=>g.remove();
 }
 // The blurred colours behind the player melt into the next song's
 function blurFade(el){
@@ -4624,6 +4661,130 @@ function swipeSkip(d){
  if(!Q.list[Q.i+d]&&!(d>0&&Q.repeat==='all')){toast(d>0?'That was the last song':'This is the first song');return}
  coverOut(d);swiped={d,at:performance.now()};
  if(d>0)next();else{report(true);Q.i--;startTrack()}
+}
+/* ---------- animations: song starts, favourites, buttons, pages (CSS for the simple ones is next to "animations" up top) ----------
+   Rules: only translate, scale, rotate and opacity move, so phones stay smooth; nothing waits for an animation; and the player is
+   redrawn often, so its moves are remembered in `poked` and picked up again by the new buttons. */
+const SPRING='cubic-bezier(.34,1.56,.64,1)',SLOW=PHONE?1.5:1;
+let tapped=null,shown=null,wasPaused=null; // where the last tap on some artwork was, the song on screen, and whether it was paused
+const poked={}; // button id -> when it was pressed
+const POKES={
+ next:[{translate:'0 0'},{translate:'9px 0',scale:1.15,offset:.35},{translate:'0 0'}],
+ prev:[{translate:'0 0'},{translate:'-9px 0',scale:1.15,offset:.35},{translate:'0 0'}],
+ pp:[{scale:.4,opacity:.2},{scale:1,opacity:1}],
+ sh:[{rotate:'0deg'},{rotate:'-14deg',scale:1.2,offset:.25},{rotate:'12deg',scale:1.2,offset:.55},{rotate:'0deg'}],
+ rep:[{rotate:'0deg'},{rotate:'360deg'}],
+ add:[{translate:'0 0'},{translate:'0 -6px',offset:.3},{translate:'0 5px',offset:.6},{translate:'0 0'}],
+ pop:[{scale:1},{scale:.7,offset:.2},{scale:1.3,offset:.55},{scale:1}]
+};
+function poke(id,late=0){
+ const el=$('#'+id+' svg'),k=id.split('-')[1];if(!el||still())return;
+ const a=el.animate(POKES[k==='f'?'next':k==='b'?'prev':k]||POKES.pop,{duration:420*SLOW,easing:k==='pp'?SPRING:'ease-out'});a.currentTime=late;
+}
+function pokeAgain(box){for(const id in poked){const late=performance.now()-poked[id];if(late>420*SLOW)delete poked[id];else if(id.startsWith(box))poke(id,late)}}
+// After the small player or Now Playing is redrawn
+function redrawn(id){
+ const paused=audioPaused();document.documentElement.classList.toggle('singing',!paused);
+ if(wasPaused!==null&&paused!==wasPaused){poked['m-pp']=poked['np-pp']=performance.now();bigFrom={from:wasPaused?.9:1,at:performance.now()}}
+ wasPaused=paused;
+ // lyrics, queue and cover take turns: the one just opened rises in
+ if(id==='#np'){const now=npLyrics?'#verses':npQueue?'.queuePanel':'.big';if(panel!==now&&!$('#np').glide){const x=$('#np '+now);if(x&&!still())x.animate([{translate:'0 34px',opacity:0},{translate:'0 0',opacity:1}],{duration:420*SLOW,easing:GLIDE})}panel=now}
+ pokeAgain(id==='#mini'?'m-':'np-');swipeIn(id);
+ if(id!=='#np'||still())return;
+ const big=$('#np .big'),late=performance.now()-(bigFrom?.at??-1e9);
+ if(big&&late<450*SLOW)big.animate([{transform:`scale(${bigFrom.from})`},{transform:paused?'scale(.9)':'scale(1)'}],{duration:450*SLOW,easing:SPRING}).currentTime=late;
+ // the colours behind drift slowly; tied to the page's clock so a redraw doesn't restart them
+ for(const b of $$('#np .blur'))b.animate([{transform:'scale(1.2) translate(-2%,-1%)'},{transform:'scale(1.45) translate(3%,2%)'}],{duration:14000,iterations:Infinity,direction:'alternate',easing:'ease-in-out'}).startTime=0;
+}
+let bigFrom=null,panel='';
+const artOf=el=>{const p=getComputedStyle(el).backgroundImage;return p&&p!=='none'?p:''};
+function ghost(r,css){const g=document.createElement('div');g.className='fx';Object.assign(g.style,{width:r.width+'px',height:r.height+'px',...css});document.body.append(g);return g}
+// Called with the new song just before the player is redrawn
+function songChange(t){
+ const from=shown;shown={id:t.Id,i:Q.i};
+ if(from?.id===t.Id&&from.i===Q.i||still()){tapped=null;return}
+ const now=performance.now(),tap=tapped&&now-tapped.at<6000?tapped:null;tapped=null;
+ if(from&&(!swiped||now-swiped.at>150)){const d=Q.i<from.i?-1:1;if(npOpen)coverOut(d);swiped={d,at:now}}
+ const fresh=!$('#mini:not(.remote)');
+ requestAnimationFrame(()=>{
+  const mini=$('#mini'),art=$('#mini .art');if(!mini||npOpen)return;
+  const to=art.getBoundingClientRect(); // before it moves
+  if(fresh)mini.animate([{translate:'0 130px',opacity:0},{translate:'0 0',opacity:1}],{duration:500*SLOW,easing:GLIDE});
+  if(tap&&to.width)fly(tap,to);
+ });
+}
+// The cover you tapped hops into the small player
+function fly({r,pic,radius},to){
+ const ms=560*SLOW,out=ghost(r,{}),g=document.createElement('div'),s=to.width/r.width;
+ Object.assign(g.style,{width:'100%',height:'100%',background:`${pic} center/cover`,borderRadius:radius,transformOrigin:'0 0',boxShadow:'0 10px 30px #0007'});out.append(g);
+ out.animate([{translate:r.left+'px 0'},{translate:to.left+'px 0'}],{duration:ms,easing:'ease-in-out',fill:'both'});
+ g.animate([{translate:`0 ${r.top}px`,scale:1},{translate:`0 ${Math.max(10,r.top-50)}px`,scale:1+(s-1)*.2,offset:.28,easing:'ease-in'},{translate:`0 ${to.top}px`,scale:s}],{duration:ms,easing:'ease-out',fill:'both'}).onfinish=()=>{
+  out.remove();$('#mini .art')?.animate([{scale:1},{scale:1.22,offset:.35},{scale:1}],{duration:360*SLOW,easing:'ease-out'});
+ };
+}
+// Hearts fly out of the button for a favourite; taking one away just shakes it
+function heartBurst(el,on){
+ if(still())return;
+ const svg=$('svg',el)||el,r=svg.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,ms=750*SLOW;
+ if(!on){svg.animate([{rotate:'0deg'},{rotate:'-16deg'},{rotate:'13deg'},{rotate:'-7deg'},{rotate:'0deg',scale:.85}],{duration:380*SLOW});return}
+ el.animate([{scale:1},{scale:.75,offset:.15},{scale:1.4,offset:.45},{scale:1}],{duration:520*SLOW,easing:'ease-out'});
+ const ring=ghost({width:60,height:60},{border:'3px solid var(--acc)',borderRadius:'50%'});
+ ring.animate([{translate:`${x-30}px ${y-30}px`,scale:.2,opacity:.9},{translate:`${x-30}px ${y-30}px`,scale:1.3,opacity:0}],{duration:ms*.7,easing:'ease-out',fill:'both'}).onfinish=()=>ring.remove();
+ for(let i=0;i<10;i++){
+  const a=i/10*Math.PI*2+Math.random()*.5,far=42+Math.random()*38,z=9+Math.random()*11,g=ghost({width:z,height:z},{color:i%3?'var(--acc)':'var(--acc2,var(--acc))'});
+  g.innerHTML=ic('heartf');
+  const X=x-z/2,Y=y-z/2,dx=Math.cos(a)*far,dy=Math.sin(a)*far;
+  g.animate([{translate:`${X}px ${Y}px`,scale:.3,opacity:1},{translate:`${X+dx}px ${Y+dy-14}px`,scale:1,opacity:1,offset:.55},{translate:`${X+dx*1.15}px ${Y+dy+22}px`,scale:.3,opacity:0}],{duration:ms*(.8+Math.random()*.35),easing:'cubic-bezier(.15,.8,.4,1)',fill:'both'}).onfinish=()=>g.remove();
+ }
+}
+document.addEventListener('click',e=>{
+ const el=e.target;if(!el.closest)return;
+ const fav=el.closest('[data-fav],[data-favbtn],#np-fav');
+ if(fav)return heartBurst(fav,!(fav.dataset.on==='1'||fav.innerHTML.includes('fill="currentColor"')));
+ const b=el.closest('button,.nav,.btn');
+ if(b&&/^(m|np|rc)-/.test(b.id)&&!/-pp$/.test(b.id)){poked[b.id]=performance.now();poke(b.id)}
+ else if(b&&!still())$('svg',b)?.animate(b.classList.contains('nav')?[{translate:'0 0',scale:1},{translate:'0 -5px',scale:1.18,offset:.35},{translate:'0 1px',scale:.94,offset:.7},{translate:'0 0',scale:1}]:POKES.pop,{duration:440*SLOW,easing:'ease-out'});
+ // remember the artwork that was tapped, in case it starts a song
+ if(el.closest('#mini,#np,#vp'))return;
+ const art=$('.th,.im,.pim,.poster',el.closest('.tr,.card,#peek')||el.closest('.dhero')||document.createElement('i'));
+ const r=art?.getBoundingClientRect(),pic=art&&artOf(art);
+ if(pic&&r.width&&r.bottom>0&&r.top<innerHeight)tapped={r,pic,radius:getComputedStyle(art).borderRadius,at:performance.now()};
+},true);
+// A menu that closes is taken off the page at once, so a copy of it does the leaving
+document.addEventListener('close',e=>{
+ const d=e.target;if(!d.matches?.('.queueMenu')||still()||!d.box)return;
+ const g=document.createElement('div');g.className='queueMenu gone';g.innerHTML=d.innerHTML;g.setAttribute('aria-hidden','true');g.inert=true;
+ for(const x of $$('[id]',g))x.removeAttribute('id');
+ Object.assign(g.style,{left:d.box.left+'px',top:d.box.top+'px',width:d.box.width+'px'});
+ document.body.append(g);setTimeout(()=>g.remove(),240);
+},true);
+document.addEventListener('pointerdown',e=>{const d=e.target.closest?.('dialog.queueMenu');if(d)d.box=d.getBoundingClientRect()},true);
+/* Pages: what's on screen rises in one after the other, the rest as it's scrolled to. Nothing is hidden beforehand, so nothing can stay hidden. */
+{
+ const PARTS='.card,.tr,.rw>h2,.sec>h2,.page>h1,.withAct,.dhero .in,.hero .txt,.settings label,.empty',seen=new WeakSet();
+ let page=null,until=0,line=0,lineAt=0;
+ const io=new IntersectionObserver(list=>{
+  const now=performance.now();if(now-lineAt>120)line=0;lineAt=now;
+  for(const x of list){
+   const el=x.target,first=!seen.has(el);seen.add(el);
+   if(!x.isIntersecting)continue;
+   io.unobserve(el);
+   if(first){ // on screen from the start: only when the page was just opened, not when it's refreshed
+    if(page!==location.hash){page=location.hash;until=now+900}
+    if(now>until)continue;
+   }
+   const row=el.closest('.row');
+   el.animate(row?[{translate:'46px 0',scale:.94,opacity:0},{translate:'0 0',scale:1,opacity:1}]:[{translate:'0 26px',scale:.97,opacity:0},{translate:'0 0',scale:1,opacity:1}],{duration:460*SLOW,delay:Math.min(line++,12)*32,easing:GLIDE,fill:'backwards'});
+  }
+ });
+ const look=n=>{if(n.nodeType!==1||still())return;if(n.matches(PARTS))io.observe(n);for(const x of $$(PARTS,n))io.observe(x)};
+ addEventListener('hashchange',()=>{page=null});
+ new MutationObserver(list=>{
+  for(const m of list){
+   if(!m.addedNodes.length||!m.target.closest?.('#main,#app'))continue;
+   for(const n of m.addedNodes)look(n);
+  }
+ }).observe($('#app'),{childList:true,subtree:true});
 }
 function openPlayer(){
  if(Q.list[Q.i])openNP();else{const d=rcPlaying()[0];if(d)openRemote(d.id)}
