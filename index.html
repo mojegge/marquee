@@ -363,7 +363,8 @@ h2 a:hover{color:var(--acc)}
 #main{margin-left:0}
 .page{padding:calc(92px + var(--safe-t)) 40px 20px}
 .sec{padding:0 40px}
-.row{padding:4px 40px 10px;margin:0 -40px;gap:12px;scroll-padding:0 40px}
+.row{padding:4px 40px 10px;margin:0 -40px;gap:12px;scroll-padding:0 40px;overflow-y:hidden}
+.recordShelf{overflow-y:hidden}
 @media (max-width:820px){
  h1{font-size:40px}h2{font-size:25px;margin:28px 0 10px}
  .page{padding:calc(16px + var(--safe-t)) 16px 16px}.sec{padding:0 16px}
@@ -393,7 +394,7 @@ h2 a:hover{color:var(--acc)}
 /* top 10: the number is half of the card */
 .row.top10{gap:6px}
 .row.top10 .card{width:auto;display:flex;align-items:flex-end}
-.row.top10 .card .n{font-family:Round,sans-serif;font-weight:800;font-size:190px;line-height:.86;letter-spacing:-.1em;margin-right:-8px;padding-left:4px;color:#150e20;-webkit-text-stroke:3px var(--acc2);paint-order:stroke;user-select:none}
+.row.top10 .card .n{font-family:Round,sans-serif;font-weight:800;font-size:190px;line-height:.86;letter-spacing:-.1em;margin-right:-8px;overflow-y:clip;padding-left:4px;color:#150e20;-webkit-text-stroke:3px var(--acc2);paint-order:stroke;user-select:none}
 .row.top10 .card:nth-child(-n+3) .n{-webkit-text-stroke-color:var(--acc)}
 .row.top10 .card .im{width:138px;flex:none}
 .row.top10 .card.sq .im{width:150px}
