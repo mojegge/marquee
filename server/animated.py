@@ -12,7 +12,7 @@ DIR = os.environ.get("ANIMATED_DIR", "/app/data/animated")
 COUNTRY = os.environ.get("ANIMATED_COUNTRY", "gb")
 KEEP = 4 * 1024 ** 3        # the oldest loops go when the folder grows past this
 MAX_VIDEO = 40 * 1024 * 1024
-NONE = ".none2"             # change it when the matching gets better, so albums that had none are looked up again
+NONE = ".none3"             # change it when the matching gets better, so albums that had none are looked up again
 AGAIN = 14 * 86400          # look again for an album that had none
 WAIT = 120                  # after an error, leave that album alone for a while
 SIDE = (480, 800)           # sharp enough for a phone, small enough to load quickly
@@ -53,17 +53,43 @@ def get(url, host, limit):
         raise ValueError("too big")
     return data
 
-def pages(artist, album):
-    """Pages of this album: explicit, clean, and other editions, as often only one of them has the animation."""
+def itunes(what, **q):
     global _last
     time.sleep(max(0, min(GAP, _last + GAP - time.time())))
     _last = time.time()
-    q = urllib.parse.urlencode({"term": f"{artist} {album}", "entity": "album", "country": COUNTRY, "limit": 25})
-    found = json.loads(get("https://itunes.apple.com/search?" + q, "itunes.apple.com", 2 ** 20)).get("results") or []
-    mine = [r for r in found if covers.norm(artist) in credited(r.get("artistName"))]
+    url = f"https://itunes.apple.com/{what}?" + urllib.parse.urlencode({**q, "entity": "album", "country": COUNTRY})
+    return json.loads(get(url, "itunes.apple.com", 4 * 2 ** 20)).get("results") or []
+
+def albums_of(artist, album):
+    """What to look through. Search often leaves out an artist's biggest albums, so it is mostly used to find the artist,
+    whose whole list is then fetched and kept: their next album needs no search."""
+    kept = os.path.join(DIR, key(artist, "") + ".albums.json")
+    try:
+        if time.time() - os.stat(kept).st_mtime < AGAIN:
+            with open(kept) as f:
+                rows = json.load(f)
+            if matches(rows, artist, album):
+                return rows
+    except (OSError, ValueError):
+        pass
+    found = itunes("search", term=f"{artist} {album}", limit=50)
+    ids = list(dict.fromkeys(r.get("artistId") for r in found if covers.norm(r.get("artistName")) == covers.norm(artist)))
+    rows = [r for i in ids[:2] if i for r in itunes("lookup", id=i, limit=200)]
+    rows = [{k: r.get(k) for k in ("artistName", "collectionName", "collectionViewUrl")} for r in rows + found if r.get("collectionName")]
+    with open(kept + ".part", "w") as f:
+        json.dump(rows, f)
+    os.replace(kept + ".part", kept)
+    return rows
+
+def matches(rows, artist, album):
+    mine = [r for r in rows if covers.norm(artist) in credited(r.get("artistName"))]
     out = [r.get("collectionViewUrl") or "" for same in (album_name, base_name)     # this very edition first, then another one
            for r in mine if same(r.get("collectionName")) == same(album)]
-    return list(dict.fromkeys(x.split("?")[0] for x in out if x))[:3]
+    return list(dict.fromkeys(x.split("?")[0] for x in out if x))[:6]
+
+def pages(artist, album):
+    """Pages of this album: explicit, clean, and other editions, as often only one of them has the animation."""
+    return matches(albums_of(artist, album), artist, album)
 
 def loop_link(html):
     """The square loop on an album page, or ""."""
