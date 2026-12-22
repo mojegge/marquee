@@ -5294,14 +5294,21 @@ async function playVideo(id,startTicks,opts={}){
   try{await loadHls()}catch{hlsLoad=null}
   if(!vid.isConnected)return;
   if(window.Hls?.isSupported()){
-   hlsObj=new Hls({startPosition:-1});
+   const h=hlsObj=new Hls({autoStartLoad:false});
+   h.on(Hls.Events.MANIFEST_PARSED,()=>{
+    if(h!==hlsObj)return;
+    // For HDR films Jellyfin lists the original picture and a converted copy. Converting 4K is slower than watching it, so take the original.
+    const original=h.levels.findIndex(l=>/^(hvc1|hev1|dvh1|dvhe)/.test(l.videoCodec||''));
+    if(original>=0&&h.levels.length>1)h.startLevel=h.loadLevel=original;
+    h.startLoad(startTicks>0?startTicks/1e7:-1);   // from where you left off, or the server prepares the beginning first for nothing
+   });
    hlsObj.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal&&vid.isConnected)vid.restartStream()});
    hlsObj.loadSource(url);hlsObj.attachMedia(vid);
   }else vid.src=url
  }
  else vid.src=url;
  addSubTrack(vid);
- vid.addEventListener('loadedmetadata',()=>{if(!vid.isConnected)return;if((method!=='Transcode'||hls&&vid.duration>V.startSec)&&V.startSec)vid.currentTime=V.startSec;vid.play().catch(err=>{if(err.name==='NotAllowedError'&&vid.isConnected)vid.showRecovery(true)})},{once:true});
+ vid.addEventListener('loadedmetadata',()=>{if(!vid.isConnected)return;if((method!=='Transcode'||hls&&vid.duration>V.startSec)&&V.startSec&&Math.abs(vid.currentTime-V.startSec)>1)vid.currentTime=V.startSec;vid.play().catch(err=>{if(err.name==='NotAllowedError'&&vid.isConnected)vid.showRecovery(true)})},{once:true});
  if(!opts.tv)api('/Sessions/Playing',{method:'POST',body:{ItemId:id,MediaSourceId:ms.Id,PlaySessionId:pb.PlaySessionId,PositionTicks:startTicks,PlayMethod:method,CanSeek:true,AudioStreamIndex:curAudio,SubtitleStreamIndex:curSub}}).catch(()=>{});
  // up next
  if(it.Type==='Episode')api(`/Shows/${it.SeriesId}/Episodes?${qs({userId:U(),StartItemId:it.Id,Limit:2,Fields:'Overview'})}`).then(r=>{if(V&&V.id===id)V.next=(r.Items||[]).find(x=>x.Id!==id)||null}).catch(()=>{});
