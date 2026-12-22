@@ -56,7 +56,7 @@ test('exclude 3D releases before ranking, including encoded filenames and retrie
 });
 
 test('native and HLS audio avoid narration and commentary',()=>{
- const pick=vm.runInNewContext(section('function standardAudio','function englishStream')+'standardAudio');
+ const pick=vm.runInNewContext(section('const extraAudio=','function englishStream')+'standardAudio');
  const main={language:'eng',kind:'main'};
  for(const alt of [{language:'en',kind:'main-desc'},{lang:'en',name:'English AD'},
   {lang:'en',characteristics:'public.accessibility.describes-video'},{label:'English commentary'}]){

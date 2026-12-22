@@ -159,6 +159,13 @@ on squash merges too.
 - Library search runs in the browser: `libraryIndex()` loads names once and `searchIndex()` ranks them (typos, accents,
   artist + title together). Test with `node --test tests/search.js`. Keep the `const fold=` ... `let songIndex=null` block free of DOM code.
 
+## Starting films and choosing the soundtrack
+- Chrome and Edge now answer yes to "can you play HLS?". Never use that alone to mean Safari: use `canNativeHls()`. Offering them Dolby (AC-3/E-AC-3)
+  makes the first try fail and the film restart as a 720p conversion.
+- `pickAudio` skips audio description, commentary and foreign dubs unless picked in the player. `canPlayFile` stops us playing a file untouched when the
+  browser would use a different track. Then Jellyfin repackages it (video copied, sound converted), which is much quicker than a full conversion.
+- Tests: `node --test tests/video_start.js`.
+
 ## Watch together
 
 Rooms where every player follows one timeline (`server/together.py`, "watch together" block in

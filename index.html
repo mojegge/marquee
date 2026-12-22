@@ -1954,9 +1954,9 @@ function movieAddonURL(value=savedMovieAddon()){
 function moviePreference(name,fallback){
  return S.get('moviePref:'+auth.userId+':'+name,fallback);
 }
+const extraAudio=text=>/\b(descriptions?|descriptive|described|main-desc|commentar(?:y|ies)|narrat(?:ion|ed)|ad|dvs|describes-video|visual(?:ly)?[ -]impair(?:ed|ment))\b/i.test(text.replaceAll('_',' '));
 function standardAudio(tracks){
- const normal=tracks.filter(t=>!(/\b(descriptions?|descriptive|described|main-desc|commentary|narration|ad|dvs|describes-video)\b/i.test(
-  [t.kind,t.label,t.name,t.characteristics].join(' ').replaceAll('_',' '))));
+ const normal=tracks.filter(t=>!extraAudio([t.kind,t.label,t.name,t.characteristics].join(' ')));
  const lang=t=>t.language||t.lang||'und';
  return normal.find(t=>/^en(g)?(-|$)/i.test(lang(t))||/english/i.test(t.label||t.name))||
   normal.find(t=>lang(t)==='und');
@@ -5270,16 +5270,18 @@ window.addEventListener('pagehide',()=>{rcRemember();if(RC.on&&auth?.token)fetch
 /* ---------- video player ---------- */
 let vpOpen=false,V=null,hlsObj=null,hlsLoad=null;
 function loadHls(){return hlsLoad||(hlsLoad=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)}))}
-const canNativeHls=()=>!!document.createElement('video').canPlayType('application/vnd.apple.mpegurl');
+// Newer Chrome and Edge also say they play HLS, but without the Dolby sound Safari has, so they stay on hls.js.
+const canNativeHls=()=>!/Chrome\/|Chromium\/|Edg\//.test(navigator.userAgent)&&!!document.createElement('video').canPlayType('application/vnd.apple.mpegurl');
 function deviceProfile(maxBr){
  const safari=canNativeHls();
  const v=document.createElement('video');
  const hevc=!!(v.canPlayType('video/mp4; codecs="hvc1.1.6.L120.90"')||v.canPlayType('video/mp4; codecs="hev1.1.6.L120.90"'));
  const vcodecs=['h264',hevc&&'hevc',v.canPlayType('video/webm; codecs="vp9"')&&'vp9',v.canPlayType('video/mp4; codecs="av01.0.08M.08"')&&'av1'].filter(Boolean).join(',');
+ const mse=!safari&&hevc&&!!window.MediaSource?.isTypeSupported?.('video/mp4; codecs="hvc1.2.4.L153.B0"');
  const acodecs=['aac','mp3',safari&&'ac3',safari&&'eac3','flac','opus','alac'].filter(Boolean).join(',');
  return {MaxStreamingBitrate:maxBr,MaxStaticBitrate:maxBr,MusicStreamingTranscodingBitrate:320000,
   DirectPlayProfiles:[{Container:'mp4,m4v,mov',Type:'Video',VideoCodec:vcodecs,AudioCodec:acodecs},{Container:'webm',Type:'Video',VideoCodec:'vp8,vp9,av1',AudioCodec:'vorbis,opus'},...(safari?[]:[{Container:'mkv',Type:'Video',VideoCodec:'h264'+(hevc?',hevc':'')+',vp9,av1',AudioCodec:'aac,mp3,opus,flac'}])],
-  TranscodingProfiles:[{Container:safari&&hevc?'mp4':'ts',Type:'Video',AudioCodec:safari?'aac,ac3,eac3':'aac',VideoCodec:safari&&hevc?'hevc,h264':'h264',Context:'Streaming',Protocol:'hls',MaxAudioChannels:'6',MinSegments:'1',BreakOnNonKeyFrames:true}],
+  TranscodingProfiles:[{Container:safari&&hevc||mse?'mp4':'ts',Type:'Video',AudioCodec:safari?'aac,ac3,eac3':'aac',VideoCodec:safari&&hevc||mse?'hevc,h264':'h264',Context:'Streaming',Protocol:'hls',MaxAudioChannels:'6',MinSegments:'1',BreakOnNonKeyFrames:true}],
   ContainerProfiles:[],CodecProfiles:[{Type:'Video',Codec:'h264',Conditions:[{Condition:'LessThanEqual',Property:'VideoLevel',Value:'52'}]}],
   SubtitleProfiles:[{Format:'vtt',Method:'External'},{Format:'srt',Method:'External'},{Format:'ass',Method:'External'},{Format:'ssa',Method:'External'},{Format:'subrip',Method:'External'},{Format:'pgssub',Method:'Encode'},{Format:'dvdsub',Method:'Encode'},{Format:'dvbsub',Method:'Encode'}]};
 }
@@ -5358,6 +5360,27 @@ function jellyfinRecovery(session,vid,showRetry){
  }
  return {restart,cancel,playing,waiting};
 }
+// The normal soundtrack: Jellyfin's choice, unless that is audio description, a commentary, or a dub of something that also has English.
+function pickAudio(auds,def){
+ const text=a=>[a.Title,a.DisplayTitle].filter(Boolean).join(' ');
+ const eng=a=>/^en/i.test(a.Language||'');
+ const cur=auds.find(a=>a.Index===def)||auds[0];
+ if(!cur)return def;
+ const normal=auds.filter(a=>!extraAudio(text(a)));
+ const dub=!eng(cur)&&/\b(dub(?:bed)?|[mda]vo)\b/i.test(text(cur));
+ if(normal.includes(cur)&&!dub)return cur.Index;
+ return ((dub?null:normal.find(a=>(a.Language||'')===(cur.Language||'')))||normal.find(eng)||(normal.includes(cur)?cur:normal[0])||cur).Index;
+}
+// Jellyfin can offer the untouched file when the browser can't play its sound, and a browser always plays a file's own
+// first track, whichever one was asked for. Both used to cost a failed start or play the wrong soundtrack.
+function canPlayFile(ms,index,profile){
+ const streams=ms.MediaStreams||[],auds=streams.filter(s=>s.Type==='Audio');
+ const video=streams.find(s=>s.Type==='Video'),sound=auds.find(a=>a.Index===index);
+ const has=(list,name)=>!list||!name||list.split(',').includes(name.toLowerCase());
+ if(auds.length>1&&(sound!==auds[0]||!sound.IsDefault&&auds.some(a=>a.IsDefault)))return false;
+ return !ms.Container||profile.DirectPlayProfiles.some(p=>p.Type==='Video'&&
+  ms.Container.toLowerCase().split(',').some(c=>has(p.Container,c))&&has(p.VideoCodec,video?.Codec)&&has(p.AudioCodec,sound?.Codec));
+}
 async function playVideo(id,startTicks,opts={}){
  if(TG.on&&!opts.together&&id!==TG.room.item.id){   // picking something else takes the room along
   const it=await api(`/Items/${id}?${qs({userId:U()})}`);
@@ -5377,13 +5400,28 @@ async function playVideo(id,startTicks,opts={}){
  if(burn){
   profile.SubtitleProfiles=profile.SubtitleProfiles.map(p=>({...p,Method:'Encode'}));
  }
- const pb=await api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',signal:opts.retrySignal,body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true}:{}),...((burn||opts.compat)?{AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,AudioStreamIndex:opts.audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
+ const playbackInfo=(audio,direct)=>api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',signal:opts.retrySignal,body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true}:{}),...((burn||opts.compat)?{AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,AudioStreamIndex:audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:direct&&!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
+ if(!canNativeHls())loadHls().catch(()=>{hlsLoad=null});   // most films need it, so fetch it while the server answers
+ let direct=!opts.remux,pb=await playbackInfo(opts.audio,direct);
+ const first=pb.MediaSources?.[0];
+ if(first&&!burn&&!opts.compat){
+  const tracks=(first.MediaStreams||[]).filter(s=>s.Type==='Audio');
+  const want=opts.audio??pickAudio(tracks,first.DefaultAudioStreamIndex);
+  const offered=first.SupportsDirectPlay||first.SupportsDirectStream&&!first.TranscodingUrl;
+  if(offered&&!canPlayFile(first,want,profile))direct=false;
+  if(want!==(opts.audio??first.DefaultAudioStreamIndex)||offered&&!direct){
+   // Ask again for exactly this soundtrack. Without direct play Jellyfin repackages the file, and only converts what it must.
+   if(!direct)profile.DirectPlayProfiles=[];
+   pb=await playbackInfo(want,direct);
+  }
+  opts={...opts,picked:want};
+ }
  if(opts.retrySignal?.aborted||opts.retryFrom&&opts.retryFrom!==V)return;
  const ms=pb.MediaSources?.[0];if(!ms){if(!opts.retryFrom)toast('Cannot play this');return}
  let url,method,hls=false;
  if(opts.compat&&!ms.TranscodingUrl){if(!opts.retryFrom)toast('Jellyfin could not provide a compatible stream.');return}
  if(burn&&!ms.TranscodingUrl){toast('This server cannot burn in subtitles. Check Jellyfin transcoding permissions.');return}
- if(!opts.compat&&!burn&&(ms.SupportsDirectPlay||ms.SupportsDirectStream&&!ms.TranscodingUrl)){method=ms.SupportsDirectPlay?'DirectPlay':'DirectStream';url=`${base}/Videos/${id}/stream?${qs({Static:true,MediaSourceId:ms.Id,DeviceId:devId,api_key:auth.token,Tag:ms.ETag,PlaySessionId:pb.PlaySessionId})}`}
+ if(!opts.compat&&!burn&&(direct||!ms.TranscodingUrl)&&(ms.SupportsDirectPlay||ms.SupportsDirectStream&&!ms.TranscodingUrl)){method=ms.SupportsDirectPlay?'DirectPlay':'DirectStream';url=`${base}/Videos/${id}/stream?${qs({Static:true,MediaSourceId:ms.Id,DeviceId:devId,api_key:auth.token,Tag:ms.ETag,PlaySessionId:pb.PlaySessionId})}`}
  else{method='Transcode';url=base+ms.TranscodingUrl;hls=/m3u8/.test(ms.TranscodingUrl)}
  if(burn){
   const target=new URL(url,location.href);
@@ -5397,11 +5435,12 @@ async function playVideo(id,startTicks,opts={}){
  }
  const streams=ms.MediaStreams||[];
  const subs=streams.filter(s=>s.Type==='Subtitle');const auds=streams.filter(s=>s.Type==='Audio');
- const curAudio=opts.audio??ms.DefaultAudioStreamIndex;
+ const curAudio=opts.audio??opts.picked??ms.DefaultAudioStreamIndex;
+ delete opts.picked;
  let curSub=opts.sub;
  if(curSub===undefined){const pref=S.get('sub','auto');const a=auds.find(x=>x.Index===curAudio);
   if(pref==='always')curSub=(subs.find(s=>/en/i.test(s.Language||'')&&!s.IsForced)||subs[0])?.Index;
-  else if(pref==='auto')curSub=(subs.find(s=>s.IsForced)||(a&&a.Language&&!/^en/i.test(a.Language)?subs.find(s=>/^en/i.test(s.Language||'')):null))?.Index;
+  else if(pref==='auto')curSub=(subs.find(s=>s.IsForced&&(!a?.Language||!s.Language||s.Language===a.Language))||(a&&a.Language&&!/^en/i.test(a.Language)?subs.find(s=>/^en/i.test(s.Language||'')):null))?.Index;
   if(curSub===undefined)curSub=-1}
  if(opts.retryFrom && opts.retryFrom!==V)return;
  if(V?.method==='Transcode'&&V.pb.PlaySessionId&&V.pb.PlaySessionId!==pb.PlaySessionId){
@@ -5416,14 +5455,22 @@ async function playVideo(id,startTicks,opts={}){
   try{await loadHls()}catch{hlsLoad=null}
   if(!vid.isConnected)return;
   if(window.Hls?.isSupported()){
-   hlsObj=new Hls({startPosition:-1});
+   const h=hlsObj=new Hls({autoStartLoad:false});
+   h.on(Hls.Events.FRAG_LOADING,(_,data)=>{h.arriving=data.frag});
+   h.on(Hls.Events.MANIFEST_PARSED,()=>{
+    if(h!==hlsObj)return;
+    // For HDR films Jellyfin lists the original picture and a converted copy. Converting 4K is slower than watching it, so take the original.
+    const original=h.levels.findIndex(l=>/^(hvc1|hev1|dvh1|dvhe)/.test(l.videoCodec||''));
+    if(original>=0&&h.levels.length>1)h.startLevel=h.loadLevel=original;
+    h.startLoad(startTicks>0?startTicks/1e7:-1);   // from where you left off, or the server prepares the beginning first for nothing
+   });
    hlsObj.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal&&vid.isConnected)vid.restartStream()});
    hlsObj.loadSource(url);hlsObj.attachMedia(vid);
   }else vid.src=url
  }
  else vid.src=url;
  addSubTrack(vid);
- vid.addEventListener('loadedmetadata',()=>{if(!vid.isConnected)return;if((method!=='Transcode'||hls&&vid.duration>V.startSec)&&V.startSec)vid.currentTime=V.startSec;vid.play().catch(err=>{if(err.name==='NotAllowedError'&&vid.isConnected)vid.showRecovery(true)})},{once:true});
+ vid.addEventListener('loadedmetadata',()=>{if(!vid.isConnected)return;if((method!=='Transcode'||hls&&vid.duration>V.startSec)&&V.startSec&&Math.abs(vid.currentTime-V.startSec)>1)vid.currentTime=V.startSec;vid.play().catch(err=>{if(err.name==='NotAllowedError'&&vid.isConnected)vid.showRecovery(true)})},{once:true});
  if(!opts.tv)api('/Sessions/Playing',{method:'POST',body:{ItemId:id,MediaSourceId:ms.Id,PlaySessionId:pb.PlaySessionId,PositionTicks:startTicks,PlayMethod:method,CanSeek:true,AudioStreamIndex:curAudio,SubtitleStreamIndex:curSub}}).catch(()=>{});
  // up next
  if(it.Type==='Episode')api(`/Shows/${it.SeriesId}/Episodes?${qs({userId:U(),StartItemId:it.Id,Limit:2,Fields:'Overview'})}`).then(r=>{if(V&&V.id===id)V.next=(r.Items||[]).find(x=>x.Id!==id)||null}).catch(()=>{});
@@ -5518,14 +5565,27 @@ function openVideoUI(){
   guard?.reset();
   $('#vspin',el).classList.remove('hidden');
   auto?.waiting();
-  timer=setTimeout(()=>vid.restartStream(),session.converted?45000:session.external?15000:session.opts.compat?20000:10000);
+  // A big film that is still arriving is not stuck: restarting it would throw away what came and drop the quality.
+  let seen='',extra=5;
+  const late=()=>{
+   const part=session.external?null:hlsObj?.arriving,now=part?.stats?.loaded?part.sn+':'+part.stats.loaded:'';
+   if(now&&now!==seen&&extra-->0){seen=now;timer=setTimeout(late,4000);return}
+   vid.restartStream();
+  };
+  timer=setTimeout(late,session.converted?45000:session.external?15000:session.opts.compat?20000:10000);
  }
  waitForStream();
  vid.addEventListener('waiting',()=>{if(!vid.paused)waitForStream()});
  vid.addEventListener('playing',()=>{guard?.reset();auto?.playing();clearWait()});
  vid.addEventListener('pause',()=>{if(!session.failed&&!vid.error&&(auto||vid.readyState>=2)){guard?.reset();auto?.cancel();clearWait()}});
  vid.addEventListener('play',()=>{if(V!==session)return;$('#v-pp').innerHTML=ic('pause');ui()});vid.addEventListener('pause',()=>{if(V!==session)return;$('#v-pp').innerHTML=ic('play');el.classList.remove('idle');vReport()});
- vid.addEventListener('error',()=>{if(V!==session)return;if(session.external)return session.fail();vid.restartStream()});
+ vid.addEventListener('error',()=>{if(V!==session)return;if(session.external)return session.fail();
+  if(session.method!=='Transcode'&&!session.opts.remux){   // the file itself won't play here: repackage it before converting it
+   $('#vspin',el).classList.remove('hidden');
+   playVideo(session.id,Math.round((vid.currentTime||session.startSec)*1e7),{...session.opts,remux:true,audio:session.curAudio,sub:session.curSub,retryFrom:session}).catch(()=>vid.restartStream());
+   return;
+  }
+  vid.restartStream()});
  vid.addEventListener('timeupdate',()=>{
   if(V!==session)return;
   const t=vTime(vid);const sk=$('#v-seek');if(sk&&!sk.dragging)sk.value=t;
