@@ -596,67 +596,74 @@ h2 a:hover{color:var(--acc)}
 .funcard .im{display:grid;place-items:center;color:#fff;background-image:linear-gradient(135deg,var(--a),var(--b))}.funcard .im svg{width:54px;height:54px}.funcard .s{white-space:normal}
 .f0{--a:#e0364f;--b:#ff8a3c}.f1{--a:#5b2be0;--b:#e23bc0}.f2{--a:#d6407f;--b:#ff9b6a}.f3{--a:#0a6f8f;--b:#22b98a}.f4{--a:#1d4ed8;--b:#7c5cff}.f5{--a:#b3123f;--b:#ff5c8a}.f6{--a:#a15c00;--b:#e2a400}
 .nook{display:flex;gap:14px;flex-wrap:wrap;margin:34px 0 10px}
-/* Optional Liquid Glass surfaces */
-html[data-liquid-glass=true] #top{background:linear-gradient(145deg,rgb(255 255 255/.12),rgb(var(--bgc)/.34) 42%,rgb(var(--bgc)/.18));border-bottom:1px solid rgb(255 255 255/.16);-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5)}
-html[data-liquid-glass=true] #top.solid{background:linear-gradient(145deg,rgb(255 255 255/.14),rgb(var(--bgc)/.58) 45%,rgb(var(--bgc)/.34))}
-html[data-liquid-glass=true] #top .nav.on{background:rgb(255 255 255/.12);box-shadow:inset 0 1px 0 rgb(255 255 255/.2)}
-html[data-liquid-glass=true] #tabs,
-html[data-liquid-glass=true] #mini,
-html[data-liquid-glass=true] #dlProgress,
-html[data-liquid-glass=true] #mixDemo,
-html[data-liquid-glass=true] #outputs,
-html[data-liquid-glass=true] .queueMenu,
-html[data-liquid-glass=true] .back,
-html[data-liquid-glass=true] .chip,
-html[data-liquid-glass=true] .btn:not(.pri):not(.acc),
-html[data-liquid-glass=true] .settings input,
-html[data-liquid-glass=true] .settings select,
-html[data-liquid-glass=true] .best,
-html[data-liquid-glass=true] .queueTop,
-html[data-liquid-glass=true] #peek,
-html[data-liquid-glass=true] .art-pick button{
- background:linear-gradient(145deg,rgb(255 255 255/.18),rgb(var(--bgc)/.48) 42%,rgb(var(--bgc)/.28));
- border:1px solid rgb(255 255 255/.22);
- box-shadow:inset 0 1px 0 rgb(255 255 255/.28),0 12px 30px rgb(0 0 0/.16);
- -webkit-backdrop-filter:blur(22px) saturate(1.55);
- backdrop-filter:blur(22px) saturate(1.55)
+/* ===== Liquid Glass (optional, Settings; kept per device) =====
+   Only things that float over the page blur what's behind them: top bar, tab bar, mini player, menus. Everything that sits
+   on the page (buttons, chips, fields) or inside a glass panel is painted to match, because a blur per button makes phones stutter.
+   --lens is set by glassLens() in Chromium on computers, where the rim really bends the picture; Safari and phones get the frosted version. */
+html[data-liquid-glass=true]{--gt:rgb(var(--bgc)/.58);
+ --rim:inset 1.5px 1.5px 1px -1px rgb(255 255 255/.55),inset -1.5px -1.5px 1px -1px rgb(255 255 255/.32),inset 0 0 0 1px rgb(255 255 255/.09),inset 0 10px 18px -12px rgb(255 255 255/.28),inset 0 -10px 16px -14px rgb(255 255 255/.2);
+ --rims:inset 1px 1px .5px -.5px rgb(255 255 255/.42),inset -1px -1px .5px -.5px rgb(255 255 255/.2),inset 0 0 0 1px rgb(255 255 255/.06);
+ --drop:0 10px 30px rgb(0 0 0/.38),0 2px 6px rgb(0 0 0/.22);--fill:linear-gradient(rgb(255 255 255/.17),rgb(255 255 255/.09));--fillh:linear-gradient(rgb(255 255 255/.27),rgb(255 255 255/.17));
+ --frost:blur(18px) saturate(1.7) brightness(.82)}
+html[data-liquid-glass=true][data-look=kuromi]{--gt:rgb(22 13 34/.58)}
+html[data-liquid-glass=true][data-look=baby]{--gt:rgb(255 247 251/.72);
+ --rim:inset 1.5px 1.5px 1px -1px #fff,inset -1.5px -1.5px 1px -1px #fff,inset 0 0 0 1px rgb(255 255 255/.55),inset 0 -10px 16px -12px rgb(247 169 201/.55);
+ --rims:inset 1px 1px .5px -.5px #fff,inset -1px -1px .5px -.5px #fff,inset 0 0 0 1px rgb(247 169 201/.4);
+ --drop:0 10px 28px rgb(200 90 140/.26),0 1px 4px rgb(200 90 140/.2);--fill:linear-gradient(rgb(255 255 255/.92),rgb(255 240 247/.72));--fillh:linear-gradient(#fff,rgb(255 246 250/.92));
+ --frost:blur(18px) saturate(1.5) brightness(1.08)}
+/* the players and their menus are dark in every look, so their glass is too */
+html[data-liquid-glass=true][data-look=baby] :is(#np,#vp,#outputs,.queueMenu,#mixDemo){--gt:rgb(48 26 38/.66);
+ --rim:inset 1.5px 1.5px 1px -1px rgb(255 255 255/.55),inset -1.5px -1.5px 1px -1px rgb(255 255 255/.32),inset 0 0 0 1px rgb(255 255 255/.09),inset 0 10px 18px -12px rgb(255 255 255/.28);
+ --rims:inset 1px 1px .5px -.5px rgb(255 255 255/.42),inset -1px -1px .5px -.5px rgb(255 255 255/.2),inset 0 0 0 1px rgb(255 255 255/.06);
+ --fill:linear-gradient(rgb(255 255 255/.17),rgb(255 255 255/.09));--fillh:linear-gradient(rgb(255 255 255/.27),rgb(255 255 255/.17));--frost:blur(18px) saturate(1.6) brightness(.75)}
+/* floating glass */
+html[data-liquid-glass=true] :is(#top.solid,#mini,#tabs,.back,#dlProgress,#peek,#outputs,.queueMenu,#mixDemo,#tg-banner,#vp .menu,#vp .upnext){background:var(--gt);border:0;box-shadow:var(--rim),var(--drop);-webkit-backdrop-filter:var(--frost);backdrop-filter:var(--lens,var(--frost))}
+html[data-liquid-glass=true] :is(#outputs,.queueMenu,#mixDemo){border-radius:28px}
+html[data-liquid-glass=true] :is(#outputs,.queueMenu)::backdrop{background:rgb(0 0 0/.42)}
+html[data-liquid-glass=true] :is(#vp .menu,#vp .upnext,#tg-banner){border-radius:22px}
+html[data-liquid-glass=true] .queueMenu button{border-radius:14px;border-top-color:transparent}
+html[data-liquid-glass=true] .queueMenu button:hover{background:var(--fill)}
+html[data-liquid-glass=true] #mini{border-radius:26px;padding:9px 16px 9px 11px}
+html[data-liquid-glass=true] #mini .art{border-radius:16px}
+html[data-liquid-glass=true] #mini .pb{left:26px;right:26px;bottom:2px;height:2px}
+html[data-liquid-glass=true] :is(#mini,#tabs) :is(.ta,.nav:not(.on)){color:var(--soft)}
+html[data-liquid-glass=true] :is(#top.solid,#tabs) .nav.on{--fill:linear-gradient(rgb(255 255 255/.12),rgb(255 255 255/.05));color:color-mix(in srgb,var(--acc) 45%,#fff)}
+html[data-liquid-glass=true][data-look=baby] :is(#top.solid,#tabs) .nav.on{--fill:linear-gradient(#fff,rgb(255 246 250/.86));color:color-mix(in srgb,var(--acc) 72%,var(--ink))}
+html[data-liquid-glass=true] #peek{--gt:rgb(var(--bgc)/.76);border-radius:24px}
+/* the preview's picture melts into the glass instead of ending in a hard line */
+html[data-liquid-glass=true] #peek .pim{background-size:0 0;background-color:transparent}
+html[data-liquid-glass=true] #peek .pim::after{inset:0;background:inherit;background-size:cover;-webkit-mask:linear-gradient(#000 55%,transparent);mask:linear-gradient(#000 55%,transparent)}
+html[data-liquid-glass=true] #peek .pl{filter:drop-shadow(0 1px 6px rgb(var(--bgc)))}
+/* the lace trims are cut from the solid bars; glass has its own edge */
+html[data-liquid-glass=true] #top::after,html[data-liquid-glass=true] #tabs::before{display:none}
+/* painted glass */
+html[data-liquid-glass=true] :is(.btn:not(.pri):not(.acc):not(.choose),.chip:not(.on):not(#dlProgress),#np .go button,#np-lyrics:not([aria-pressed=true])){background:var(--fill);border:0;box-shadow:var(--rims)}
+html[data-liquid-glass=true] :is(.btn:not(.pri):not(.acc):not(.choose),.chip:not(.on):not(#dlProgress),#np .go button,#np-lyrics:not([aria-pressed=true])):hover{background:var(--fillh)}
+html[data-liquid-glass=true] :is(.settings input,.settings select){background-color:var(--field);border-color:transparent;box-shadow:var(--rims),inset 0 2px 8px rgb(0 0 0/.1)}
+html[data-liquid-glass=true] :is(.best,.art-pick button){background:var(--fill);box-shadow:var(--rims)}
+html[data-liquid-glass=true] .best:hover{background:var(--fillh)}
+html[data-liquid-glass=true] :is(.btn.pri,.btn.acc,.btn.choose,.chip.on,#mini .pp,#np .ctl .pp,.best .go){box-shadow:inset 0 1px .5px rgb(255 255 255/.6),inset 0 -6px 10px -6px rgb(0 0 0/.2),0 4px 14px rgb(0 0 0/.2)}
+@media (min-width:821px){
+ /* clear over the billboard, then a floating bar once you scroll */
+ html[data-liquid-glass=true] #top{inset:10px 16px auto;height:56px;padding:0 14px 0 24px;border-radius:28px;background:none}
+ html[data-liquid-glass=true] #top .nav.on{background:var(--fill);box-shadow:var(--rims)}
+ html[data-liquid-glass=true] #top:not(.solid) .lnk:not(.on){text-shadow:0 1px 8px rgb(var(--bgc))}
 }
-html[data-liquid-glass=true] #tabs{border-top-color:rgb(255 255 255/.2)}
-html[data-liquid-glass=true] #mini{border-radius:22px}
-html[data-liquid-glass=true] #mini .ctl .pp,
-html[data-liquid-glass=true] .btn.pri,
-html[data-liquid-glass=true] .btn.acc{box-shadow:inset 0 1px 0 rgb(255 255 255/.32),0 5px 16px rgb(0 0 0/.18)}
-html[data-liquid-glass=true] .btn:not(.pri):not(.acc):hover,
-html[data-liquid-glass=true] .chip:hover{background:linear-gradient(145deg,rgb(255 255 255/.26),rgb(var(--bgc)/.55) 45%,rgb(var(--bgc)/.34))}
-html[data-liquid-glass=true] :is(#outputs,.queueMenu,#mixDemo){border-radius:26px}
 @media (max-width:820px){
- html[data-liquid-glass=true] #top{border-bottom:0;border-radius:0 0 24px 24px}
- html[data-liquid-glass=true] #tabs{border:1px solid rgb(255 255 255/.22);border-bottom:0;border-radius:24px 24px 0 0}
- html[data-liquid-glass=true] #mini{border-radius:20px}
+ html[data-liquid-glass=true] #top{gap:8px}
+ html[data-liquid-glass=true] #top .nav:not(.lnk){padding:0;width:42px;height:42px;justify-content:center;border-radius:50%;color:var(--ink);background:var(--fill),rgb(var(--bgc)/.5);box-shadow:var(--rims)}
+ html[data-liquid-glass=true] #tabs{left:12px;right:12px;bottom:max(10px,calc(var(--safe-b) - 10px));padding:5px;border-radius:32px}
+ html[data-liquid-glass=true] #tabs .nav{border-radius:27px;padding:7px 0 6px}
+ html[data-liquid-glass=true] #tabs .nav.on{background:var(--fill);box-shadow:var(--rims)}
+ html[data-liquid-glass=true] #mini{left:12px;right:12px;bottom:calc(max(10px,var(--safe-b) - 10px) + 70px);padding:7px 10px 7px 8px}
 }
-@media (prefers-reduced-transparency:reduce){
- html[data-liquid-glass=true] #top,
- html[data-liquid-glass=true] #tabs,
- html[data-liquid-glass=true] #mini,
- html[data-liquid-glass=true] #dlProgress,
- html[data-liquid-glass=true] #mixDemo,
- html[data-liquid-glass=true] #outputs,
- html[data-liquid-glass=true] .queueMenu,
- html[data-liquid-glass=true] .back,
- html[data-liquid-glass=true] .chip,
- html[data-liquid-glass=true] .btn:not(.pri):not(.acc),
- html[data-liquid-glass=true] .settings input,
- html[data-liquid-glass=true] .settings select,
- html[data-liquid-glass=true] .best,
- html[data-liquid-glass=true] .queueTop,
- html[data-liquid-glass=true] #peek,
- html[data-liquid-glass=true] .art-pick button{background:var(--panel2);-webkit-backdrop-filter:none;backdrop-filter:none}
+/* no blur here, or less see-through asked for: the same shapes, solid */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){html[data-liquid-glass=true]{--gt:var(--pop)!important}}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more){
+ html[data-liquid-glass=true] :is(#top.solid,#mini,#tabs,.back,#dlProgress,#peek,#outputs,.queueMenu,#mixDemo,#tg-banner,#vp .menu,#vp .upnext){background:var(--pop);-webkit-backdrop-filter:none;backdrop-filter:none}
 }
-@media (prefers-reduced-motion:reduce){
- html[data-liquid-glass=true] #mini,
- html[data-liquid-glass=true] #tabs,
- html[data-liquid-glass=true] .btn{transition:none!important}
-}
+/* on phones the top row scrolls away with the page, so only its round buttons are glass */
+@media (max-width:820px){html[data-liquid-glass=true] #top.solid{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}}
 </style>
 </head>
 <body>
@@ -787,13 +794,42 @@ const MARKS={
 const BARS={'':'#0b0b10',kuromi:'#0c0812',baby:'#fff3f8'};
 let look={theme:'',home:'',pals:[]};
 const wordmark=()=>`<span class="pic">${MARKS[look.theme]}</span>Marquee`;
+// Liquid Glass, the part only Chromium can do: bend the page behind a panel around its rim, like thick glass.
+// A map the exact size of the panel says how far to push each pixel; the middle stays frosted so text is easy to read.
+// Safari can't use an SVG filter here and phones should save the work, so both keep the plain frost from the CSS.
+const LENS=/Chrome\/\d/.test(navigator.userAgent)&&matchMedia('(hover:hover) and (pointer:fine)').matches,lensSize=new WeakMap();
+const lensWatch=LENS&&new ResizeObserver(l=>l.forEach(e=>drawLens(e.target)));
+function glassLens(el){if(lensWatch&&el&&look.glass&&!lensSize.has(el)){lensSize.set(el,'');drawLens(el);lensWatch.observe(el)}}
+function drawLens(el){
+ const w=el.offsetWidth,h=el.offsetHeight;if(!w||!h||!look.glass)return;
+ const r=Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius)||0,w/2,h/2),key=[w,h,r].map(Math.round).join('-'),id='lens-'+key;
+ if(lensSize.get(el)===key)return;lensSize.set(el,key);
+ let box=$('#lenses');if(!box){document.body.insertAdjacentHTML('beforeend','<svg id="lenses" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>');box=$('#lenses')}
+ if(!document.getElementById(id)){
+  const band=Math.min(16,h/3),maps=[0,1].map(()=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}),x=maps.map(c=>c.getContext('2d')),d=x.map(c=>c.createImageData(w,h));
+  for(let i=0,py=0;py<h;py++)for(let px=0;px<w;px++,i+=4){
+   const cx=px+.5-w/2,cy=py+.5-h/2,qx=Math.abs(cx)-(w/2-r),qy=Math.abs(cy)-(h/2-r);
+   let nx=0,ny=0,far;
+   if(qx>0&&qy>0){const l=Math.hypot(qx,qy);far=r-l;nx=qx/l;ny=qy/l}else if(qx>qy){far=r-qx;nx=1}else{far=r-qy;ny=1}
+   const t=Math.min(1,Math.max(0,1-far/band)),k=t*t*127;
+   d[0].data[i]=128-Math.sign(cx)*nx*k;d[0].data[i+1]=128-Math.sign(cy)*ny*k;d[0].data[i+2]=128;d[0].data[i+3]=255;
+   d[1].data[i+3]=255*Math.min(1,t*1.7);
+  }
+  x.forEach((c,i)=>c.putImageData(d[i],0,0));
+  const pic=(c,n)=>`<feImage href="${c.toDataURL()}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="${n}"/>`;
+  box.insertAdjacentHTML('beforeend',`<filter id="${id}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="0" y="0" width="${w}" height="${h}" color-interpolation-filters="sRGB">${pic(maps[0],'map')}${pic(maps[1],'rim')}<feGaussianBlur in="SourceGraphic" stdDeviation="14" edgeMode="duplicate" result="frost"/><feGaussianBlur in="SourceGraphic" stdDeviation="2.5" edgeMode="duplicate" result="clear"/><feDisplacementMap in="clear" in2="map" scale="${Math.round(band*3.2)}" xChannelSelector="R" yChannelSelector="G" result="bent"/><feComposite in="bent" in2="rim" operator="in" result="edge"/><feMerge><feMergeNode in="frost"/><feMergeNode in="edge"/></feMerge></filter>`);
+  while(box.children.length>16)box.firstChild.remove();
+ }
+ el.style.setProperty('--lens',`url(#${id}) saturate(1.6) brightness(${look.theme==='baby'?1.08:.82})`);
+}
 function setLook(l){
- look={theme:MARKS[l?.theme]?l.theme:'',home:l?.home==='kids'?'kids':'',pals:l?.pals||[]};if(!look.pals.length)clearPals();
+ look={theme:MARKS[l?.theme]?l.theme:'',home:l?.home==='kids'?'kids':'',pals:l?.pals||[],glass:S.get('liquidGlass',false)};if(!look.pals.length)clearPals();
  const d=document.documentElement;if(look.theme)d.dataset.look=look.theme;else delete d.dataset.look;
- if(S.get('liquidGlass',false))d.dataset.liquidGlass='true';else delete d.dataset.liquidGlass;
+ if(look.glass)d.dataset.liquidGlass='true';else delete d.dataset.liquidGlass;
  $('meta[name=theme-color]').content=BARS[look.theme];
  if(look.theme!=='kuromi')clearArt();
  const p=$('#top .wordmark');if(p)p.innerHTML=wordmark();
+ glassLens($('#top'));glassLens($('#mini'));
 }
 // Uses the last known look straight away and checks for a change behind it; a first sign-in waits briefly for the answer
 async function loadLook(){
@@ -811,7 +847,7 @@ function shell(){
  const nav=[['home','Home','home'],['movies','Movies','movie'],['shows','Shows','tv'],['music','Music','music'],['search','Search','search']];
  app.innerHTML=`<header id="top"><a class="wordmark" href="#/home">${wordmark()}</a>${nav.slice(0,4).map(([h,t])=>`<a class="nav lnk" href="#/${h}" data-n="${h}">${t}</a>`).join('')}<a class="nav lnk" href="#/wrapped" data-n="wrapped">Wrapped</a><span class="sp"></span><a class="nav" href="#/fun" data-n="fun" title="Playground" aria-label="Playground">${ic('fun')}</a><button class="nav" id="surprise" title="Surprise me" aria-label="Surprise me">${ic('shuffle')}</button><a class="nav lnk" href="#/search" data-n="search" aria-label="Search">${ic('search')}</a><a class="nav" href="#/settings" data-n="settings" aria-label="Settings">${ic('gear')}</a></header>
  <button id="dlProgress" class="chip" data-download-status hidden></button><main id="main"></main><nav id="tabs">${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}</nav><div id="miniwrap"></div>`;
- $('#surprise').onclick=surprise;loadFun().catch(()=>{});barState();loadArt();loadPals();
+ $('#surprise').onclick=surprise;loadFun().catch(()=>{});barState();glassLens($('#top'));loadArt();loadPals();
 }
 // The Playground (fun.js): Marquee TV, visuals, sing-along, sound lab, games and film glow. Kept in its own file, loaded after sign-in.
 let funJob=null;
@@ -956,7 +992,7 @@ async function openPeek(c){
  const h=d.offsetHeight;
  d.style.left=Math.max(12,Math.min(innerWidth-w-12,r.left+r.width/2-w/2))+scrollX+'px';
  d.style.top=Math.max(72,Math.min(innerHeight-h-12,r.top+r.height/2-h/2))+scrollY+'px';
- d.style.visibility='';
+ glassLens(d);d.style.visibility='';
  d.onmouseleave=closePeek;
  d.onclick=e=>{
   const f=e.target.closest('[data-pfav]');
@@ -4273,7 +4309,7 @@ function renderMini(){
  const w=$('#miniwrap');if(!w)return;const t=Q.list[Q.i];
  if(!t){rcMini(w);return}
  w.innerHTML=`<div id="mini"><div class="art" style="background-image:url('${img(t,'Primary',150)}')"></div><div class="info"><div class="tt">${ratingBadge(t)}${esc(t.Name)}</div><div class="ta">${esc((t.Artists||[]).join(', ')||t.AlbumArtist||'')}</div></div><div class="ctl"><button id="m-cast" aria-label="Your devices" hidden>${ic('cast')}</button>${routeButton('m-air')}<button class="hidem" id="m-prev">${ic('prev')}</button><button class="pp" id="m-pp">${ic(audioPaused()?'play':'pause')}</button><button id="m-next">${ic('next')}</button></div><div class="pb"><i></i></div></div>`;
- refreshAudioOutput();rcRefresh();$('#m-cast').onclick=rcPick;
+ glassLens($('#mini'));refreshAudioOutput();rcRefresh();$('#m-cast').onclick=rcPick;
  $('#m-pp').onclick=toggleAudio;$('#m-next').onclick=()=>next();$('#m-prev').onclick=prev;
  $('#mini .info').onclick=$('#mini .art').onclick=()=>openNP();
 }

@@ -157,3 +157,10 @@ Rooms where every player follows one timeline (`server/together.py`, "watch toge
 - `visuals*.min.js` are Butterchurn and its presets (MIT), unmodified, fetched only when Visuals opens.
 - Movie match rooms are in memory in `server/moviematch.py`. Test: `python -m unittest tests.test_moviematch`.
 - In the kids' home (`look.home`), TV channels, match and crates only use little ones' titles.
+
+## Liquid Glass (optional, Settings, per device)
+- The styles are one block at the end of the CSS in `index.html`, all under `html[data-liquid-glass=true]`; with it off nothing may change.
+- Only floating things (top bar, tab bar, mini player, back button, menus, dialogs) get `backdrop-filter`. Buttons, chips and fields use the painted
+  `--fill` + `--rims`. Don't add a blur to anything that repeats on a page: dozens of them make phones stutter.
+- `glassLens(el)` bends the page around a panel's rim with an SVG filter. Only Chromium with a mouse gets it; Safari and phones keep `--frost`.
+- Text must stay readable over white and busy posters in all three looks, so check `--gt` (tint) and `--frost` against those before making the glass clearer.
