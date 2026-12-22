@@ -4276,7 +4276,9 @@ function playAudio(){
  });
 }
 function audioPaused(){return audio.paused&&!(djJob?.live&&djJob.started&&!djJob.done)}
+let pausedOn=null; // page where the song was last paused by hand
 function toggleAudio(){
+ pausedOn=audioPaused()?null:location.hash;
  if(djJob?.live&&djJob.started&&!djJob.done){djAbort();if(!audio.paused)audio.pause();renderMini();renderNP();return}
  if(!audio.paused){audio.pause();return}
  if(!audio.getAttribute('src')&&Q.list[Q.i]){startTrack();return}
@@ -4973,6 +4975,7 @@ async function playVideo(id,startTicks,opts={}){
   return tgAct({do:'item',item:tgItem(it),from:TG.room.item.id,pos:(startTicks===undefined?it.UserData?.PlaybackPositionTicks||0:startTicks)/1e7});
  }
  if(!audio.paused){audio.pause()}
+ pausedOn=null;
  const it=opts.retryFrom?.it||await api(`/Items/${id}?${qs({userId:U()})}`);
  if(it.Type==='Series'||it.Type==='Season')return playSeries(it.SeriesId||it.Id);
  if(startTicks===undefined)startTicks=it.UserData?.PlaybackPositionTicks||0;
@@ -5150,7 +5153,7 @@ function openVideoUI(){
  $('#v-pip')?.addEventListener('click',()=>document.pictureInPictureElement?document.exitPictureInPicture():vid.requestPictureInPicture());
  watchOutput(vid);
  $('#v-cc').onclick=()=>menu();
- document.onkeydown=e=>{if(!vpOpen||$('#outputs').open)return;if(e.key===' '){e.preventDefault();vToggle(vid)}else if(e.key==='ArrowLeft')seekTo(vTime(vid)-10);else if(e.key==='ArrowRight')seekTo(vTime(vid)+10);else if(e.key==='f')$('#v-fs').click();else if(e.key==='Escape'&&!document.fullscreenElement)history.back()};
+ document.onkeydown=e=>{if(!vpOpen||$('#outputs').open)return;if(e.key==='ArrowLeft')seekTo(vTime(vid)-10);else if(e.key==='ArrowRight')seekTo(vTime(vid)+10);else if(e.key==='f')$('#v-fs').click();else if(e.key==='Escape'&&!document.fullscreenElement)history.back()};
  function seekTo(s){vSeekTo(vid,Math.max(0,Math.min(dur||1e9,s)))}
  function menu(){
   const ex=$('#vp .menu');if(ex){ex.remove();return}
@@ -5366,6 +5369,31 @@ async function route(){
  }catch(e){console.error(e);if(auth?.token)main().innerHTML=`<div class="page"><div class="empty">${navigator.onLine?"This page didn't load. Give it another go in a moment.":"You're offline. Connect to the internet and try again."}<br><br><button class="btn" onclick="route()">Try again</button></div></div>`}
  renderMini();
 }
+/* Space plays or pauses whatever is there: the open video, the song, then the title on the page */
+let tabbed=false,spaceAt=0; // tabbed: moving around with Tab, so Space must still press the focused button
+window.addEventListener('keydown',e=>{if(e.key==='Tab')tabbed=true},true);
+window.addEventListener('pointerdown',()=>tabbed=false,true);
+function spaceAction(){
+ if(vpOpen){const vid=$('#vp video');return()=>{if(vid)vToggle(vid)?.catch?.(()=>{})}}
+ const click=b=>b&&(()=>{if(Date.now()-spaceAt>1500){spaceAt=Date.now();b.click()}});
+ const seen=q=>[...$$(q)].find(b=>{const r=b.getBoundingClientRect();return r.height&&r.bottom>0&&r.top<innerHeight});
+ if(RC.view)return click($('#rc-pp'));
+ const song=Q.list[Q.i];
+ if(song&&(npOpen||!audioPaused()||pausedOn===location.hash))return toggleAudio;
+ return click($('#peek [data-play]')||$('.dhero [data-play]')||!audio.getAttribute('src')&&$('.dhero #pa'))
+  ||(song?toggleAudio:click(seen('#hero [data-play],.btn[data-tune],.won [data-play],#best')));
+}
+window.addEventListener('keydown',e=>{
+ if(e.key!==' '||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+ const t=e.target;
+ if(t.closest?.('textarea,select,[contenteditable],input:not([type=range])')||tabbed&&t.closest?.('button,summary'))return;
+ // Dialogs, the visuals screen and a running quiz look after their own keys
+ if($('dialog[open],#sheet,.quiz')||typeof stage!=='undefined'&&stage)return;
+ const act=spaceAction();if(!act)return;
+ e.preventDefault();
+ if(t.closest?.('button'))t.blur(); // or the browser would press it as well
+ if(!e.repeat)act();
+});
 window.addEventListener('hashchange',()=>{if(!vpOpen&&!npOpen){route();if(!location.hash.startsWith('#/item/')||true)window.scrollTo(0,0)}});
 async function start(){
  if(!auth?.token)return loginPage();

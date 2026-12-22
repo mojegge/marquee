@@ -114,6 +114,11 @@ on squash merges too.
   AudioContext clock, then pulls B's player onto it and crossfades over in the
   last ~1.5 s. The old live mix (`djStart`/`djExtend`) is only the fallback.
 
+## Space bar
+- One handler (`spaceAction` in `index.html`): open video, then the song, then the title on the page. A film or show page beats a song
+  that was paused somewhere else. Text boxes, dialogs and a button reached with Tab keep their normal Space. New screens with one main
+  Play button: add it to the selector there, don't add another key handler.
+
 ## Look, home rows and search
 - Looks: plain Marquee is the default and the sign-in page. `GET /api/theme` returns `{theme, home}` for the signed-in user from
   `/app/data/looks.json` on the NAS (usernames stay out of the repo); `setLook()` puts `data-look` on `<html>`. Themes: `kuromi`
