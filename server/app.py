@@ -535,12 +535,12 @@ def run_add(job, token):
     with _add_slots:
         _run_add(job, token)
 
-def _run_add(job, token):
+def _run_add(job, token, bulk=False):
     try:
         job["state"] = "working"
         msg = None
         try:
-            msg = try_lidarr(job)
+            msg = None if bulk else try_lidarr(job)
         except Exception as e:
             log("lidarr failed", e)
         if msg:
@@ -549,11 +549,48 @@ def _run_add(job, token):
             job["message"] = msg + ", and saving the YouTube copy now"
         job["message"] = (job.get("message") or "Downloading from YouTube")
         out = yt_download(job)
-        refresh_jellyfin(token)
+        if bulk:
+            target = os.path.join(MUSIC_DIR, safe(job["artist"]), safe(job["album"]), safe(job["title"] or job["videoId"]) + ".opus")
+            if not os.path.isfile(target) or not os.path.getsize(target):
+                raise RuntimeError("Missing audio output")
+        else:
+            refresh_jellyfin(token)
         job.update(state="done", message=(msg + ". " if msg else "") + out)
     except Exception as e:
         traceback.print_exc()
         job.update(state="error", message=str(e)[:300])
+
+def batch_adder(tok, uid):
+    library = None
+
+    def add(t):
+        nonlocal library
+        import spotify
+        if library is None:
+            try:
+                library = spotify.library_index(JF, tok, uid)
+            except Exception:
+                library = {}
+        vid = t["videoId"]
+        artist = next(iter(t["artists"]), "Unknown Artist")
+        album = t.get("album") or "Singles"
+        folder = os.path.join(MUSIC_DIR, safe(artist), safe(album))
+        target = os.path.join(folder, safe(t["title"] or vid) + ".opus")
+        owned = bool(spotify.norm(t["title"])) and any(artist.casefold() in {a.casefold() for a in c["artists"]} and
+                    (not t["duration"] or not c["duration"] or abs(t["duration"] - c["duration"]) <= 4)
+                    for c in library.get(spotify.norm(t["title"]), []))
+        if owned or (os.path.isfile(target) and os.path.getsize(target) > 0):
+            return "skipped"
+        with _add_slots:
+            with _lock:
+                if jobs.get(vid, {}).get("state") in ("queued", "working", "done"):
+                    return "skipped"
+                j = jobs[vid] = dict(videoId=vid, title=t["title"], artist=artist, album=album,
+                                     state="queued", message="Queued", at=time.time())
+            _run_add(j, tok, bulk=True)
+            return "saved" if j["state"] == "done" else "failed"
+    return add
+
 
 # ---------- http ----------
 # Movie compatibility mode. Only the loopback reader sees upstream URLs.
@@ -1091,6 +1128,15 @@ class H(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/stream/([\w-]{11})", path)
             if m and method in ("GET", "HEAD"):
                 return self.stream(m.group(1), method, qs)
+            if path == "/nas-batch" and method in ("GET", "POST"):
+                import nas_batch
+                kind, ident = qs.get("kind", [""])[0], qs.get("id", [""])[0]
+                action = "status" if method == "GET" else qs.get("action", [""])[0]
+                if kind not in ("album", "artist") or not re.fullmatch(r"[\w-]{2,160}", ident) or action not in ("start", "stop", "status"):
+                    return self.send_json({"error": "Invalid NAS import"}, 400)
+                uid = user["Id"]
+                return self.send_json(*nas_batch.request((uid,kind,ident), action, catalog,
+                                      batch_adder(tok, uid), lambda: refresh_jellyfin(tok)))
             if path == "/add" and method == "POST":
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")

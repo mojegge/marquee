@@ -149,7 +149,7 @@ select.chip{appearance:none;-webkit-appearance:none;padding-right:14px}
 #mini .pb{position:absolute;left:16px;right:16px;bottom:0;height:3px;border-radius:3px;overflow:hidden;background:#fff1}
 #mini .pb i{display:block;height:100%;background:var(--acc)}
 @media (max-width:820px){#mini{left:8px;right:8px;bottom:calc(64px + var(--safe-b));border-radius:14px;padding:8px 10px}#mini .ctl .hidem{display:none}}
-#mini .ctl button[hidden]{display:none}#m-cast.on,#np-cast.on{color:var(--acc)}
+#nasProgress [hidden],#mini .ctl button[hidden]{display:none}#m-cast.on,#np-cast.on{color:var(--acc)}
 .rcUp{width:100%;display:flex;flex-direction:column;gap:4px}.rcUp>b{font-size:13px;color:#fffa;margin-bottom:4px}
 .rcUp button{display:flex;align-items:center;gap:10px;text-align:left;padding:6px;border-radius:8px;min-width:0}.rcUp button:hover{background:#ffffff14}
 .rcUp i{width:40px;height:40px;border-radius:6px;background:var(--panel2) center/cover;flex:none}.rcUp button>span{min-width:0;display:flex;flex-direction:column}
@@ -1412,6 +1412,47 @@ function catalogRow(label,cards){
  return `<h3>${label}</h3><div class="recordShelf">${cards.map(c=>`<a href="#/catalog/${c.kind}/${encodeURIComponent(c.id)}"><img loading="lazy" class="${c.kind}" src="${esc(c.thumb)}" alt=""><b>${esc(c.title)}</b><small>${esc([c.artist,c.year].filter(Boolean).join(' · '))}</small></a>`).join('')}</div>`;
 }
 function catalogRequest(kind,q){return mapi('/catalog?'+qs({kind,q}))}
+function bindNasBatch(kind,id){
+ const btn=$('#nasBatch'),box=$('#nasProgress'),bar=$('progress',box),note=$('span',box),stop=$('button',box);
+ const label=kind==='artist'?'Add all to NAS':'Add album to NAS';
+ let timer,version=0;
+ async function update(action='status'){
+  clearTimeout(timer);
+  const v=++version;
+  if(action!=='status')btn.disabled=stop.disabled=true;
+  try{
+   const s=await mapi('/nas-batch?'+qs({kind,id,action}),{method:action==='status'?'GET':'POST'});
+   if(!box.isConnected||v!==version)return;
+   const active=['checking','saving'].includes(s.phase);
+   btn.disabled=active;
+   btn.textContent=active?'Adding to NAS…':s.failed||s.partial||s.phase==='error'?'Retry import':label;
+   box.hidden=!s.phase;
+   if(!s.phase)return;
+   stop.hidden=!active;
+   stop.disabled=!!s.cancel;
+   stop.textContent=s.cancel?'Stopping…':'Stop';
+   const checking=s.phase==='checking';
+   const total=checking?s.releases:s.total,done=checking?s.checked:s.processed;
+   if(total){bar.max=total;bar.value=done}else bar.removeAttribute('value');
+   bar.hidden=!active&&!total;
+   const summary=s.saved+' saved · '+s.skipped+' skipped · '+s.failed+' failed';
+   const title=checking?'Checking releases'+(total?' '+done+'/'+total:'…'):
+    s.phase==='error'?'Couldn’t load tracks':(s.phase==='stopped'?'Stopped · ':'')+done+'/'+total+' tracks · '+summary;
+   note.textContent=title+' · '+clock(s.elapsed)+' elapsed'+(active&&!checking?(s.eta!=null?' · ~'+clock(s.eta)+' left':' · Estimating…'):'')+
+    (s.track?' · '+s.track:'')+(s.partial?' · Some releases unavailable':'');
+   if(active)timer=setTimeout(()=>update(),2500);
+  }catch(e){
+   if(!box.isConnected||v!==version)return;
+   btn.disabled=stop.disabled=false;
+   btn.textContent=label;
+   if(action!=='status')toast(e.message);
+   if(!box.hidden)timer=setTimeout(()=>update(),6000);
+  }
+ }
+ btn.onclick=()=>update('start');
+ stop.onclick=()=>update('stop');
+ update();
+}
 async function catalogPage(kind,id){
  setNav('search');
  const page=main(),hash=location.hash;
@@ -1422,9 +1463,14 @@ async function catalogPage(kind,id){
  page.innerHTML=`<div class="page records"><a href="#/search">‹ Play anything</a>
  <div class="recordHead"><img class="${kind}" src="${esc(data.thumb)}" alt=""><div><small>${kind==='artist'?'Artist':'Album'}</small><h1>${esc(data.title)}</h1>${esc(data.artist)}<div>${songs.length} songs</div></div></div>
  ${songs.length?'<div class="btns"><button class="btn acc" id="catPlay">Play</button><button class="btn" id="catShuffle">Shuffle</button><button class="btn" aria-label="Queue options" id="catQueue">•••</button></div>':''}
+ <div class="btns"><button class="btn" id="nasBatch">${kind==='artist'?'Add all to NAS':'Add album to NAS'}</button></div>
+ <div id="nasProgress" hidden style="margin-top:12px;overflow-wrap:anywhere">
+ <progress aria-label="NAS import" style="width:100%;accent-color:var(--pop)"></progress>
+ <span role="status"></span> <button class="btn">Stop</button></div>
  ${data.partial?'<p>Only part of this catalog is available right now.</p>':''}
  ${catalogRow('Albums',data.albums)}${catalogRow('Singles & EPs',data.singles)}
  <h2>Songs</h2><div class="tracks" id="catTracks">${songs.map((t,i)=>trackRow(t,i,true)).join('')||'No playable songs found.'}</div></div>`;
+ bindNasBatch(kind,id);
  if(!songs.length)return;
  bindTracks($('#catTracks'),songs);
  $('#catPlay').onclick=()=>playTracks(songs);
