@@ -3,7 +3,8 @@
 Jellyfin reads the whole film before it hands over the first line, which took 16 to 26 minutes for some titles. This reads
 one short stretch at a time through Jellyfin's own stream, with the viewer's sign-in, and passes each line on as it is found.
 
-  GET /api/subtitles?item=<id>&source=<media source id>&track=<n>&from=<seconds>
+  GET /api/subtitles?item=<id>&source=<media source id>&track=<n>&from=<seconds>[&big=1]
+      big is for films of a very high bitrate, which are read more gently.
       n counts the subtitle tracks inside the file, from 0. Answers with a text/event-stream:
       event "ready" (the film is open), data {"s":start,"e":end,"t":text} per line, event "end" {"to":seconds}
 """
@@ -11,24 +12,24 @@ import functools, json, os, re, select, subprocess, threading, time, urllib.pars
 
 WINDOW = 300      # seconds of film per request
 SLACK = 12        # read this much further: ffmpeg counts from the picture just before the asked moment
-READ_RATE = 3     # times normal speed, so the film itself is never starved
-MAX_TIME = 240    # seconds one request may take
+READ_RATE = 2     # times normal speed at most: the NAS disks are slow (4 to 10 MB/s) and the film needs them too
+MAX_TIME = 330    # seconds one request may take
 _slots = threading.BoundedSemaphore(4)
 _TIME = re.compile(r"(?:(\d+):)?(\d+):(\d+)[.,](\d+)\s*-->\s*(?:(\d+):)?(\d+):(\d+)[.,](\d+)")
 
 
 @functools.lru_cache(maxsize=1)
 def _burst():
-    """Read the first half minute at full speed, where this ffmpeg knows how (6.1 and later)."""
+    """Read the first moments at full speed, where this ffmpeg knows how (6.1 and later)."""
     out = subprocess.run(["ffmpeg", "-hide_banner", "-h", "full"], capture_output=True, text=True, errors="replace").stdout
-    return ["-readrate_initial_burst", "30"] if "readrate_initial_burst" in out else []
+    return ["-readrate_initial_burst", "15"] if "readrate_initial_burst" in out else []
 
 
-def command(url, track, start, report):
+def command(url, track, start, report, rate=None):
     # The picture is passed along (and thrown away) only so ffmpeg knows how far it is: subtitles alone can be silent for minutes.
     # -copyts keeps the film's own times; without it ffmpeg shifts every line when a seek lands a little early.
-    return ["ffmpeg", "-v", "error", "-nostdin", "-copyts", "-start_at_zero", "-readrate", str(READ_RATE), *_burst(), "-progress", f"pipe:{report}", "-ss", f"{start:.3f}",
-            "-probesize", "2000000", "-analyzeduration", "2000000", "-i", url,
+    return ["ffmpeg", "-v", "error", "-nostdin", "-copyts", "-start_at_zero", "-readrate", str(rate or READ_RATE), *_burst(), "-progress", f"pipe:{report}", "-ss", f"{start:.3f}",
+            "-probesize", "500000", "-analyzeduration", "500000", "-i", url,
             "-map", f"0:s:{track}", "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", "pipe:1",
             "-map", "0:V:0?", "-c:v", "copy", "-f", "null", "-"]
 
@@ -50,11 +51,11 @@ def event(data, name=None):
     return ((f"event: {name}\n" if name else "") + "data: " + json.dumps(data, ensure_ascii=False) + "\n\n").encode()
 
 
-def launch(url, track, start):
+def launch(url, track, start, rate=None):
     """ffmpeg, and the pipe where it says how far it is (its own -t doesn't stop subtitles)."""
     report, end = os.pipe()
     try:
-        return subprocess.Popen(command(url, track, start, end), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(end,)), report
+        return subprocess.Popen(command(url, track, start, end, rate), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(end,)), report
     except BaseException:
         os.close(report)
         raise
@@ -116,7 +117,7 @@ def serve(handler, jellyfin, token, qs):
     proc = report = None
     try:
         url = f"{jellyfin}/Videos/{item}/stream?" + urllib.parse.urlencode({"static": "true", "mediaSourceId": source, "api_key": token})
-        proc, report = launch(url, track, start)
+        proc, report = launch(url, track, start, 1.3 if qs.get("big") == ["1"] else None)
         handler.close_connection = True
         handler.send_response(200)
         # An event stream is the one kind of answer the proxies in between pass on line by line.
