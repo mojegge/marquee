@@ -18,6 +18,8 @@ shown or read as hints: files on disk get names made here.
 """
 import base64, json, os, re, secrets, shutil, threading, time, traceback, unicodedata, zipfile, zlib
 
+import music_scope
+
 MUSIC_DIR = os.environ.get("MUSIC_DIR", "/music")
 UID, GID = int(os.environ.get("MUSIC_UID", "568")), int(os.environ.get("MUSIC_GID", "568"))
 ROOT = os.path.join(MUSIC_DIR, ".marquee-uploads")
@@ -345,6 +347,7 @@ def _songs_in(folder):
 
 def plan(st, body):
     """Turn the checked form into a list of moves. Raises Bad if something isn't right."""
+    destination = music_scope.destination(MUSIC_DIR, st["user"])
     known = {t["file"]: (t, a) for a in st["albums"] for t in a["tracks"]}
     covers = {a["id"] for a in st["albums"] if a["cover"]}
     moves, exists, seen, targets = [], [], set(), set()
@@ -357,12 +360,12 @@ def plan(st, body):
             raise Bad("Every album needs an artist and a name.")
         if year and not re.fullmatch(r"\d{4}", year):
             raise Bad("The year should be four digits, like 2019.")
-        ad = _same(MUSIC_DIR, safe_name(artist))
-        rel = os.path.join(ad, _same(os.path.join(MUSIC_DIR, ad), safe_name(album)))
+        ad = _same(destination, safe_name(artist))
+        rel = os.path.join(ad, _same(os.path.join(destination, ad), safe_name(album)))
         if rel.casefold() in targets:
             raise Bad(f'Two albums here are both called "{album}". Rename one, or put them together.')
         targets.add(rel.casefold())
-        there = _songs_in(os.path.join(MUSIC_DIR, rel))
+        there = _songs_in(os.path.join(destination, rel))
         if there and not body.get("merge"):
             exists.append({"artist": artist, "album": album, "songs": len(there)})
         have = {norm(from_file(f)[2]) for f in there}
@@ -418,6 +421,7 @@ def _own(path):
         pass
 
 def save(st):
+    destination = music_scope.destination(MUSIC_DIR, st["user"])
     d = _dir(st["id"])
     todo = [m for m in st["moves"] if "src" in m]
     for m in todo:                  # tag everything first: nothing half-done ever shows up in the library
@@ -427,7 +431,7 @@ def save(st):
             _own(src)
             os.chmod(src, 0o664)
     for m in st["moves"]:
-        folder = os.path.join(MUSIC_DIR, m["dst"] if "cover" in m else os.path.dirname(m["dst"]))
+        folder = os.path.join(destination, m["dst"] if "cover" in m else os.path.dirname(m["dst"]))
         for p in (os.path.dirname(folder), folder):
             if not os.path.isdir(p):
                 os.mkdir(p, 0o775)
@@ -441,7 +445,7 @@ def save(st):
             _own(src)
             os.chmod(src, 0o664)
         else:
-            src, dst = os.path.join(d, m["src"]), os.path.join(MUSIC_DIR, m["dst"])
+            src, dst = os.path.join(d, m["src"]), os.path.join(destination, m["dst"])
             if not os.path.exists(src):
                 continue            # moved before a restart
         os.rename(src, dst)

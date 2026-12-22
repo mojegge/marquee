@@ -1432,7 +1432,14 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a
 const MUSIC_API=(window.MARQUEE_DEFAULTS?.musicApi)||(location.protocol.startsWith('http')?location.origin+'/api':'');
 const norm=s=>String(s||'').toLowerCase().replace(/\(.*?\)|\[.*?\]|feat\..*$/g,'').replace(/[^a-z0-9]/g,'');
 let ytT,lastYt={q:'',items:[]},lastLocalSongs=[],ytOk=null;
-const addJobs=S.get('addjobs',{});
+let jobOwner,jobCache;
+function userJobs(){
+ if(jobOwner!==auth?.userId||!jobCache){
+  jobOwner=auth?.userId;
+  jobCache=S.get('addjobs:'+jobOwner,{});
+ }
+ return jobCache;
+}
 async function mapi(path,opt={}){const r=await fetch(MUSIC_API+path,{...opt,headers:{'X-Emby-Token':auth.token,'Content-Type':'application/json'}});if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error||"The music service isn't answering right now. Please try again in a minute.")}return r.json()}
 const ytTrack=x=>({Id:'yt:'+x.videoId,Name:x.title,Artists:x.artists,AlbumArtist:x.artists[0]||'',Album:x.album,RunTimeTicks:(x.duration||0)*1e7,Type:'Audio',yt:x});
 async function ytFetch(v){if(!MUSIC_API)return[];const r=await mapi('/search?q='+encodeURIComponent(v));ytOk=true;const items=(r.results||[]).map(ytTrack);lastYt={q:v,items};return items}
@@ -1524,16 +1531,17 @@ async function ytSearch(v){
  if(items.length){bindTracks($('#yttl'),items);markOwned();items.slice(0,3).forEach(x=>prepareYt(x.yt.videoId));$('#yttl').addEventListener('pointerdown',e=>{const r=e.target.closest('.tr');const t=r&&items[+r.dataset.i];if(t)prepareYt(t.yt.videoId)})}
 }
 const prepared=new Set();function prepareYt(v){if(prepared.has(v))return;prepared.add(v);mapi('/prepare/'+v).catch(()=>prepared.delete(v))}
-function addLabel(t){const j=addJobs[t.yt.videoId];return j?.state==='done'?'On NAS':j&&j.state!=='error'?'Adding…':'Add to NAS'}
-function addBtn(t){const j=addJobs[t.yt.videoId];const done=j?.state==='done'||t.inLib;return `<button class="fav" data-add="${t.yt.videoId}" title="${done?'Already on your NAS':'Add to NAS (best quality)'}" style="${done?'color:#4ade80':''}">${ic(done?'check':'dl','width=18 height=18')}</button>`}
+function addLabel(t){const j=userJobs()[t.yt.videoId];return j?.state==='done'?'On NAS':j&&j.state!=='error'?'Adding…':'Add to NAS'}
+function addBtn(t){const j=userJobs()[t.yt.videoId];const done=j?.state==='done'||t.inLib;return `<button class="fav" data-add="${t.yt.videoId}" title="${done?'Already on your NAS':'Add to NAS (best quality)'}" style="${done?'color:#4ade80':''}">${ic(done?'check':'dl','width=18 height=18')}</button>`}
 let pollT;
 async function addToNas(t){
+ const owner=U();
  if(!t?.yt)return;const vid=t.yt.videoId;
- if(addJobs[vid]?.state==='done'){toast('Already on your NAS');return}
- try{const j=await mapi('/add',{method:'POST',body:JSON.stringify({videoId:vid,title:t.Name,artist:t.yt.artists[0]||'',album:t.yt.album||''})});addJobs[vid]=j;S.set('addjobs',addJobs);toast('Adding "'+t.Name+'" to your NAS…');refreshAddUi();pollJobs()}
+ if(userJobs()[vid]?.state==='done'){toast('Already on your NAS');return}
+ try{const j=await mapi('/add',{method:'POST',body:JSON.stringify({videoId:vid,title:t.Name,artist:t.yt.artists[0]||'',album:t.yt.album||''})});if(auth?.userId!==owner)return;userJobs()[vid]=j;S.set('addjobs:'+owner,userJobs());toast('Adding "'+t.Name+'" to your NAS…');refreshAddUi();pollJobs()}
  catch(e){toast('Could not add: '+e.message)}
 }
-async function pollJobs(){clearTimeout(pollT);try{const r=await mapi('/jobs');let busy=false;for(const j of r.jobs){const old=addJobs[j.videoId];if(old&&old.state!=='done'&&j.state==='done')toast('"'+j.title+'" is on your NAS now');if(old&&old.state!=='error'&&j.state==='error')toast('Add failed: '+j.message);if(old||j.state!=='done')addJobs[j.videoId]=j;if(j.state==='queued'||j.state==='working')busy=true}S.set('addjobs',addJobs);refreshAddUi();if(busy)pollT=setTimeout(pollJobs,4000)}catch{pollT=setTimeout(pollJobs,10000)}}
+async function pollJobs(){clearTimeout(pollT);const owner=U();try{const r=await mapi('/jobs');if(auth?.userId!==owner)return;let busy=false;for(const j of r.jobs){const old=userJobs()[j.videoId];if(old&&old.state!=='done'&&j.state==='done')toast('"'+j.title+'" is on your NAS now');if(old&&old.state!=='error'&&j.state==='error')toast('Add failed: '+j.message);if(old||j.state!=='done')userJobs()[j.videoId]=j;if(j.state==='queued'||j.state==='working')busy=true}S.set('addjobs:'+owner,userJobs());refreshAddUi();if(busy)pollT=setTimeout(pollJobs,4000)}catch{if(auth?.userId===owner)pollT=setTimeout(pollJobs,10000)}}
 function refreshAddUi(){$$('[data-add]').forEach(b=>{const r=b.closest('.tr');const list=r?.parentElement?.trackList||Q.list;const t=list[+r?.dataset.i];if(t?.yt?.videoId===b.dataset.add)b.outerHTML=addBtn(t)});if(npOpen)renderNP()}
 
 /* library search: a small index of the whole library kept in memory, matched on this device.
@@ -2909,7 +2917,7 @@ async function importPage(savedId){
    else if(t.yt)songs.push(ytTrack(t.yt));
    else missing.push(t);
   }
-  const ytSongs=songs.filter(x=>x.yt&&addJobs[x.yt.videoId]?.state!=='done');
+  const ytSongs=songs.filter(x=>x.yt&&userJobs()[x.yt.videoId]?.state!=='done');
   const nLib=songs.filter(x=>!x.yt).length,nYt=songs.length-nLib;
   res.innerHTML=`<div class="recordHead">${pl.image?`<img class="album" src="${esc(pl.image)}" alt="">`:''}<div><small>${pl.saved?'Saved from Spotify':'Spotify '+esc(pl.kind)}</small><h1>${esc(pl.name)}</h1><div>${nLib} from your library · ${nYt} from YouTube${missing.length?` · ${missing.length} not found`:''}</div>${pl.maybeMore?'<div style="color:var(--dim)">Spotify only shares the first 100 songs of a long playlist.</div>':''}</div></div>
   ${songs.length?`<div class="btns"><button class="btn acc" id="spPlay">Play</button><button class="btn" id="spShuffle">Shuffle</button>${pl.saved?`<button class="btn" id="spDel">Remove</button>`:`<button class="btn" id="spSave">Save as playlist</button>`}${ytSongs.length?`<button class="btn" id="spAdd">Add ${ytSongs.length} to NAS</button>`:''}</div>`:''}
@@ -2923,7 +2931,7 @@ async function importPage(savedId){
   $('#spShuffle').onclick=()=>playTracks(shuffle(songs.slice()));
   if($('#spAdd'))$('#spAdd').onclick=async()=>{
    const b=$('#spAdd');b.disabled=true;b.textContent='Adding…';
-   for(const t of ytSongs){if(!addJobs[t.yt.videoId]||addJobs[t.yt.videoId].state==='error')await addToNas(t)}
+   for(const t of ytSongs){if(!userJobs()[t.yt.videoId]||userJobs()[t.yt.videoId].state==='error')await addToNas(t)}
    b.textContent='Adding to NAS';
   };
   if($('#spSave'))$('#spSave').onclick=async()=>{
@@ -4906,7 +4914,7 @@ function loginPage(msg){
    const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',j.User.Name);start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
-function logout(){if(auth?.userId)setMovieConversion(false);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];clearArt();songIndex=null;alb=null;S.set('albup',null);loginPage()}
+function logout(){clearTimeout(pollT);if(auth?.userId)setMovieConversion(false);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];clearArt();songIndex=null;alb=null;S.set('albup',null);loginPage()}
 
 /* ---------- router ---------- */
 async function route(){
