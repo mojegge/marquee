@@ -44,3 +44,19 @@ test('only real Safari counts as playing HLS by itself',()=>{
  assert.equal(check('Mozilla/5.0 (iPhone; CPU iPhone OS 20_0 like Mac OS X) AppleWebKit/605.1.15 Version/20.0 Mobile/15E148 Safari/604.1'),true);
  assert.equal(check('Mozilla/5.0 (iPhone; CPU iPhone OS 20_0 like Mac OS X) AppleWebKit/605.1.15 CriOS/156.0 Mobile/15E148 Safari/604.1'),true);
 });
+test('Play shows a loading screen at once, ignores repeat presses and says why it failed',async()=>{
+ const log=[];let finish;
+ const ctx={vpOpen:false,opening:null,navigator:{onLine:true},
+  showOpening:(id,again)=>{log.push('show');return ctx.opening={id,again,signal:{},timedOut:false,close(){log.push('close');ctx.opening=null},fail(why){log.push(why)}}},
+  openVideo:()=>{log.push('open');return new Promise((ok,no)=>finish={ok,no})}};
+ vm.runInNewContext(part('function openingError(','async function openVideo('),ctx);
+ let done=ctx.playVideo('film');
+ ctx.playVideo('film');ctx.playVideo('film');
+ assert.deepEqual(log,['show','open']);
+ finish.no(new Error('500 /Items/film'));await done;
+ assert.match(log.at(-1),/error 500/);
+ done=ctx.opening.again();finish.ok();await done;
+ assert.deepEqual(log.slice(-3),['show','open','close']);
+ assert.match(ctx.openingError(new Error('aborted'),true),/within a minute/);
+ assert.match(ctx.openingError(new TypeError('Failed to fetch')),/couldn’t reach/);
+});

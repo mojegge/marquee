@@ -168,6 +168,8 @@ on squash merges too.
   makes the first try fail and the film restart as a 720p conversion.
 - `pickAudio` skips audio description and commentary, and prefers English unless the default track is the title's `OriginalLanguage`; a track picked in the player always wins. Send `MediaSourceId` with any track number or Jellyfin ignores it. `canPlayFile` stops us playing a file untouched when the
   browser would use a different track. Then Jellyfin repackages it (video copied, sound converted), which is much quicker than a full conversion.
+- `playVideo` is the way in: it shows the "Opening…" screen at once and, if the title doesn't open, the reason with Try again. `openVideo` does the work
+  and throws on failure. Titles not stored on the NAS can keep `PlaybackInfo` waiting for a minute or more, so never leave Play without feedback.
 - Tests: `node --test tests/video_start.js`.
 
 ## Watch together

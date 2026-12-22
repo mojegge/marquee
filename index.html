@@ -111,6 +111,11 @@ html{overflow-x:hidden}
 .chip{padding:7px 14px;border-radius:30px;background:var(--panel);border:1px solid var(--line);font-weight:600;font-size:13.5px;color:var(--dim)}
 .chip.on{background:var(--ink);color:#111}
 select.chip{appearance:none;-webkit-appearance:none;padding-right:14px}
+/* opening a film */
+#opening{position:fixed;inset:0;z-index:95;display:grid;place-items:center;padding:20px;background:#000a;color:var(--ink)}
+#opening .box{width:min(340px,100%);padding:26px 22px;border-radius:20px;background:var(--pop,var(--panel));border:1px solid var(--line);text-align:center;box-shadow:0 20px 60px #0008}
+#opening .loader{min-height:64px;padding:0;margin:0 0 12px}#opening p{margin:6px 0 0;color:var(--dim);font-size:13.5px}#opening p:empty{display:none}
+#opening .btns{display:flex;gap:10px;justify-content:center;margin-top:18px}#opening [hidden]{display:none}
 /* detail */
 .dhero{position:relative;min-height:min(70vh,620px);display:flex;align-items:flex-end;overflow:hidden}
 .dhero .bg,.dhero::after,.hero::after,.hero .bg{pointer-events:none}
@@ -1248,7 +1253,11 @@ async function nextUp(id){
  const nu=await api(`/Shows/NextUp?${qs({userId:U(),SeriesId:id,Limit:1,EnableResumable:true})}`);
  return nu.Items?.[0]||(await api(`/Shows/${id}/Episodes?${qs({userId:U(),Limit:1})}`)).Items?.[0];
 }
-async function playSeries(id){const ep=await nextUp(id);if(ep)return playVideo(ep.Id)}
+async function playSeries(id){
+ let ep;try{ep=await nextUp(id)}catch{return toast('Couldn’t reach the server. Try again.')}
+ if(ep)return playVideo(ep.Id);
+ toast('No episode to play');
+}
 
 /* library pages */
 let libState={};
@@ -5467,7 +5476,51 @@ function canPlayFile(ms,index,profile){
  return !ms.Container||profile.DirectPlayProfiles.some(p=>p.Type==='Video'&&
   ms.Container.toLowerCase().split(',').some(c=>has(p.Container,c))&&has(p.VideoCodec,video?.Codec)&&has(p.AudioCodec,sound?.Codec));
 }
+// Pressing Play always shows something at once: a loading screen until the player opens, or the reason it couldn't.
+let opening=null;
+function showOpening(id,again){
+ opening?.close();
+ const el=document.createElement('div'),request=new AbortController();
+ el.id='opening';el.setAttribute('role','status');
+ el.innerHTML='<div class="box"><div class="loader"><i></i></div><b>Opening…</b><p></p><div class="btns"><button class="btn pri again" hidden>Try again</button><button class="btn stop">Cancel</button></div></div>';
+ document.body.append(el);
+ const note=$('p',el),me={id,signal:request.signal,timedOut:false};
+ const slow=setTimeout(()=>{note.textContent='Still waiting for the server. Titles that aren’t stored on the NAS can take a while.'},5000);
+ const late=setTimeout(()=>{me.timedOut=true;request.abort()},60000);
+ const key=e=>{if(e.key==='Escape'){e.stopPropagation();me.close()}};
+ me.close=()=>{clearTimeout(slow);clearTimeout(late);removeEventListener('hashchange',me.close);removeEventListener('keydown',key,true);el.remove();if(opening===me)opening=null;request.abort()};
+ me.fail=why=>{
+  clearTimeout(slow);clearTimeout(late);
+  $('.loader',el).remove();$('b',el).textContent='This didn’t start';note.textContent=why;
+  $('.stop',el).textContent='Close';$('.again',el).hidden=false;
+ };
+ $('.stop',el).onclick=me.close;
+ $('.again',el).onclick=()=>{me.close();again()};
+ addEventListener('hashchange',me.close);addEventListener('keydown',key,true);
+ return opening=me;
+}
+function openingError(err,timedOut){
+ if(timedOut)return 'The server couldn’t open this title within a minute. Its source may be unavailable right now, so try again later or pick something else.';
+ if(navigator.onLine===false)return 'This device is offline.';
+ const code=/^\d{3}/.exec(err?.message||'')?.[0];
+ return code?'The server couldn’t open this title (error '+code+').':'Marquee couldn’t reach the server.';
+}
 async function playVideo(id,startTicks,opts={}){
+ // The open player, Marquee TV and Watch together show their own progress
+ if(vpOpen||opts.retryFrom||opts.tv||opts.together)return openVideo(id,startTicks,opts);
+ if(opening?.id===id&&!opening.failed)return;
+ const me=showOpening(id,()=>playVideo(id,startTicks,opts));
+ try{
+  await openVideo(id,startTicks,{...opts,openSignal:me.signal});
+  me.close();
+ }catch(err){
+  if(opening!==me)return;   // cancelled, or already playing
+  me.failed=true;me.fail(openingError(err,me.timedOut));
+ }
+}
+async function openVideo(id,startTicks,opts={}){
+ const signal=opts.retrySignal||opts.openSignal;
+ opts={...opts};delete opts.openSignal;
  if(TG.on&&!opts.together&&id!==TG.room.item.id){   // picking something else takes the room along
   const it=await api(`/Items/${id}?${qs({userId:U()})}`);
   if(it.Type==='Series'||it.Type==='Season')return playSeries(it.SeriesId||it.Id);
@@ -5475,7 +5528,7 @@ async function playVideo(id,startTicks,opts={}){
  }
  if(!audio.paused){audio.pause()}
  pausedOn=null;
- const it=opts.retryFrom?.it||await api(`/Items/${id}?${qs({userId:U()})}`);
+ const it=opts.retryFrom?.it||await api(`/Items/${id}?${qs({userId:U()})}`,{signal});
  if(it.Type==='Series'||it.Type==='Season')return playSeries(it.SeriesId||it.Id);
  if(startTicks===undefined)startTicks=it.UserData?.PlaybackPositionTicks||0;
  const maxBr=Math.min(+S.get('vq','140000000'),opts.compat?(opts.maxRetryRate||4000000):Infinity);
@@ -5487,7 +5540,7 @@ async function playVideo(id,startTicks,opts={}){
   profile.SubtitleProfiles=profile.SubtitleProfiles.map(p=>({...p,Method:'Encode'}));
  }
  // Jellyfin ignores the soundtrack and subtitle numbers unless the file they belong to is named too.
- const playbackInfo=(audio,direct,file=V?.id===id?V.ms?.Id:undefined)=>api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',signal:opts.retrySignal,body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true}:{}),...((burn||opts.compat)?{AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,MediaSourceId:file,AudioStreamIndex:audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:direct&&!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
+ const playbackInfo=(audio,direct,file=V?.id===id?V.ms?.Id:undefined)=>api(`/Items/${id}/PlaybackInfo?${qs({userId:U()})}`,{method:'POST',signal,body:{UserId:U(),DeviceProfile:profile,...(burn?{AlwaysBurnInSubtitleWhenTranscoding:true}:{}),...((burn||opts.compat)?{AllowVideoStreamCopy:false}:{}),StartTimeTicks:startTicks,AutoOpenLiveStream:true,MaxStreamingBitrate:maxBr,MediaSourceId:file,AudioStreamIndex:audio,SubtitleStreamIndex:opts.sub,EnableDirectPlay:direct&&!burn&&!opts.forceTranscode,EnableDirectStream:!burn&&!opts.forceTranscode,EnableTranscoding:true}});
  if(!canNativeHls())loadHls().catch(()=>{hlsLoad=null});   // most films need it, so fetch it while the server answers
  let direct=!opts.remux,pb=await playbackInfo(opts.audio,direct);
  const first=pb.MediaSources?.[0];
@@ -5503,7 +5556,7 @@ async function playVideo(id,startTicks,opts={}){
   }
   opts={...opts,picked:want};
  }
- if(opts.retrySignal?.aborted||opts.retryFrom&&opts.retryFrom!==V)return;
+ if(signal?.aborted||opts.retryFrom&&opts.retryFrom!==V)return;
  const ms=pb.MediaSources?.[0];if(!ms){if(!opts.retryFrom)toast('Cannot play this');return}
  let url,method,hls=false;
  if(opts.compat&&!ms.TranscodingUrl){if(!opts.retryFrom)toast('Jellyfin could not provide a compatible stream.');return}
@@ -5536,7 +5589,7 @@ async function playVideo(id,startTicks,opts={}){
  delete opts.retryFrom;delete opts.retrySignal;
  const transcodeStart=method==='Transcode'?startTicks/1e7:0;
  V={it,id,ms,pb,url,method,hls,burn,subs,auds,curAudio,curSub,offset:method==='Transcode'&&!hls?startTicks/1e7:0,startSec:startTicks/1e7,next:null,opts};
- openVideoUI();
+ opening?.close();openVideoUI();
  const vid=$('#vp video');
  if(hls&&!canNativeHls()){
   try{await loadHls()}catch{hlsLoad=null}
