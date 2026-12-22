@@ -140,3 +140,14 @@ Rooms where every player follows one timeline (`server/together.py`, "watch toge
 - In a room, anything that plays, pauses or seeks the video must go through `vToggle` / `vSeekTo`, and
   opening another film through `playVideo`, or that screen will simply be pulled back to the room.
 - Tests: `python3 -m unittest tests.test_together`.
+
+## Playground (`fun.js`)
+- Marquee TV, visuals, sing-along, sound lab, Guess the song, Movie match, film crates and film glow live in `fun.js`, loaded by `loadFun()`
+  after sign-in. It shares the page's globals. Home row and page tiles come from `FUN` in `index.html`; pages are `#/fun/<id>`.
+- Marquee TV works out what's on from the clock and the item ids, so every device agrees and the server does nothing. It plays with
+  `{tv:true}`, which skips Jellyfin's playback reports: tuning in halfway must never touch Continue watching.
+- Music goes deck -> Auto Mix chain -> `out()` (one bus) -> Sound lab -> speakers. Never connect to `ctx.destination` directly.
+  Slowed / sped up set `labRate`, and Auto Mix stands down while it isn't 1.
+- `visuals*.min.js` are Butterchurn and its presets (MIT), unmodified, fetched only when Visuals opens.
+- Movie match rooms are in memory in `server/moviematch.py`. Test: `python -m unittest tests.test_moviematch`.
+- In the kids' home (`look.home`), TV channels, match and crates only use little ones' titles.

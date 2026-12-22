@@ -1184,6 +1184,10 @@ class H(BaseHTTPRequestHandler):
                                      "album": body.get("album"), "state": "queued", "message": "Queued", "at": time.time()}
                 threading.Thread(target=run_add, args=(j, tok, uid), daemon=True).start()
                 return self.send_json(j)
+            m = re.fullmatch(r"/match(?:/([A-Z0-9]{5}))?", path)
+            if m and method in ("GET", "POST"):
+                import moviematch
+                return moviematch.handle(self, method, m.group(1), qs, user)
             if path.startswith("/remote/"):
                 return self.remote(path[8:], method, qs, user)
             if path.startswith("/together/"):
