@@ -44,7 +44,7 @@ _lock = threading.Lock()
 _auth_cache = {}      # token -> (expires, user)
 _search_cache = {}    # query -> (expires, results)
 _url_cache = {}       # videoId -> (expires, url, mime, size)
-jobs = {}             # videoId -> job dict
+jobs = {}             # (userId, videoId) -> job dict
 
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
@@ -321,6 +321,7 @@ def prepare(vid):
 # ---------- auto mix analysis ----------
 import mixer
 import albums
+import music_scope
 import movie_index
 _analysis_slots = threading.Semaphore(1)  # ~450 MB peak each; the music service has 1 GiB
 
@@ -480,10 +481,10 @@ def try_lidarr(job):
     lidarr("/album", "POST", album)
     return "Lidarr is searching for the album"
 
-def yt_download(job):
+def yt_download(job, root_dir):
     artist = safe(job.get("artist") or "Unknown Artist")
     album = safe(job.get("album") or "Singles")
-    folder = os.path.join(MUSIC_DIR, artist, album)
+    folder = os.path.join(root_dir, artist, album)
     os.makedirs(folder, exist_ok=True)
     title = safe(job.get("title") or job["videoId"])
     opts = {
@@ -500,14 +501,14 @@ def yt_download(job):
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download(["https://music.youtube.com/watch?v=" + job["videoId"]])
     tag(folder, title, job)
-    for root, dirs, files in os.walk(os.path.join(MUSIC_DIR, artist)):
+    for root, dirs, files in os.walk(os.path.join(root_dir, artist)):
         for n in dirs + files:
             try:
                 os.chown(os.path.join(root, n), UID, GID)
             except Exception:
                 pass
     try:
-        os.chown(os.path.join(MUSIC_DIR, artist), UID, GID)
+        os.chown(os.path.join(root_dir, artist), UID, GID)
     except Exception:
         pass
     return f"Saved to {artist}/{album}"
@@ -542,16 +543,17 @@ def refresh_jellyfin(token):
 
 _add_slots = threading.Semaphore(1)  # a whole imported playlist queues up here, one at a time (memory)
 
-def run_add(job, token):
+def run_add(job, token, uid):
     with _add_slots:
-        _run_add(job, token)
+        _run_add(job, token, uid)
 
-def _run_add(job, token, bulk=False):
+def _run_add(job, token, uid, bulk=False):
     try:
         job["state"] = "working"
+        root_dir = music_scope.destination(MUSIC_DIR, uid)
         msg = None
         try:
-            msg = None if bulk else try_lidarr(job)
+            msg = None if bulk or root_dir != MUSIC_DIR else try_lidarr(job)
         except Exception as e:
             log("lidarr failed", e)
         if msg:
@@ -559,9 +561,9 @@ def _run_add(job, token, bulk=False):
             # Lidarr can take a while; also grab the YouTube copy so it's on the NAS right away
             job["message"] = msg + ", and saving the YouTube copy now"
         job["message"] = (job.get("message") or "Downloading from YouTube")
-        out = yt_download(job)
+        out = yt_download(job, root_dir)
         if bulk:
-            target = os.path.join(MUSIC_DIR, safe(job["artist"]), safe(job["album"]), safe(job["title"] or job["videoId"]) + ".opus")
+            target = os.path.join(root_dir, safe(job["artist"]), safe(job["album"]), safe(job["title"] or job["videoId"]) + ".opus")
             if not os.path.isfile(target) or not os.path.getsize(target):
                 raise RuntimeError("Missing audio output")
         else:
@@ -585,7 +587,7 @@ def batch_adder(tok, uid):
         vid = t["videoId"]
         artist = next(iter(t["artists"]), "Unknown Artist")
         album = t.get("album") or "Singles"
-        folder = os.path.join(MUSIC_DIR, safe(artist), safe(album))
+        folder = os.path.join(music_scope.destination(MUSIC_DIR, uid), safe(artist), safe(album))
         target = os.path.join(folder, safe(t["title"] or vid) + ".opus")
         owned = bool(spotify.norm(t["title"])) and any(artist.casefold() in {a.casefold() for a in c["artists"]} and
                     (not t["duration"] or not c["duration"] or abs(t["duration"] - c["duration"]) <= 4)
@@ -594,11 +596,11 @@ def batch_adder(tok, uid):
             return "skipped"
         with _add_slots:
             with _lock:
-                if jobs.get(vid, {}).get("state") in ("queued", "working", "done"):
+                if jobs.get((uid, vid), {}).get("state") in ("queued", "working", "done"):
                     return "skipped"
-                j = jobs[vid] = dict(videoId=vid, title=t["title"], artist=artist, album=album,
+                j = jobs[uid, vid] = dict(videoId=vid, title=t["title"], artist=artist, album=album,
                                      state="queued", message="Queued", at=time.time())
-            _run_add(j, tok, bulk=True)
+            _run_add(j, tok, uid, bulk=True)
             return "saved" if j["state"] == "done" else "failed"
     return add
 
@@ -1156,18 +1158,21 @@ class H(BaseHTTPRequestHandler):
                 vid = body.get("videoId", "")
                 if not re.fullmatch(r"[\w-]{11}", vid):
                     return self.send_json({"error": "bad videoId"}, 400)
+                uid = user["Id"]
                 with _lock:
-                    j = jobs.get(vid)
+                    j = jobs.get((uid, vid))
                     if j and j["state"] in ("queued", "working", "done"):
                         return self.send_json(j)
-                    j = jobs[vid] = {"videoId": vid, "title": body.get("title"), "artist": body.get("artist"),
+                    j = jobs[uid, vid] = {"videoId": vid, "title": body.get("title"), "artist": body.get("artist"),
                                      "album": body.get("album"), "state": "queued", "message": "Queued", "at": time.time()}
-                threading.Thread(target=run_add, args=(j, tok), daemon=True).start()
+                threading.Thread(target=run_add, args=(j, tok, uid), daemon=True).start()
                 return self.send_json(j)
             if path.startswith("/remote/"):
                 return self.remote(path[8:], method, qs, user)
             if path == "/jobs":
-                return self.send_json({"jobs": sorted(jobs.values(), key=lambda j: -j["at"])[:50]})
+                with _lock:
+                    mine = music_scope.recent(jobs, user["Id"])
+                return self.send_json({"jobs": mine})
             self.send_json({"error": "not found"}, 404)
         except Exception as e:
             traceback.print_exc()
