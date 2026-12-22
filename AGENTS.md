@@ -100,3 +100,13 @@ on squash merges too.
   untouched B at `bEnd`. The app (`djLive*` in index.html) starts it on the
   AudioContext clock, then pulls B's player onto it and crossfades over in the
   last ~1.5 s. The old live mix (`djStart`/`djExtend`) is only the fallback.
+
+## Look, home rows and search
+- Theme: Kuromi-inspired black, purple and pink. The repo only holds our own drawn motifs (`HEART`, lace edge).
+  Never commit character artwork: it belongs to its owner and this repo is public.
+- The owner's own pictures (`ART`: logo, hero, loader) are files on the NAS (`/app/data/theme`), set in Settings and served by
+  `GET /api/theme/<slot>` with a token, so they never show on the sign-in page. `PUT` is admin only.
+- Fonts `font-*.woff2`: Grenze Gotisch and M PLUS Rounded 1c, both SIL Open Font License.
+- Home rows load one at a time as they come near the screen (`lazy` in `homePage`). Add new rows there, and keep requests light.
+- Library search runs in the browser: `libraryIndex()` loads names once and `searchIndex()` ranks them (typos, accents,
+  artist + title together). Test with `node --test tests/search.js`. Keep the `const fold=` ... `let songIndex=null` block free of DOM code.

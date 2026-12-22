@@ -36,6 +36,7 @@ def _code_stamp():
 CODE_STAMP = _code_stamp()
 WRAPPED_DIR = os.environ.get("WRAPPED_DIR", "/app/data/wrapped")
 IMPORTS_DIR = os.environ.get("IMPORTS_DIR", "/app/data/imports")
+THEME_DIR = os.environ.get("THEME_DIR", "/app/data/theme")
 
 ytm = YTMusic()
 _lock = threading.Lock()
@@ -72,6 +73,15 @@ def thumb(t):
         return ""
     u = th[-1]["url"]
     return re.sub(r"=w\d+-h\d+", "=w544-h544", u)
+
+def image_type(b):
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if b[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/gif" if b[:6] in (b"GIF87a", b"GIF89a") else ""
 
 def names(item):
     return [a["name"] for a in item.get("artists") or [] if a.get("name")]
@@ -150,6 +160,23 @@ def search(q):
             "thumb": thumb(r),
             "explicit": bool(r.get("isExplicit")),
         })
+    # Leaks, remixes and unreleased songs only exist as videos: add those when no song has all the words
+    words = re.findall(r"\w+", re.sub(r"['\u2019]", "", key))
+    def _hits(x):
+        have = set(re.findall(r"\w+", re.sub(r"['\u2019]", "", " ".join([x["title"] or "", x["album"], *x["artists"]]).lower())))
+        return sum(w in have for w in words)
+    if words and max((_hits(x) for x in out), default=0) < len(words):
+        try:
+            seen = {x["videoId"] for x in out}
+            vids = [{"videoId": r["videoId"], "title": r.get("title"), "artists": names(r), "album": "",
+                     "duration": r.get("duration_seconds") or 0, "thumb": thumb(r), "explicit": False}
+                    for r in ytm.search(q, filter="videos", limit=10)
+                    if r.get("videoId") and r["videoId"] not in seen and (r.get("duration_seconds") or 0) < 1200]
+            best = max((_hits(x) for x in out), default=0)
+            # videos that match more of the words go above the songs, the rest below
+            out = [v for v in vids if _hits(v) > best][:6] + out + [v for v in vids if _hits(v) <= best][:6]
+        except Exception as e:
+            log("video search failed", str(e)[:120])
     # When a song comes as both explicit and clean, the explicit one comes first
     def _k(x):
         return (re.sub(r"\W", "", (x["title"] or "").lower()), (x["artists"] or [""])[0].lower())
@@ -986,6 +1013,9 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)}, 422)
                 except urllib.error.HTTPError as e:
                     return self.send_json({"error": "Spotify said no (%s). Is the playlist public?" % e.code}, 422)
+            m = re.fullmatch(r"/theme/(logo|hero|loader)", path)
+            if m:
+                return self.theme(m.group(1), method, user)
             m = re.fullmatch(r"/imports(?:/([A-Za-z0-9]{1,40}))?", path)
             if m:
                 return self.imports(m.group(1), method, user)
@@ -1115,6 +1145,41 @@ class H(BaseHTTPRequestHandler):
         self.cors()
         self.end_headers()
         self.wfile.write(out.stdout)
+
+    def theme(self, slot, method, user):
+        """The owner's own theme pictures: files on the NAS, only for signed-in people, never in the repo."""
+        f = os.path.join(THEME_DIR, slot)
+        if method == "GET":
+            try:
+                with open(f, "rb") as fh:
+                    data = fh.read()
+            except OSError:
+                return self.send_json({"error": "no picture"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", image_type(data) or "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.cors()
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if method == "PUT":
+            if not (user.get("Policy") or {}).get("IsAdministrator"):
+                return self.send_json({"error": "Only the owner can change the pictures"}, 403)
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 3_000_000:
+                self.close_connection = True
+                return self.send_json({"error": "too big"}, 413)
+            data = self.rfile.read(n)
+            if not image_type(data):
+                return self.send_json({"error": "not a picture"}, 415)
+            os.makedirs(THEME_DIR, exist_ok=True)
+            with open(f + ".tmp", "wb") as fh:
+                fh.write(data)
+            os.replace(f + ".tmp", f)
+            return self.send_json({"ok": True})
+        return self.send_json({"error": "bad method"}, 405)
 
     def imports(self, iid, method, user):
         """Spotify imports a person saved (their own list, kept on the NAS)."""
