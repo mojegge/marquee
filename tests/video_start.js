@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const vm=require('node:vm'),html=require('node:fs').readFileSync('index.html','utf8');
 const part=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b));
 const {pickAudio,canPlayFile}=vm.runInNewContext(part('const extraAudio=','function standardAudio')+
- part('function pickAudio','async function playVideo(')+'({pickAudio,canPlayFile})');
+ part('const langCode=','async function playVideo(')+'({pickAudio,canPlayFile})');
 const a=(Index,Language,Title,o={})=>({Type:'Audio',Index,Language,Title,DisplayTitle:Title,Codec:'aac',...o});
 test('audio description and commentary are never the default',()=>{
  assert.equal(pickAudio([a(1,'eng','English Audio Description'),a(2,'eng','English 5.1')],1),2);
