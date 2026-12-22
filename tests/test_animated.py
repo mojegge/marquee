@@ -36,13 +36,19 @@ class Animated(unittest.TestCase):
                 for i, n in enumerate(["Blue", "Blue (Deluxe)", "Blue - EP", "BLUE [Explicit]"])]
         rows.append({"artistName": "Ana Tribute", "collectionName": "Blue", "collectionViewUrl": "https://music.apple.com/gb/album/9"})
         with mock.patch.object(animated, "get", return_value=json.dumps({"results": rows})):
-            self.assertEqual([p[-1] for p in animated.pages("Ana", "Blue")], ["0", "2", "3"])
+            self.assertEqual([p[-1] for p in animated.pages("Ana", "Blue")], ["0", "2", "3"])      # the deluxe one is the fourth
+            self.assertEqual([p[-1] for p in animated.pages("Ana", "Blue (Deluxe)")], ["1", "0", "2"])
 
     def test_names(self):
         same = animated.album_name
         self.assertEqual({same("TEC"), same("TEC (2023)"), same("TEC (Bonus)"), same("TEC (Bonus Track Version)"), same("TEC - EP")}, {"tec"})
         self.assertNotEqual(same("TEC"), same("TEC (Deluxe)"))
         self.assertEqual(same("1989"), "1989")
+        base = animated.base_name
+        self.assertEqual({base("Demons"), base("Demons (Digital Deluxe)"), base("Demons (Complete Edition) (2022)"), base("Demons [Deluxe] [Explicit]")}, {"demons"})
+        self.assertEqual(base("1989 (Taylor's Version) [Deluxe]"), base("1989 (Taylor's Version)"))
+        self.assertNotEqual(base("1989 (Taylor's Version)"), base("1989"))
+        self.assertNotEqual(base("Demons (Deluxe Live)"), base("Demons"))
         self.assertIn("gunna", animated.credited("Young Stoner Life, Young Thug & Gunna"))
         self.assertIn("tylerthecreator", animated.credited("Tyler, The Creator"))
 
