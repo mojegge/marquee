@@ -105,6 +105,12 @@ def names(item):
     return [a["name"] for a in item.get("artists") or [] if a.get("name")]
 
 
+def page_ids(item):
+    """Ids of the album and artist pages, so the player can link straight to them."""
+    artist = next((a["id"] for a in item.get("artists") or [] if a.get("id")), "")
+    return {"albumId": (item.get("album") or {}).get("id") or "", "artistId": artist}
+
+
 def catalog_card(item, kind):
     return {"id": item["browseId"], "title": item.get("artist") or item.get("title") or "",
             "kind": kind, "thumb": thumb(item), "artist": ", ".join(names(item)),
@@ -151,7 +157,9 @@ def catalog(kind, value):
             out["tracks"].append({"videoId": t["videoId"], "title": t.get("title") or "",
                 "artists": names(t) or ([title] if artist else names(data)),
                 "album": (t.get("album") or {}).get("name") if artist else title,
-                "duration": t.get("duration_seconds") or 0, "thumb": thumb(t) or out["thumb"]})
+                "duration": t.get("duration_seconds") or 0, "thumb": thumb(t) or out["thumb"],
+                **({"albumId": page_ids(t)["albumId"], "artistId": value} if artist else
+                   {"albumId": value, "artistId": page_ids(t)["artistId"] or page_ids(data)["artistId"]})})
     if len(_search_cache) > 500:
         _search_cache.clear()
     if not out.get("partial"):
@@ -177,6 +185,7 @@ def search(q):
             "duration": r.get("duration_seconds") or 0,
             "thumb": thumb(r),
             "explicit": bool(r.get("isExplicit")),
+            **page_ids(r),
         })
     # Leaks, remixes and unreleased songs only exist as videos: add those when no song has all the words
     words = re.findall(r"\w+", re.sub(r"['\u2019]", "", key))
