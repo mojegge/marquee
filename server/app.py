@@ -105,11 +105,18 @@ def names(item):
     return [a["name"] for a in item.get("artists") or [] if a.get("name")]
 
 
+def album_of(item):
+    """(name, id) of a song's album. YouTube Music gives a record in most places, just the name on album pages, or nothing."""
+    album = item.get("album")
+    if isinstance(album, dict):
+        return album.get("name") or "", album.get("id") or ""
+    return album or "", ""
+
+
 def page_ids(item):
     """Ids of the album and artist pages, so the player can link straight to them."""
     artist = next((a["id"] for a in item.get("artists") or [] if a.get("id")), "")
-    album = item.get("album")          # songs on an album page have just its name here
-    return {"albumId": (album.get("id") if isinstance(album, dict) else "") or "", "artistId": artist}
+    return {"albumId": album_of(item)[1], "artistId": artist}
 
 
 def catalog_card(item, kind):
@@ -157,7 +164,7 @@ def catalog(kind, value):
                 continue
             out["tracks"].append({"videoId": t["videoId"], "title": t.get("title") or "",
                 "artists": names(t) or ([title] if artist else names(data)),
-                "album": ((t["album"].get("name") if isinstance(t.get("album"), dict) else t.get("album")) or "") if artist else title,
+                "album": album_of(t)[0] if artist else title,
                 "duration": t.get("duration_seconds") or 0, "thumb": thumb(t) or out["thumb"],
                 **({"albumId": page_ids(t)["albumId"], "artistId": value} if artist else
                    {"albumId": value, "artistId": page_ids(t)["artistId"] or page_ids(data)["artistId"]})})
@@ -182,7 +189,7 @@ def search(q):
             "videoId": vid,
             "title": r.get("title"),
             "artists": [a["name"] for a in (r.get("artists") or []) if a.get("name")],
-            "album": (r.get("album") or {}).get("name") or "",
+            "album": album_of(r)[0],
             "duration": r.get("duration_seconds") or 0,
             "thumb": thumb(r),
             "explicit": bool(r.get("isExplicit")),
@@ -1169,9 +1176,9 @@ class H(BaseHTTPRequestHandler):
             if path == "/jobs":
                 return self.send_json({"jobs": sorted(jobs.values(), key=lambda j: -j["at"])[:50]})
             self.send_json({"error": "not found"}, 404)
-        except Exception as e:
+        except Exception:
             traceback.print_exc()
-            self.send_json({"error": str(e)[:300]}, 500)
+            self.send_json({"error": "That didn't work just now. Please try again."}, 500)   # the details are in the log
 
     def remote(self, what, method, qs, user):
         """Phone <-> laptop remote control between one user's Marquee windows."""
