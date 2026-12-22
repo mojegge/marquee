@@ -108,7 +108,8 @@ def names(item):
 def page_ids(item):
     """Ids of the album and artist pages, so the player can link straight to them."""
     artist = next((a["id"] for a in item.get("artists") or [] if a.get("id")), "")
-    return {"albumId": (item.get("album") or {}).get("id") or "", "artistId": artist}
+    album = item.get("album")          # songs on an album page have just its name here
+    return {"albumId": (album.get("id") if isinstance(album, dict) else "") or "", "artistId": artist}
 
 
 def catalog_card(item, kind):
@@ -156,7 +157,7 @@ def catalog(kind, value):
                 continue
             out["tracks"].append({"videoId": t["videoId"], "title": t.get("title") or "",
                 "artists": names(t) or ([title] if artist else names(data)),
-                "album": (t.get("album") or {}).get("name") if artist else title,
+                "album": ((t["album"].get("name") if isinstance(t.get("album"), dict) else t.get("album")) or "") if artist else title,
                 "duration": t.get("duration_seconds") or 0, "thumb": thumb(t) or out["thumb"],
                 **({"albumId": page_ids(t)["albumId"], "artistId": value} if artist else
                    {"albumId": value, "artistId": page_ids(t)["artistId"] or page_ids(data)["artistId"]})})
