@@ -467,6 +467,26 @@ h2 a:hover{color:var(--acc)}
  body.at-home #top{display:flex}
  #tabs{background:var(--bar)}
 }
+/* who's signed in: the button at the end of the top bar, and its menu */
+.face{position:relative;flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;overflow:hidden;background:linear-gradient(135deg,var(--acc),var(--acc2));color:var(--on);font:800 15px/1 var(--round,inherit);font-style:normal;text-transform:uppercase}
+.face img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#who{padding:5px;margin-left:4px;border-radius:50%;flex:none;transition:transform .22s var(--spring)}
+#who:active{transform:scale(.9)}
+#who:hover .face,#who[aria-expanded=true] .face{box-shadow:0 0 0 2px var(--acc)}
+.whoMenu{inset:calc(66px + var(--safe-t)) 34px auto auto;margin:0;padding:0;width:min(290px,calc(100vw - 24px));max-height:calc(100dvh - 90px - var(--safe-t));overflow:auto;color:var(--ink);background:var(--pop);border:1px solid var(--line);border-radius:22px;box-shadow:0 18px 50px #0007}
+.whoMenu::backdrop{background:#0004}
+.whoMenu>div{padding:10px}
+.whoMenu .me{display:flex;align-items:center;gap:12px;padding:8px 10px 14px}
+.whoMenu .me .face{width:48px;height:48px;font-size:21px}
+.whoMenu .me b{display:block;font-size:18px;overflow-wrap:anywhere}.whoMenu small{color:var(--dim)}
+.whoMenu button{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:7px 10px;border-radius:14px;text-align:left;font-weight:600;overflow-wrap:anywhere}
+.whoMenu button svg{width:21px;height:21px;margin:0 6.5px;flex:none;color:var(--soft)}
+@media (hover:hover){.whoMenu button:hover{background:var(--btnh)}}
+.whoMenu hr{border:0;border-top:1px solid var(--line);margin:6px 10px}
+#login .people{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:6px}
+#login .people button{display:flex;align-items:center;gap:10px;padding:6px 18px 6px 6px;border-radius:24px;background:var(--panel2);font-weight:700}
+@media (max-width:820px){#who{margin-left:0}.whoMenu{right:12px;top:calc(60px + var(--safe-t))}}
+@media (prefers-reduced-motion:no-preference){.whoMenu[open]{transform-origin:calc(100% - 22px) 0;animation:whoIn calc(var(--mo)*.7) var(--glide)}.whoMenu[open]::backdrop{animation:dimIn var(--mo) ease}@keyframes whoIn{from{translate:0 -10px;scale:.86;opacity:0}}}
 /* cards */
 .rw{position:relative}
 .card .im{border-radius:var(--rad);box-shadow:none;background-color:var(--panel2)}
@@ -699,8 +719,10 @@ html[data-liquid-glass=true][data-look=baby] :is(#np,#vp,#outputs,.queueMenu,#mi
  --rims:inset 1px 1px .5px -.5px rgb(255 255 255/.42),inset -1px -1px .5px -.5px rgb(255 255 255/.2),inset 0 0 0 1px rgb(255 255 255/.06);
  --fill:linear-gradient(rgb(255 255 255/.17),rgb(255 255 255/.09));--fillh:linear-gradient(rgb(255 255 255/.27),rgb(255 255 255/.17));--frost:blur(18px) saturate(1.6) brightness(.75)}
 /* floating glass */
-html[data-liquid-glass=true] :is(#top.solid,#mini,#tabs,.back,#dlProgress,#peek,#outputs,.queueMenu,#mixDemo,#tg-banner,#vp .menu,#vp .upnext){background:var(--gt);border:0;box-shadow:var(--rim),var(--drop);-webkit-backdrop-filter:var(--frost);backdrop-filter:var(--lens,var(--frost))}
+html[data-liquid-glass=true] :is(#top.solid,#mini,#tabs,.back,#dlProgress,#peek,#outputs,.queueMenu,.whoMenu,#mixDemo,#tg-banner,#vp .menu,#vp .upnext){background:var(--gt);border:0;box-shadow:var(--rim),var(--drop);-webkit-backdrop-filter:var(--frost);backdrop-filter:var(--lens,var(--frost))}
 html[data-liquid-glass=true] :is(#outputs,.queueMenu,#mixDemo){border-radius:28px}
+html[data-liquid-glass=true] .whoMenu{--gt:rgb(var(--bgc)/.72);border-radius:26px}
+html[data-liquid-glass=true] .whoMenu button:hover{background:var(--fill)}
 html[data-liquid-glass=true] :is(#outputs,.queueMenu)::backdrop{background:rgb(0 0 0/.42)}
 html[data-liquid-glass=true] :is(#vp .menu,#vp .upnext,#tg-banner){border-radius:22px}
 html[data-liquid-glass=true] .queueMenu button{border-radius:14px;border-top-color:transparent}
@@ -742,7 +764,7 @@ html[data-liquid-glass=true] :is(.btn.pri,.btn.acc,.btn.choose,.chip.on,#mini .p
 /* no blur here, or less see-through asked for: the same shapes, solid */
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){html[data-liquid-glass=true]{--gt:var(--pop)!important}}
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){
- html[data-liquid-glass=true] :is(#top.solid,#mini,#tabs,.back,#dlProgress,#peek,#outputs,.queueMenu,#mixDemo,#tg-banner,#vp .menu,#vp .upnext){background:var(--pop);-webkit-backdrop-filter:none;backdrop-filter:none}
+ html[data-liquid-glass=true] :is(#top.solid,#mini,#tabs,.back,#dlProgress,#peek,#outputs,.queueMenu,.whoMenu,#mixDemo,#tg-banner,#vp .menu,#vp .upnext){background:var(--pop);-webkit-backdrop-filter:none;backdrop-filter:none}
 }
 /* on phones the top row scrolls away with the page, so only its round buttons are glass */
 @media (max-width:820px){html[data-liquid-glass=true] #top.solid{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}}
@@ -843,6 +865,7 @@ I.dl='<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>';
 I.plus='<path d="M12 5v14M5 12h14"/>';I.up='<path d="m6 15 6-6 6 6"/>';
 I.cast='<rect x="2" y="4" width="14" height="10" rx="1.5"/><path d="M1 18h11"/><rect x="16" y="9" width="6" height="11" rx="1.5"/>';
 I.yt='<rect x="2" y="5" width="20" height="14" rx="4"/><path d="m10 9 5 3-5 3z" fill="currentColor"/>';
+I.addUser='<circle cx="10" cy="8" r="4"/><path d="M3 20a7 7 0 0 1 14 0M19 8v6M16 11h6"/>';I.leave='<path d="M14 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8M10 12h11M17 8l4 4-4 4"/>';
 const ic=(n,s='')=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${s}>${I[n]}</svg>`;
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -859,6 +882,7 @@ let devId=S.get('dev');if(!devId){devId='mq-'+Math.random().toString(36).slice(2
 const DEVNAME=/iPhone/.test(navigator.userAgent)?'iPhone':/iPad/.test(navigator.userAgent)?'iPad':/Mac/.test(navigator.userAgent)?'Mac':/Windows/.test(navigator.userAgent)?'PC':'Browser';
 let auth=S.get('auth',null); // {servers:[], server, token, userId, userName}
 let base=auth?.server||'';
+if(auth?.dev)devId=auth.dev;
 function hdr(){return `MediaBrowser Client="Marquee", Device="${DEVNAME}", DeviceId="${devId}", Version="1.0.0"`+(auth?.token?`, Token="${auth.token}"`:'')}
 async function api(path,opt={}){
  if(path.startsWith('/Items?')||path.startsWith('/Items/Latest?')){
@@ -969,9 +993,9 @@ async function loadLook(){
 }
 function shell(){
  const nav=[['home','Home','home'],['movies','Movies','movie'],['shows','Shows','tv'],['music','Music','music'],['search','Search','search']];
- app.innerHTML=`<header id="top"><a class="wordmark" href="#/home">${wordmark()}</a>${nav.slice(0,4).map(([h,t])=>`<a class="nav lnk" href="#/${h}" data-n="${h}">${t}</a>`).join('')}<a class="nav lnk" href="#/wrapped" data-n="wrapped">Wrapped</a><span class="sp"></span><a class="nav" href="#/fun" data-n="fun" title="Playground" aria-label="Playground">${ic('fun')}</a><button class="nav" id="surprise" title="Surprise me" aria-label="Surprise me">${ic('shuffle')}</button><a class="nav lnk" href="#/search" data-n="search" aria-label="Search">${ic('search')}</a><a class="nav" href="#/settings" data-n="settings" aria-label="Settings">${ic('gear')}</a></header>
+ app.innerHTML=`<header id="top"><a class="wordmark" href="#/home">${wordmark()}</a>${nav.slice(0,4).map(([h,t])=>`<a class="nav lnk" href="#/${h}" data-n="${h}">${t}</a>`).join('')}<a class="nav lnk" href="#/wrapped" data-n="wrapped">Wrapped</a><span class="sp"></span><a class="nav" href="#/fun" data-n="fun" title="Playground" aria-label="Playground">${ic('fun')}</a><button class="nav" id="surprise" title="Surprise me" aria-label="Surprise me">${ic('shuffle')}</button><a class="nav lnk" href="#/search" data-n="search" aria-label="Search">${ic('search')}</a><a class="nav lnk" href="#/settings" data-n="settings" aria-label="Settings">${ic('gear')}</a><button id="who" aria-haspopup="dialog" aria-expanded="false" title="${esc(auth.userName)}" aria-label="Profile: ${esc(auth.userName)}">${face(auth)}</button></header>
  <button id="dlProgress" class="chip" data-download-status hidden></button><main id="main"></main><nav id="tabs">${nav.map(([h,t,i])=>`<a class="nav" href="#/${h}" data-n="${h}">${ic(i)}${t}</a>`).join('')}</nav><div id="miniwrap"></div>`;
- $('#surprise').onclick=surprise;loadFun().catch(()=>{});barState();glassLens($('#top'));loadArt();loadPals();
+ $('#surprise').onclick=surprise;$('#who').onclick=whoMenu;freshFace();loadFun().catch(()=>{});barState();glassLens($('#top'));loadArt();loadPals();
 }
 // The Playground (fun.js): Marquee TV, visuals, sing-along, sound lab, games and film glow. Kept in its own file, loaded after sign-in.
 let funJob=null;
@@ -5928,24 +5952,77 @@ function showWrapped(o){
  $$('[data-wplay]').forEach(b=>b.onclick=async()=>{if(b.dataset.wplay==='top')playTracks(topSongs,0);else{const r=await api(`/Items?${qs({userId:U(),ArtistIds:b.dataset.id,IncludeItemTypes:'Audio',Recursive:true,SortBy:'PlayCount',SortOrder:'Descending',Limit:50})}`);playTracks(r.Items,0)}});
 }
 
+/* ---------- who's signed in ---------- */
+// Everyone else signed in on this device waits in S 'people', each with their own token. Changing person always reloads the page, so
+// nothing held in memory can carry over. What this browser remembers without a name on it (MINE) goes away and comes back with its owner.
+const MINE=['look','lastq','spimpUrl','spimpAuto','albup'];
+const people=()=>S.get('people',[]).filter(p=>p.userId!==auth?.userId);
+function face(p){
+ const src=p.pic&&p.server?`${p.server}/UserImage?${qs({userId:p.userId,tag:p.pic})}`:'';
+ return `<i class="face">${esc([...(p.userName||'?')][0])}${src?`<img src="${esc(src)}" alt="" onerror="this.remove()">`:''}</i>`;
+}
+// The picture can be changed in Jellyfin at any time
+async function freshFace(){
+ const uid=U();if(localMode||!navigator.onLine)return;
+ const u=await api('/Users/Me').catch(()=>null);if(!u?.Id||u.Id!==uid||auth?.userId!==uid||(auth.pic||'')===(u.PrimaryImageTag||''))return;
+ auth.pic=u.PrimaryImageTag||'';S.set('auth',auth);const f=$('#who .face');if(f)f.outerHTML=face(auth);
+}
+// next: someone from people(), or null for the sign-in page. Whoever is here now stays signed in on this device.
+function changePerson(next){
+ if(alb?.phase==='sending'){toast('Your album is still uploading');return}
+ try{
+  const rest=people().filter(p=>p.userId!==next?.userId);
+  if(auth?.token)rest.push({...auth,mine:Object.fromEntries(MINE.map(k=>[k,S.get(k)]))});
+  S.set('people',rest);
+  const {mine,...who}=next||{};
+  MINE.forEach(k=>S.set(k,mine?.[k]??null));
+  S.set('lastuser',next?.userName||'');S.set('auth',next?who:null);
+ }catch{toast('This device has no room to remember another person');return}
+ history.replaceState(null,'','#/home');location.reload();
+}
+function whoMenu(){
+ const b=$('#who'),m=document.createElement('dialog'),others=people();m.className='whoMenu';m.setAttribute('aria-label','Profile');
+ m.innerHTML=`<div><div class="me">${face(auth)}<span><b>${esc(auth.userName)}</b><small>Signed in</small></span></div>
+ ${others.map((p,i)=>`<button value="${i}">${face(p)}Switch to ${esc(p.userName)}</button>`).join('')}<button value="add">${ic('addUser')}Add another person</button><hr>
+ <button value="settings">${ic('gear')}Settings</button><button value="out">${ic('leave')}Sign out</button></div>`;
+ document.body.append(m);b.setAttribute('aria-expanded','true');
+ m.onclose=()=>{m.remove();b.setAttribute('aria-expanded','false')};
+ m.onclick=e=>{
+  if(e.target===m)return m.close();
+  const v=e.target.closest('button')?.value;if(!v)return;
+  m.close();
+  if(v==='settings')location.hash='#/settings';
+  else if(v==='out')logout();
+  else changePerson(v==='add'?null:others[+v]);
+ };
+ m.showModal();glassLens(m);
+}
+
 /* ---------- login ---------- */
 function loginPage(msg){
  setLook();app.innerHTML=`<div id="login"><form id="lf"><div class="wordmark">${wordmark()}</div><small>Your movies, shows and music, from your own server.</small>
+ ${people().length?`<div class="people">${people().map((p,i)=>`<button type="button" data-person="${i}">${face(p)}${esc(p.userName)}</button>`).join('')}</div>`:''}
  <input id="srv" placeholder="Server address" value="${esc(auth?.servers?.[0]||S.get('lastsrv','')||(window.MARQUEE_DEFAULTS?.home||''))}" autocapitalize="off" autocorrect="off">
  <input id="srv2" placeholder="Away address (optional, https://…)" value="${esc(auth?.servers?.[1]||S.get('lastsrv2','')||(window.MARQUEE_DEFAULTS?.away||''))}" autocapitalize="off" autocorrect="off">
  <input id="usr" placeholder="Username" autocomplete="username" autocapitalize="off" value="${esc(S.get('lastuser',''))}"><input id="pw" type="password" placeholder="Password" autocomplete="current-password">
  <button class="btn acc" style="justify-content:center">Sign in</button><div class="err">${esc(msg||'')}</div></form></div>`;
+ $$('[data-person]').forEach(b=>b.onclick=()=>changePerson(people()[+b.dataset.person]));
  $('#lf').onsubmit=async e=>{e.preventDefault();const err=$('.err');err.textContent='';
   const s1=$('#srv').value.trim().replace(/\/$/,''),s2=$('#srv2').value.trim().replace(/\/$/,'');
-  auth={servers:[s1,s2].filter(Boolean)};
+  // Two people on one device need two device ids, or Jellyfin may sign the first one out
+  const kept=S.get('people',[]),again=kept.find(p=>p.userName?.toLowerCase()===$('#usr').value.trim().toLowerCase());
+  const dev=again?again.dev:kept.length?S.get('dev')+'-'+Math.random().toString(36).slice(2,8):undefined;
+  devId=dev||S.get('dev');auth={servers:[s1,s2].filter(Boolean),dev};
   err.textContent='Connecting…';
   if(!await pickServer()){err.textContent="Can't reach the server at either address.";return}
   try{const r=await fetch(base+'/Users/AuthenticateByName',{method:'POST',headers:{'Authorization':hdr(),'Content-Type':'application/json'},body:JSON.stringify({Username:$('#usr').value.trim(),Pw:$('#pw').value})});
    if(!r.ok){err.textContent='Wrong username or password.';return}
-   const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name};S.set('auth',auth);S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',j.User.Name);start()}
+   const j=await r.json();auth={...auth,token:j.AccessToken,userId:j.User.Id,userName:j.User.Name,pic:j.User.PrimaryImageTag||''};S.set('auth',auth);S.set('people',kept.filter(p=>p.userId!==auth.userId));S.set('lastsrv',s1);S.set('lastsrv2',s2);S.set('lastuser',j.User.Name);
+   if(wasHere&&wasHere!==auth.userId)location.reload();else start()}
   catch(x){err.textContent='Sign in failed: '+x.message}};
 }
-function logout(){clearTimeout(pollT);if(auth?.userId)setMovieConversion(false);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];clearArt();songIndex=null;alb=null;S.set('albup',null);loginPage()}
+let wasHere=''; // who this page has been showing; someone else signing in gets a fresh one
+function logout(){clearTimeout(pollT);if(auth?.userId)setMovieConversion(false);if(auth?.userId)saveMovieAddon('');releaseDownloads();localMode=false;cancelMix();if(auth?.token)fetch(base+'/Sessions/Logout',{method:'POST',headers:{Authorization:hdr()}}).catch(()=>{});auth={servers:auth?.servers||[]};S.set('auth',null);audio.pause();Q.list=[];clearArt();songIndex=null;alb=null;MINE.forEach(k=>S.set(k,null));loginPage()}
 
 /* ---------- router ---------- */
 async function route(){
@@ -6000,6 +6077,7 @@ window.addEventListener('keydown',e=>{
 window.addEventListener('hashchange',()=>{if(!vpOpen&&!npOpen){route();if(!location.hash.startsWith('#/item/')||true)window.scrollTo(0,0)}});
 async function start(){
  if(!auth?.token)return loginPage();
+ wasHere=auth.userId;
  savedMovieAddon(); // Move an existing tab's connection before Safari closes it.
  {const l=S.get('look');setLook(l?.user===auth.userId?l:null)}
  app.innerHTML='<div class="loader" style="padding-top:40vh"><i></i></div>';
