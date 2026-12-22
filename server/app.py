@@ -37,6 +37,7 @@ CODE_STAMP = _code_stamp()
 WRAPPED_DIR = os.environ.get("WRAPPED_DIR", "/app/data/wrapped")
 IMPORTS_DIR = os.environ.get("IMPORTS_DIR", "/app/data/imports")
 THEME_DIR = os.environ.get("THEME_DIR", "/app/data/theme")
+LOOKS_FILE = os.environ.get("LOOKS_FILE", "/app/data/looks.json")
 
 ytm = YTMusic()
 _lock = threading.Lock()
@@ -73,6 +74,23 @@ def thumb(t):
         return ""
     u = th[-1]["url"]
     return re.sub(r"=w\d+-h\d+", "=w544-h544", u)
+
+def look_for(user):
+    """Which look a user gets: LOOKS_FILE on the NAS, {"username": {"theme": "...", "home": "..."}}. Never in the repo."""
+    try:
+        with open(LOOKS_FILE) as f:
+            looks = {k.lower(): v for k, v in json.load(f).items()}
+        v = looks.get(str(user.get("Name") or "").lower()) or {}
+    except Exception:
+        v = {}
+    theme = str(v.get("theme") or "")
+    pals = []
+    if re.fullmatch(r"[a-z]{1,20}", theme):
+        try:
+            pals = sorted(n for n in os.listdir(os.path.join(THEME_DIR, "pals-" + theme)) if re.fullmatch(r"[a-z0-9]{1,30}", n))
+        except OSError:
+            pass
+    return {"theme": theme, "home": str(v.get("home") or ""), "pals": pals[:40]}
 
 def image_type(b):
     if b[:8] == b"\x89PNG\r\n\x1a\n":
@@ -1013,6 +1031,14 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)}, 422)
                 except urllib.error.HTTPError as e:
                     return self.send_json({"error": "Spotify said no (%s). Is the playlist public?" % e.code}, 422)
+            if path == "/theme" and method == "GET":
+                return self.send_json(look_for(user))
+            m = re.fullmatch(r"/theme/pal/([a-z0-9]{1,30})", path)
+            if m and method == "GET":
+                look = look_for(user)
+                if m.group(1) not in look["pals"]:
+                    return self.send_json({"error": "no picture"}, 404)
+                return self.send_picture(os.path.join(THEME_DIR, "pals-" + look["theme"], m.group(1)))
             m = re.fullmatch(r"/theme/(logo|hero|loader)", path)
             if m:
                 return self.theme(m.group(1), method, user)
@@ -1146,24 +1172,28 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out.stdout)
 
+    def send_picture(self, f):
+        try:
+            with open(f, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            return self.send_json({"error": "no picture"}, 404)
+        self.send_response(200)
+        self.send_header("Content-Type", image_type(data) or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.cors()
+        self.end_headers()
+        self.wfile.write(data)
+
     def theme(self, slot, method, user):
         """The owner's own theme pictures: files on the NAS, only for signed-in people, never in the repo."""
+        if look_for(user)["theme"] != "kuromi":
+            return self.send_json({"error": "not for this user"}, 403)
         f = os.path.join(THEME_DIR, slot)
         if method == "GET":
-            try:
-                with open(f, "rb") as fh:
-                    data = fh.read()
-            except OSError:
-                return self.send_json({"error": "no picture"}, 404)
-            self.send_response(200)
-            self.send_header("Content-Type", image_type(data) or "application/octet-stream")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "private, no-cache")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.cors()
-            self.end_headers()
-            self.wfile.write(data)
-            return
+            return self.send_picture(f)
         if method == "PUT":
             if not (user.get("Policy") or {}).get("IsAdministrator"):
                 return self.send_json({"error": "Only the owner can change the pictures"}, 403)

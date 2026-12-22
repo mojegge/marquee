@@ -102,7 +102,12 @@ on squash merges too.
   last ~1.5 s. The old live mix (`djStart`/`djExtend`) is only the fallback.
 
 ## Look, home rows and search
-- Theme: Kuromi-inspired black, purple and pink. The repo only holds our own drawn motifs (`HEART`, lace edge).
+- Looks: plain Marquee is the default and the sign-in page. `GET /api/theme` returns `{theme, home}` for the signed-in user from
+  `/app/data/looks.json` on the NAS (usernames stay out of the repo); `setLook()` puts `data-look` on `<html>`. Themes: `kuromi`
+  (dark), `baby` (light pastels). Colours are CSS variables: use `--ink`, `--on`, `--pop`... and never hard-code dark ones.
+- `home: "kids"` swaps Home, Surprise me and empty-search picks for little kids' titles (`kidLevel`). It is a default view, not a lock.
+- A look can have a cast: pictures in `/app/data/theme/pals-<theme>/`, served one by one by `/api/theme/pal/<name>` to users of that look only.
+- The repo only holds our own drawn motifs (`MARKS`, lace edge).
   Never commit character artwork: it belongs to its owner and this repo is public.
 - The owner's own pictures (`ART`: logo, hero, loader) are files on the NAS (`/app/data/theme`), set in Settings and served by
   `GET /api/theme/<slot>` with a token, so they never show on the sign-in page. `PUT` is admin only.
