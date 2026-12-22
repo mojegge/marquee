@@ -33,3 +33,16 @@ test('startup uses requested time, stops when session changes',async()=>{
  await c.auto.restart();
  assert.equal(pos,140000000);assert.equal(c.retries,0);
 });
+test('silent freezes trigger recovery, pauses do not, offline resumes once',()=>{
+ let now=0,tick,count=0;
+ const vid={currentTime:20,isConnected:true,paused:true,restartStream(){count++}};
+ const window=new EventTarget(),V={},navigator={onLine:true};
+ const context={V,vid,window,navigator,Date:{now:()=>now},setInterval(fn){tick=fn},clearInterval(){}};
+ vm.runInNewContext(html.slice(html.indexOf('function guardJellyfinStream'),html.indexOf('function jellyfinRecovery'))+
+ 'this.guard=guardJellyfinStream(V,vid,{cancel(){}},()=>true)',context);
+ now=16000;tick();assert.equal(count,0);
+ vid.paused=false;now+=12000;tick();assert.equal(count,1);
+ navigator.onLine=false;assert(context.guard.defer());now+=18000;tick();assert.equal(count,1);
+ navigator.onLine=true;window.dispatchEvent(new Event('online'));tick();assert.equal(count,2);
+ context.guard.dispose();
+});

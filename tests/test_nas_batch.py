@@ -20,7 +20,7 @@ class Batch(unittest.TestCase):
             added.append(track['title'])
             return {'b':'skipped','c':'failed'}.get(track['title'], 'saved')
         batch.run(state, 'artist', 'artist', catalog, add, lambda: added.append('scan'))
-        self.assertEqual(added, ['a','b','c','d','scan'])
+        self.assertEqual(added, ['a','b','c','c','d','scan'])
         self.assertTrue(state['partial'])
         self.assertEqual((state['saved'],state['skipped'],state['failed']), (2,1,1))
         self.assertEqual(state['processed'], state['total'])

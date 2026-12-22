@@ -47,6 +47,15 @@ def run(state, kind, ident, catalog, add, refresh):
                 outcome = add(track)
             except Exception:
                 outcome = 'failed'
+            if outcome == 'failed' and not state['cancel']:
+                # A second attempt handles short upstream failures without
+                # restarting an entire discography or looping indefinitely.
+                time.sleep(2)
+                if not state['cancel']:
+                    try:
+                        outcome = add(track)
+                    except Exception:
+                        outcome = 'failed'
             state[outcome] += 1
             state['processed'] += 1
         state['phase'] = 'done'
