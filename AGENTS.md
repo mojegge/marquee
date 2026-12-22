@@ -40,6 +40,12 @@ needed, and none should be added to this public repo.
   read a whole upload into memory. Upload state is on disk, so a service restart doesn't lose it.
 - File names from the browser or a zip are hints only. Never build a path from them; use `safe_name()` on the checked artist, album and titles.
 
+## Album covers
+- yt-dlp attaches the video's still picture. `server/covers.py` replaces it with the square cover from YouTube Music, only when artist
+  and album match exactly, and writes `cover.jpg` for the album. `python covers.py` reports old songs with a still, `--apply` repairs them.
+- Stem files are named after a song's size and date: anything that edits a song must rename its stem too (see `swap`).
+  Test: `python -m unittest tests.test_covers`.
+
 ## Spotify import
 - `#/import` page (also opens when a Spotify link is pasted into Search).
   `POST /api/import/spotify {url}` (`server/spotify.py`) reads the public embed
