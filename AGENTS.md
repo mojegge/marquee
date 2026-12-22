@@ -43,7 +43,7 @@ needed, and none should be added to this public repo.
 - Never hide something first and rely on an animation to show it. Everything is off with reduced motion (`still()`).
   Test: `node tests/motion.js`.
 
-- On wide screens (`npWide`) lyrics or the queue sit beside the cover (`.duo`); on phones they take its place. Test: `node tests/side_lyrics.js`.
+- On wide screens (`npWide`, `.wide`) the cover is as big as the height allows (`--cov`; the owner wants it big, so new controls must not eat into it) and lyrics or the queue sit beside the cover (`.duo`); on phones they take its place. Test: `node tests/side_lyrics.js`.
 
 ## Music service (`server/`)
 - `server/app.py` is a small Python service on the NAS (instant YouTube Music
