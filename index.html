@@ -4538,7 +4538,9 @@ function renderNP(){
  blurFade(el);swipeIn('#np');
 }
 /* ---------- swipe the player: left for the next song, right for the previous one, up to open it, down to put it away ---------- */
-const SWIPE_PARTS={'#mini':['.art','.info'],'#np':['.big','.tt','.ta','#verses']},SWIPE_MS=340,GLIDE='cubic-bezier(.22,1,.36,1)';
+const SWIPE_PARTS={'#mini':['.art','.info'],'#np':['.big','.tt','.ta','#verses']},PHONE=matchMedia('(pointer:coarse)').matches;
+// Phones get longer, softer moves (the owner found the computer's speed too fast there)
+const [SWIPE_MS,OPEN_MS,CLOSE_MS,BACK_MS,MELT_MS]=PHONE?[620,700,580,480,1000]:[340,420,320,300,600],GLIDE=PHONE?'cubic-bezier(.32,.72,0,1)':'cubic-bezier(.22,1,.36,1)';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 let swiped=null; // the last skip made by a swipe: the new song slides in from that side, also when the player is redrawn meanwhile
 const swipeBox=el=>el.closest?.('input')?null:el.closest?.('#mini,#np');
@@ -4557,7 +4559,7 @@ function npGlide(el,to,done){
  const finish=()=>{el.glide=null;if(done){el.remove();return}el.style.translate='';el.classList.remove('moving')};
  if(still()||from===to){finish();return}
  el.classList.add('moving');el.style.translate=`0 ${to}px`;
- el.glide=el.animate([{translate:`0 ${from}px`},{translate:`0 ${to}px`}],{duration:done?320:420,easing:GLIDE});
+ el.glide=el.animate([{translate:`0 ${from}px`},{translate:`0 ${to}px`}],{duration:done?CLOSE_MS:OPEN_MS,easing:GLIDE});
  el.glide.onfinish=finish;
 }
 function npLeave(){const el=$('#np');if(el&&!el.leaving)npGlide(el,innerHeight,true)}
@@ -4585,9 +4587,9 @@ function blurFade(el){
  const pic=now.style.backgroundImage,t=performance.now();
  if(el.pic&&el.pic!==pic)el.melt={from:el.pic,at:t};
  el.pic=pic;
- if(!el.melt||t-el.melt.at>=600||still())return;
+ if(!el.melt||t-el.melt.at>=MELT_MS||still())return;
  const old=now.cloneNode();old.style.backgroundImage=el.melt.from;now.before(old);
- const a=now.animate([{opacity:0},{opacity:1}],{duration:600,easing:'ease'});a.currentTime=t-el.melt.at;a.onfinish=()=>old.remove();
+ const a=now.animate([{opacity:0},{opacity:1}],{duration:MELT_MS,easing:'ease'});a.currentTime=t-el.melt.at;a.onfinish=()=>old.remove();
 }
 // d: 1 is the next song, -1 the previous one. Always a whole song, where the back button first restarts the one playing.
 function swipeSkip(d){
@@ -4614,7 +4616,7 @@ document.addEventListener('touchstart',e=>{
  const slide=x=>{for(const part of swipeParts(id)){part.style.translate=x?x+'px 0':'';part.style.opacity=x?Math.max(.3,1-Math.abs(x)/420):''}};
  const back=()=>{ // not far enough: ease back to the middle
   const from=swipeParts(id).map(x=>x.style.translate);slide(0);
-  if(!still())swipeParts(id).forEach((x,i)=>from[i]&&x.animate([{translate:from[i]},{translate:'0 0'}],{duration:300,easing:GLIDE}));
+  if(!still())swipeParts(id).forEach((x,i)=>from[i]&&x.animate([{translate:from[i]},{translate:'0 0'}],{duration:BACK_MS,easing:GLIDE}));
  };
  const move=ev=>{
   if(ev.touches.length>1){end();return}

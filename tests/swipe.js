@@ -35,7 +35,7 @@ const cover=n=>`data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.
   for(let k=1;k<=steps;k++){await touch('touchMove',x+dx*k/steps,y+dy*k/steps);await p.waitForTimeout(wait);if(half&&k===steps)await half()}
   await p.waitForTimeout(hold);await touch('touchEnd');
  }
- const rest=()=>p.waitForTimeout(700);
+ const rest=()=>p.waitForTimeout(1200);
  await swipe(await p.mid('#mini .info'),-120,4);assert.equal(await p.i(),2,'mini left is next');await rest();
  await swipe(await p.mid('#mini .info'),120,4);assert.equal(await p.i(),1,'mini right is previous');await rest();
  await swipe(await p.mid('#mini .info'),-25,0,{hold:200});assert.equal(await p.i(),1,'a nudge does nothing');assert.equal(await p.y(),null);
