@@ -16,3 +16,15 @@ test('queue keeps selection when earlier explicit songs are filtered',()=>{
  ctx.auth.userId='two';
  assert.equal(ctx.filteredQueue(list,1).list.length,3);
 });
+
+test('rating markup stays out of the queue button label',()=>{
+ const rowCtx={auth:null,Q:{list:[],i:0},savedSongs:new Set(),addBtn:()=>''};
+ vm.runInNewContext(html.match(/const esc=.*$/m)[0]+'\n'+
+  html.slice(html.indexOf('function musicRating('),html.indexOf('function card(it,kind)'))+
+  html.slice(html.indexOf('function trackRow('),html.indexOf('function bindTracks(')),rowCtx);
+ for(const yt of [{explicit:true},{clean:true},{}]){
+  const row=rowCtx.trackRow({Id:'test',Name:'A "B" & C',yt},0,false);
+  assert.match(row,/aria-label="Queue options for A &quot;B&quot; &amp; C" data-more>•••<\/button>/);
+  assert.equal((row.match(/class="ex"/g)||[]).length,yt.explicit||yt.clean?1:0);
+ }
+});
