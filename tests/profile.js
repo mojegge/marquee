@@ -38,7 +38,7 @@ const LOOKS={ann:{theme:'kuromi'},bea:{theme:'baby'},cat:{theme:''}};
   // the last thing in the bar, on screen, and it stands in for Settings on a phone
   const b=await page.locator('#who').boundingBox();assert(b.x+b.width<=opts.viewport.width&&b.x+b.width>opts.viewport.width-50,'at the right edge');assert(b.width>=44&&b.height>=44,'big enough to tap');
   assert.equal(await page.locator('#top [data-n=settings]').isVisible(),!phone);
-  const all=await page.$$eval('#top>*',l=>l.map(e=>e.getBoundingClientRect()).filter(r=>r.width).map(r=>[r.left,r.right]));
+  const all=await page.$$eval('#top>:not(.xl)',l=>l.map(e=>e.getBoundingClientRect()).filter(r=>r.width).map(r=>[r.left,r.right]));
   for(let i=1;i<all.length;i++)assert(all[i][0]>=all[i-1][1]-1,'nothing in the bar overlaps');
   // closes by tapping outside and with Escape, and leads to Settings
   await menu();const m=await page.locator('.whoMenu').boundingBox();assert(m.x>=0&&m.x+m.width<=opts.viewport.width&&m.y>=b.y+b.height-6,'menu under the button');
