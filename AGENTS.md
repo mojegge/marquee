@@ -236,3 +236,10 @@ Rooms where every player follows one timeline (`server/together.py`, "watch toge
   `--fill` + `--rims`. Don't add a blur to anything that repeats on a page: dozens of them make phones stutter.
 - `glassLens(el)` bends the page around a panel's rim with an SVG filter. Only Chromium with a mouse gets it; Safari and phones keep `--frost`.
 - Text must stay readable over white and busy posters in all three looks, so check `--gt` (tint) and `--frost` against those before making the glass clearer.
+
+## Christmas look (Settings, per device)
+- A layer over whichever look is on: snow, lights, settled snow and a forest at the end of each page. `setWinter()` puts `data-winter` on `<html>`;
+  Automatic means December to 6 January (`christmas()`). The CSS is the last block of the styles, all under `html[data-winter]`; off must change nothing.
+- `winterArt()` draws every picture as SVG in the look's colours (`WINTER`) and hands them over as `--w-...`. A new look needs a `WINTER` entry.
+- Snow is three big tiles that move with `translate`, not one element per flake, so phones stay smooth. It never covers a film or Now Playing.
+  Test: `node tests/winter.js` (needs Playwright).
