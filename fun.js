@@ -23,7 +23,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .epg .times span{position:absolute;top:2px}
 .epg .chn{position:sticky;left:0;z-index:3;width:var(--ch);flex:none;background:var(--bg);padding-right:8px;display:flex;text-align:left;align-items:stretch}
 .epg .chn>span{flex:1;min-width:0;background:var(--panel2);border-radius:12px;padding:8px 10px;display:flex;flex-direction:column;justify-content:center}
-.epg .chn small{color:var(--dim);font-weight:700;font-size:11px}.epg .chn b{line-height:1.15;font-size:14px}
+.epg .chn small{color:var(--dim);font-weight:700;font-size:11px}.epg .chn b{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.15;font-size:14px}
 .epg .slots{position:relative;width:var(--w);flex:none;overflow:hidden}
 .epg .slot{position:absolute;top:0;bottom:0;border-radius:12px;background:var(--panel);padding:9px 12px;text-align:left;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}
 .epg .slot b,.epg .slot small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.epg .slot small{color:var(--dim);margin-top:3px}
@@ -336,6 +336,24 @@ function slotAt(ch,t){
  let p=(t-ch.anchor)%ch.total;if(p<0)p+=ch.total;let lo=0,hi=ch.items.length-1;while(lo<hi){const m=lo+hi+1>>1;ch.at[m]<=p?lo=m:hi=m-1}
  return{it:ch.items[lo],start:t-p+ch.at[lo],end:t-p+ch.at[lo+1]};
 }
+// Typical slot lengths in minutes when neither the episode nor series has one.
+const kidsRegulars=new Map([['Bluey',7],['Peppa Pig',5],['PAW Patrol',11],['Barbie Dreamhouse Adventures',23],['Phineas and Ferb',11],['Sofia the First',23]]);
+function kidsLineup(shows,day){
+ const regular=[],rotate=[];
+ for(const s of shows){
+  if(kidsRegulars.has(s.Name))regular.push(s);
+  else if(s.RunTimeTicks>=4*6e8&&s.RunTimeTicks<=60*6e8)rotate.push(s);
+ }
+ const names=[...kidsRegulars.keys()];
+ regular.sort((a,b)=>names.indexOf(a.Name)-names.indexOf(b.Name));
+ rotate.sort((a,b)=>fhash(a.Id+day)-fhash(b.Id+day));
+ return regular.concat(rotate).slice(0,12);
+}
+function kidsEpisodes(s,eps){
+ const ticks=s.RunTimeTicks||kidsRegulars.get(s.Name)*6e8;
+ return eps.filter(e=>!e.OfficialRating||LITTLE.test(e.OfficialRating))
+  .map(e=>e.RunTimeTicks?e:{...e,RunTimeTicks:ticks});
+}
 async function tvChannels(){
  const now=Date.now(),wk=WEEK0+Math.floor((now-WEEK0)/WEEK)*WEEK,day=Math.floor(now/864e5)*864e5,key=U()+kidsOnly()+day;
  if(TV.list&&TV.key===key&&now-TV.at<36e5)return TV.list;
@@ -346,9 +364,16 @@ async function tvChannels(){
  // The same film can be in the library twice
  {const seen=new Set();films=films.filter(x=>{const k=x.Name+x.ProductionYear;return !seen.has(k)&&seen.add(k)})}
  const list=(kidsOnly()?KIDCHANNELS:CHANNELS).map(([n,w])=>channel(n,films.filter(typeof w==='function'?w:x=>w.some(g=>(x.Genres||[]).includes(g))),wk)).filter(c=>c.items.length>=4);
- const best=bestOf(shows).slice(0,Math.max(12,shows.length>>1)).sort((a,b)=>fhash(a.Id+day)-fhash(b.Id+day)).slice(0,6);
- const sets=await Promise.all(best.map(s=>api(`/Shows/${s.Id}/Episodes?${qs({userId:U(),EnableImages:true,Limit:400})}`).then(r=>[s,(r.Items||[]).filter(e=>e.LocationType!=='Virtual'&&e.ParentIndexNumber)]).catch(()=>[s,[]])));
- for(const [s,eps] of sets.filter(x=>x[1].length>=5).slice(0,3)){const c=channel(s.Name,eps,0,true);if(c.items.length<5)continue;c.anchor=day-c.at[fhash(s.Id+day)%c.items.length];c.box=true;list.push(c)}
+ const child=kidsOnly();
+ const best=child?kidsLineup(shows,day):bestOf(shows).slice(0,Math.max(12,shows.length>>1)).sort((a,b)=>fhash(a.Id+day)-fhash(b.Id+day)).slice(0,6);
+ const sets=await Promise.all(best.map(s=>api(`/Shows/${s.Id}/Episodes?${qs({userId:U(),EnableImages:!child,Limit:child?100:400})}`).then(r=>[s,(r.Items||[]).filter(e=>e.LocationType!=='Virtual'&&e.ParentIndexNumber)]).catch(()=>[s,[]])));
+ let added=0;
+ for(const [s,eps] of sets){
+  const c=channel(s.Name,child?kidsEpisodes(s,eps):eps,0,true);
+  if(c.items.length<5)continue;
+  c.anchor=day-c.at[fhash(s.Id+day)%c.items.length];c.box=true;list.push(c);
+  if(++added===(child?10:3))break;
+ }
  list.forEach((c,i)=>c.no=i+1);TV.key=key;TV.at=now;return TV.list=list;
 }
 const slotName=it=>it.Type==='Episode'?`S${it.ParentIndexNumber}:E${it.IndexNumber??'?'} · ${it.Name}`:it.Name;
@@ -362,7 +387,7 @@ async function tvGuide(){
   let h='',t=t0+1;for(let n=0;t<t0+span&&n<90;n++){const s=slotAt(c,t),l=Math.max(0,x(s.start)),r=Math.min(w,x(s.end)),on=s.start<=now&&s.end>now;
    h+=`<button class="slot ${on?'now':''}" style="left:${l}px;width:${Math.max(4,r-l-4)}px" ${on?`data-tune="${i}"`:`data-info="${s.it.SeriesId||s.it.Id}"`} title="${esc(slotName(s.it))}"><b>${esc(slotName(s.it))}</b><small>${hhmm(s.start)} – ${hhmm(s.end)}</small></button>`;t=s.end+1}
   return`<div class="line"><button class="chn" data-tune="${i}"><span><small>CH ${String(c.no).padStart(2,'0')}</small><b>${esc(c.name)}</b></span></button><div class="slots">${h}</div></div>`}).join('');
- page('Marquee TV','Always on. Tune in and you land wherever the film is right now. Up and down arrows, or a swipe, change channel.',`<div class="btns" style="margin:0 0 20px"><button class="btn pri" data-tune="${Math.min(TV.i,list.length-1)}">${ic('play')}Turn on the TV</button></div><div class="epg" style="--w:${w}px"><div class="in"><div class="times">${times}</div>${rows}<div class="hand" style="left:calc(var(--ch) + ${x(now)}px)"></div></div></div>`);
+ page('Marquee TV','Always on. Tune in and you land wherever the film or show is right now. Up and down arrows, or a swipe, change channel.',`<div class="btns" style="margin:0 0 20px"><button class="btn pri" data-tune="${Math.min(TV.i,list.length-1)}">${ic('play')}Turn on the TV</button></div><div class="epg" style="--w:${w}px"><div class="in"><div class="times">${times}</div>${rows}<div class="hand" style="left:calc(var(--ch) + ${x(now)}px)"></div></div></div>`);
  main().firstElementChild.onclick=e=>{const b=e.target.closest('[data-tune],[data-info]');if(!b)return;if(b.dataset.tune!==undefined)tune(+b.dataset.tune,true);else location.hash='#/item/'+b.dataset.info};
  clearInterval(TV.guide);TV.guide=setInterval(()=>{if(!onFun('tv')||!$('.epg'))clearInterval(TV.guide);else if(!vpOpen&&!document.hidden&&Date.now()-now>12e4&&$('.epg').scrollLeft<40)tvGuide()},3e4);
 }
