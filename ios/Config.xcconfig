@@ -1,0 +1,5 @@
+// Placeholders. Put your own in for a local build, and don't commit them.
+MARQUEE_HOST = marquee.example.com
+PRODUCT_BUNDLE_IDENTIFIER = org.example.marquee
+MARKETING_VERSION = 2.0.1
+CURRENT_PROJECT_VERSION = 3

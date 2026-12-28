@@ -222,7 +222,8 @@ Rooms where every player follows one timeline (`server/together.py`, "watch toge
 - A window that dies silently stops polling, so `_sweep` clears it. Don't rely on polls alone for that.
 - In a room, anything that plays, pauses or seeks the video must go through `vToggle` / `vSeekTo`, and
   opening another film through `playVideo`, or that screen will simply be pulled back to the room.
-- Tests: `python3 -m unittest tests.test_together`.
+- The iPhone app is in the same rooms (`ios/Marquee/Together.swift`), so keep what the endpoints answer the same for both.
+- Tests: `python3 -m unittest tests.test_together`, and `ios/tests/together.sh` on a Mac.
 
 ## Playground (`fun.js`)
 - Marquee TV, visuals, sing-along, sound lab, Guess the song, Movie match, film crates and film glow live in `fun.js`, loaded by `loadFun()`
