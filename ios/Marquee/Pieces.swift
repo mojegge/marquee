@@ -228,6 +228,8 @@ struct Row: View {
 @MainActor @Observable final class Wayfinder {
     static let shared = Wayfinder()
     var wanted: Item?
+    /// Set once nothing is in front of the tabs any more.
+    var next: Item?
 
     func open(_ item: Item) {
         guard item.online == nil else { wanted = item; return }

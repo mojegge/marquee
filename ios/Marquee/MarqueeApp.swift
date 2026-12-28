@@ -105,8 +105,8 @@ struct MainTabs: View {
         }
         .modifier(MiniPlayerBar(open: $playerOpen, space: space))
         .overlay(alignment: .bottom) { InviteBanner() }
-        .sheet(isPresented: $playerOpen) { NowPlayingView().navigationTransition(.zoom(sourceID: "player", in: space)) }
-        .onChange(of: way.wanted) { if way.wanted != nil { playerOpen = false } }
+        .sheet(isPresented: $playerOpen, onDismiss: goOn) { NowPlayingView().navigationTransition(.zoom(sourceID: "player", in: space)) }
+        .onChange(of: way.wanted) { if playerOpen { playerOpen = false } else { goOn() } }
         #if DEBUG
         .modifier(StageDoor(show: $rehearsed))
         .task { if let f = UserDefaults.standard.string(forKey: "stage").flatMap({ Fun(rawValue: $0) }) { try? await Task.sleep(for: .seconds(8)); rehearsed = f } }
@@ -117,6 +117,9 @@ struct MainTabs: View {
         .task { if UserDefaults.standard.bool(forKey: "goto") { try? await Task.sleep(for: .seconds(18)); if let artist = music.song?.artistPages.first { way.open(artist) } } }
         #endif
     }
+
+    /// The page waits for the player to close, which needs the small player on screen to shrink into.
+    private func goOn() { if let item = way.wanted { way.next = item; way.wanted = nil } }
 
     @ViewBuilder private func page<V: View>(_ tab: Place, @ViewBuilder _ content: () -> V) -> some View {
         let stack = Pages(root: content(), front: place == tab)
@@ -148,7 +151,7 @@ struct Pages<Root: View>: View {
                 .navigationDestination(for: Extra.self) { dressed(ExtraPage(extra: $0)) }
         }
         .environment(\.zoom, space)
-        .onChange(of: way.wanted) { if front, let item = way.wanted { path.append(item); way.wanted = nil } }
+        .onChange(of: way.next) { if front, let item = way.next { path.append(item); way.next = nil } }
         #if DEBUG
         .task { if let id = UserDefaults.standard.string(forKey: "open"), path.isEmpty, let it = try? await Jellyfin.shared.item(id) { path.append(it) } }
         .task { if let id = UserDefaults.standard.string(forKey: "artist"), path.isEmpty { path.append(OnlineCard(id: id, title: "Web Band", kind: "artist").item) } }
