@@ -278,7 +278,6 @@ enum Rehearsal {
         if jf.me == nil {
             do { try await jf.signIn(servers: [server], user: "tester", password: "tester") } catch { print("REHEARSAL sign in failed", error) }
         }
-        if d.bool(forKey: "offline") { while jf.me == nil { try? await Task.sleep(for: .milliseconds(300)) } }
         while !jf.ready, !jf.unreachable { try? await Task.sleep(for: .milliseconds(300)) }
         if let album = d.string(forKey: "album"), let songs = try? await jf.items(["ParentId": album, "IncludeItemTypes": "Audio"]) {
             MusicPlayer.shared.play(songs)

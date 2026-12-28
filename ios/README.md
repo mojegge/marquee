@@ -7,3 +7,14 @@ don't commit them. The GitHub workflow builds with the placeholders, so its unsi
 `CFBundleIdentifier` set in `Info.plist` before it is signed.
 
 `tests/screens.sh` runs the app in the simulator against a pretend server with made-up titles.
+
+## AutoMix
+The server renders each change of song (`GET /api/mixlive`, see `docs/automix.md`). `AutoMix.swift` downloads that and the next song, finds
+where they fit by comparing the sound, and builds the transition plus the rest of the next song as one item. `MusicPlayer` starts it on a second
+`AVQueuePlayer` at an exact host time, so nothing depends on timers and it works with the screen locked. If anything isn't ready or doesn't
+line up, the songs simply play one after another. `MusicPlayer.player` is replaced at every mix: never keep a reference to it.
+`MixCheck.swift` compares both joins with the untouched songs in the simulator (`MIXCHECK` lines in the log).
+
+## Downloads
+`Downloads.swift` keeps songs, covers and lyrics in Application Support, per person, using a background session. When the server can't be
+reached the app opens on them. A file is only kept if it is really sound and as long as the song.
