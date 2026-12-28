@@ -533,3 +533,119 @@ extension Jellyfin {
         }.sorted { ($0.start ?? 0) < ($1.start ?? 0) }
     }
 }
+
+// MARK: Spotify imports
+
+struct SpotifySummary: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let image: String?
+    let count: Int
+    let kind: String?
+}
+
+struct SpotifyList: Decodable, Identifiable {
+    struct Track: Decodable {
+        let title: String
+        let artists: [String]?
+        let lib: String?
+        let yt: OnlineSong?
+    }
+    let id: String
+    let name: String
+    let image: String?
+    let tracks: [Track]
+    let maybeMore: Bool?
+    var jf: String?
+    var url: String?
+    // Preserve the web client's full record, including fields this app doesn't display.
+    var record: Data?
+    var songs: [Item] = []
+    var missing: [Track] = []
+    var hidden = 0
+
+    enum CodingKeys: String, CodingKey { case id, name, image, tracks, maybeMore, jf, url }
+
+    static func accepts(_ input: String) -> Bool {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.range(of: #"^(?:https://(?:spotify\.link|spotify\.app\.link)/[\w-]+|(?:https://open\.spotify\.com/(?:intl-[\w-]+/|embed/)?(?:album|playlist)/|spotify:(?:album|playlist):)[a-zA-Z0-9]{22})/?(?:[?#]\S*)?$"#, options: .regularExpression) != nil
+    }
+}
+
+extension Jellyfin {
+    func spotifyImports() async throws -> [SpotifySummary] {
+        struct Response: Decodable { let imports: [SpotifySummary] }
+        return try JSONDecoder().decode(Response.self, from: await serviceData("/imports")).imports
+    }
+
+    private func importPath(_ id: String) throws -> String {
+        guard id.range(of: "^[A-Za-z0-9]{1,40}$", options: .regularExpression) != nil else { throw Problem("Invalid playlist ID.") }
+        return "/imports/" + id
+    }
+
+    func removeImport(_ id: String) async throws {
+        _ = try await serviceData(importPath(id), method: "DELETE")
+    }
+
+    func spotifyList(saved id: String? = nil, link: String? = nil) async throws -> SpotifyList {
+        guard let owner = me else { throw Problem("Sign in first.") }
+        let data: Data
+        if let link, SpotifyList.accepts(link) {
+            data = try await serviceData("/import/spotify", method: "POST", body: ["url": link], timeout: 180)
+        } else if let id {
+            data = try await serviceData(importPath(id))
+        } else { throw Problem("Paste a public Spotify playlist or album link.") }
+        var result = try JSONDecoder().decode(SpotifyList.self, from: data)
+        guard id == nil || id == result.id else { throw Problem("The playlist changed.") }
+        result.record = data
+        if let link { result.url = link }
+        var library: [String: Item] = [:]
+        let ids = result.tracks.compactMap(\.lib)
+        for start in stride(from: 0, to: ids.count, by: 100) {
+            try Task.checkCancellation()
+            guard me == owner else { throw CancellationError() }
+            let batch = ids.dropFirst(start).prefix(100).joined(separator: ",")
+            let page: ItemList = try await get("/Items", ["userId": owner.userId, "Ids": batch, "Fields": "MediaSources,Tags"])
+            for item in page.items ?? [] where item.type == "Audio" { library[item.id] = item }
+        }
+        guard me == owner else { throw CancellationError() }
+        for track in result.tracks {
+            if let item = track.lib.flatMap({ library[$0] }) ?? track.yt?.item {
+                if hidesExplicit && item.isExplicit { result.hidden += 1 }
+                else { result.songs.append(item) }
+            } else { result.missing.append(track) }
+        }
+        return result
+    }
+
+    func saveImport(_ value: SpotifyList) async throws -> Bool {
+        guard let owner = me, let data = value.record,
+              var body = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Problem("Open this playlist again.") }
+        let path = try importPath(value.id)
+        let ids = allowed(value.songs).filter { $0.online == nil }.map(\.id)
+        var playlist = value.jf
+        var synced = true
+        do {
+            if !ids.isEmpty {
+                if let id = playlist, !id.isEmpty {
+                    guard id.range(of: "^[A-Fa-f0-9-]+$", options: .regularExpression) != nil else { throw Problem("Invalid Jellyfin ID.") }
+                    let route = "/Playlists/\(id)/Items"
+                    let current: ItemList = try await get(route, ["userId": owner.userId])
+                    var seen = Set((current.items ?? []).map(\.id))
+                    let add = ids.filter { seen.insert($0).inserted }
+                    guard me == owner else { throw CancellationError() }
+                    if !add.isEmpty { _ = try await send(route, ["userId": owner.userId, "ids": add.joined(separator: ",")], method: "POST") }
+                } else {
+                    struct Created: Decodable { let id: String }
+                    let created = try await send("/Playlists", method: "POST", body: ["Name": value.name, "Ids": ids, "UserId": owner.userId, "MediaType": "Audio"])
+                    playlist = try Self.decoder.decode(Created.self, from: created).id
+                }
+            }
+        } catch { synced = false }
+        guard me == owner else { throw CancellationError() }
+        body["jf"] = playlist ?? ""
+        body["url"] = value.url
+        _ = try await serviceData(path, method: "PUT", body: body)
+        return synced
+    }
+}
