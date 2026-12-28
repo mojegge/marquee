@@ -68,7 +68,8 @@ final class LookArt {
     private(set) var pals: [UIImage] = []
     @ObservationIgnored private var loaded = ""
     /// What is still to be fetched.
-    @ObservationIgnored private var slots: [Slot] = [], names: [String] = []
+    @ObservationIgnored private var slots: [Slot] = []
+    @ObservationIgnored private var names: [String] = []
 
     func load() async {
         let jf = Jellyfin.shared, look = jf.look, me = jf.me?.userId ?? ""
