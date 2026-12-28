@@ -101,7 +101,8 @@ struct SpotifyImportView: View {
                     .textFieldStyle(.roundedBorder).submitLabel(.go).onSubmit(start)
                 Button("Import", action: start).glassButton(prominent: true).disabled(busy || input.isEmpty)
             }
-            if busy { ProgressView(result == nil ? "Finding songs…" : "Updating…") }
+            // A link pasted in Search sits in a lazy list, which never starts loading a view that has nothing to draw.
+            if busy || link != nil && result == nil && message.isEmpty { ProgressView(result == nil ? "Finding songs…" : "Updating…") }
             if !message.isEmpty {
                 Text(message).font(.callout).foregroundStyle(.secondary)
                 if result == nil && !busy && (savedID != nil || link != nil) {
