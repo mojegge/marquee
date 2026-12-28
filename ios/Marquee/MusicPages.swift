@@ -21,6 +21,7 @@ struct MusicView: View {
                     }
                 }.padding(.horizontal, 18).padding(.vertical, 6)
             }
+            if part == .playlists { SpotifyShelf() }
             switch part {
             case .start: LazyVStack(alignment: .leading, spacing: 26) { ForEach(shelves) { Row(title: $0.title, items: $0.items, shape: $0.shape) } }.padding(.top, 8)
             case .songs:
@@ -34,10 +35,14 @@ struct MusicView: View {
             }
             if busy { ProgressView().padding(30) }
             else if let problem { LoadProblem(text: problem) { Task { await load() } } }
-            else if done, part == .start ? shelves.allSatisfy(\.items.isEmpty) : items.isEmpty { ContentUnavailableView("Nothing here yet", systemImage: "music.note").padding(.top, 40) }
+            else if done, part != .playlists, part == .start ? shelves.allSatisfy(\.items.isEmpty) : items.isEmpty { ContentUnavailableView("Nothing here yet", systemImage: "music.note").padding(.top, 40) }
         }
         .navigationTitle("Music")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { shuffleAll() } label: { Image(systemName: "shuffle") }.accessibilityLabel("Shuffle everything") } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { SpotifyImportView() } label: { Label("Import from Spotify", systemImage: "square.and.arrow.down") }
+            }
+            ToolbarItem(placement: .topBarTrailing) { Button { shuffleAll() } label: { Image(systemName: "shuffle") }.accessibilityLabel("Shuffle everything") } }
         .task(id: part) { if loadedFor != part || problem != nil { await reload() } }
         .refreshable { await reload() }
     }
