@@ -302,7 +302,7 @@ struct CollectionPage: View {
             let all = c.seen == c.have.count, back = ([next] + c.items).first { $0.backdropImageTags?.isEmpty == false }
             Group { if let back { Artwork(item: back, kind: .backdrop, width: 1280) } else { theme.panel } }
                 .containerRelativeFrame(.vertical) { height, _ in max(280, height * 0.4) }
-                .overlay { LinearGradient(colors: [.clear, theme.background], startPoint: .center, endPoint: .bottom) }
+                .overlay { Fade() }
             VStack(alignment: .leading, spacing: 10) {
                 Text(set.name).font(.largeTitle.weight(.heavy))
                 Text(CollectionCard.facts(c)).font(.subheadline).foregroundStyle(.secondary)

@@ -143,8 +143,10 @@ struct WordsView: View {
     }
     private func side(_ text: String) -> some View { Text(text).font(.system(size: 22, weight: .bold, design: .rounded)).opacity(0.45) }
     private func current(_ text: String, _ done: Double) -> some View {
-        Text(text).font(.system(size: 42, weight: .heavy, design: .rounded)).minimumScaleFactor(0.5)
-            .foregroundStyle(LinearGradient(stops: [.init(color: theme.accent, location: done), .init(color: .white, location: min(1, done + 0.02))], startPoint: .leading, endPoint: .trailing))
+        // Letter by letter, so that a long line fills one row after the other.
+        let sung = Int((Double(text.count) * done).rounded())
+        return Text("\(Text(text.prefix(sung)).foregroundStyle(theme.accent))\(Text(text.dropFirst(sung)).foregroundStyle(.white))")
+            .font(.system(size: 42, weight: .heavy, design: .rounded)).minimumScaleFactor(0.5)
     }
 }
 

@@ -36,7 +36,7 @@ struct TitlePage: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Artwork(item: it, kind: it.backdropImageTags?.isEmpty == false ? .backdrop : .poster, width: 1280)
                         .containerRelativeFrame(.vertical) { height, _ in max(300, height * 0.45) }
-                        .overlay { LinearGradient(colors: [.clear, theme.background], startPoint: .center, endPoint: .bottom) }
+                        .overlay { Fade() }
                     details(it).padding(.horizontal, 18)
                     if it.type == "Series" { episodeList }
                     Row(title: "More like this", items: similar)
