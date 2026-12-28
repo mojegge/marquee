@@ -27,6 +27,7 @@ shot movies 12 -tab movies
 shot music 14 -tab music -album al0
 shot player 22 -tab music -album al0 -player YES
 shot search 14 -tab search -find tune
+shot spotify 8 -tab search -find spotify:playlist:0123456789012345678901
 shot video 14 -film m0
 shot converted 20 -film m1
 shot mix 45 -tab music -album almix -seek 50 -player YES
