@@ -80,9 +80,28 @@ final class VideoPlayer: NSObject {
         throw Problem("There is no episode to play.")
     }
 
-    private func open(_ item: Item, from start: Double?, choice: Choice, converted: Bool) async throws {
+    /// How a title will reach the phone.
+    struct Stream {
+        var url: URL
+        var source: MediaSource
+        var session: String
+        var method: String
+        var audio: Int?
+        var subtitle: Int
+        /// Subtitles for the app to draw. Nil when there are none, or when the server draws them into the picture.
+        var track: MediaStream?
+
+        @MainActor func playerItem(_ item: Item) -> AVPlayerItem {
+            // Jellyfin sends on-demand titles as "application/force-download", which iOS refuses to play, so say what they are.
+            let media = AVPlayerItem(asset: AVURLAsset(url: url, options: method == "DirectPlay" ? [AVURLAssetOverrideMIMETypeKey: "video/mp4"] : nil))
+            media.externalMetadata = VideoPlayer.metadata(item)
+            return media
+        }
+    }
+
+    /// Works out the best way to play a title. Marquee TV uses it too.
+    static func stream(_ item: Item, from start: Double, choice: Choice = Choice(), converted: Bool = false) async throws -> Stream {
         let jf = Jellyfin.shared
-        let start = start ?? item.resumeSeconds
         let bitrate = 140_000_000
         func ask(audio: Int?, subtitle: Int?, direct: Bool, source: String?) async throws -> PlaybackInfo {
             var body: [String: Any] = [
@@ -116,17 +135,22 @@ final class VideoPlayer: NSObject {
             method = "Transcode"
         }
         guard let url else { throw Problem("The server can't play this one.") }
+        return Stream(url: url, source: source, session: info.playSessionId ?? "", method: method, audio: audio, subtitle: subtitle, track: burned ? nil : track)
+    }
+
+    private func open(_ item: Item, from start: Double?, choice: Choice, converted: Bool) async throws {
+        let jf = Jellyfin.shared
+        let start = start ?? item.resumeSeconds
+        let stream = try await Self.stream(item, from: start, choice: choice, converted: converted)
         try Task.checkCancellation()
 
         finish(leaving: false)
         MusicPlayer.shared.pause()
         MusicPlayer.shared.remote(on: false)
-        now = Playing(item: item, source: source, session: info.playSessionId ?? "", method: method, audio: audio, subtitle: subtitle, choice: choice, start: start)
+        now = Playing(item: item, source: stream.source, session: stream.session, method: stream.method, audio: stream.audio, subtitle: stream.subtitle, choice: choice, start: start)
         reported = start
 
-        // Jellyfin sends on-demand titles as "application/force-download", which iOS refuses to play, so say what they are.
-        let media = AVPlayerItem(asset: AVURLAsset(url: url, options: method == "DirectPlay" ? [AVURLAssetOverrideMIMETypeKey: "video/mp4"] : nil))
-        media.externalMetadata = Self.metadata(item)
+        let media = stream.playerItem(item)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         player.replaceCurrentItem(with: media)
@@ -141,7 +165,7 @@ final class VideoPlayer: NSObject {
 
         caption.text = nil
         subtitles = nil
-        if let track, !burned { subtitles = SubtitleReader(item: item.id, source: source, track: track, from: start) }
+        if let track = stream.track { subtitles = SubtitleReader(item: item.id, source: stream.source, track: track, from: start) }
         present()
         player.play()
         report("", extra: ["CanSeek": true])

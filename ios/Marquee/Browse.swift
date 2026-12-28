@@ -75,7 +75,7 @@ struct HomeView: View {
         ScrollView {
             if let problem, !loaded { LoadProblem(text: problem) { Task { await load() } } }
             else if !loaded { Loading().padding(.top, 240) }
-            else { ShelvesView(hero: hero, first: watching, shelves: more) { CollectionsRow() } }
+            else { ShelvesView(hero: hero, first: watching, shelves: more) { PlaygroundRow(); CollectionsRow() } }
         }
         .ignoresSafeArea(edges: hero.isEmpty ? [] : .top)
         .navigationBarTitleDisplayMode(.inline)
@@ -156,7 +156,7 @@ struct KidsHomeView: View {
         ScrollView {
             if let problem, shelves.isEmpty { LoadProblem(text: problem) { Task { await load() } } }
             else if shelves.isEmpty { Loading().padding(.top, 240) }
-            else { ShelvesView(hero: hero, first: Array(shelves.prefix(2)), shelves: Array(shelves.dropFirst(2))) { CollectionsRow() } }
+            else { ShelvesView(hero: hero, first: Array(shelves.prefix(2)), shelves: Array(shelves.dropFirst(2))) { PlaygroundRow(); CollectionsRow() } }
         }
         .ignoresSafeArea(edges: hero.isEmpty ? [] : .top)
         .navigationBarTitleDisplayMode(.inline)
@@ -167,12 +167,15 @@ struct KidsHomeView: View {
     }
 
     enum Level { case little, bigger }
+    static func little(_ rating: String) -> Bool {
+        rating.range(of: "^(?:(?:GB|UK|IE)-)?(?:U|UC)$|^(?:US-)?(?:G|TV-Y|TV-G)$", options: [.regularExpression, .caseInsensitive]) != nil
+    }
     static func level(_ it: Item) -> Level? {
         let genres = Set(it.genres ?? []), rating = (it.officialRating ?? "").trimmingCharacters(in: .whitespaces)
         func has(_ g: String...) -> Bool { !genres.isDisjoint(with: g) }
         func rated(_ pattern: String) -> Bool { rating.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
         if has("Horror", "Thriller", "War", "Crime") { return nil }
-        let little = rated("^(?:(?:GB|UK|IE)-)?(?:U|UC)$|^(?:US-)?(?:G|TV-Y|TV-G)$")
+        let little = little(rating)
         let bigger = rated("^(?:(?:GB|UK|IE)-)?PG$|^(?:US-)?(?:PG|TV-Y7|TV-PG)$")
         if little, has("Animation", "Kids", "Children") || has("Family") && !has("Drama", "Biography", "Romance", "History") { return .little }
         if little || bigger {

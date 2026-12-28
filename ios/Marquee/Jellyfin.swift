@@ -26,6 +26,7 @@ struct Item: Decodable, Identifiable, Hashable {
     var overview: String?
     var productionYear: Int?
     var endDate: String?
+    var premiereDate: String?
     var officialRating: String?
     var communityRating: Double?
     var criticRating: Double?

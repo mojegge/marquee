@@ -57,6 +57,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/System/Info/Public": return self.out({"ServerName": "Pretend"})
         if p == "/Users/AuthenticateByName": return self.out({"AccessToken": "pretend", "User": {"Id": "u1", "Name": "Tester"}})
         if "/hls/" not in p and 'pretend' not in self.headers.get("Authorization", "") + self.headers.get("X-Emby-Token", "") + u.query and "/Images/" not in p: return self.out({}, code=401)
+        if p == "/api/match" and self.command == "GET": return self.out({"rooms": [{"code": "ABCDE", "host": "Robin", "kids": True, "count": 8}]})
+        if p.startswith("/api/match"): return self.out({"code": "ABCDE", "items": [f"m{n}" for n in range(8)], "kids": True, "people": [{"name": "Tester", "done": 1, "me": True}, {"name": "Robin", "done": 3, "me": False}], "mine": {"m0": True}, "matches": ["m0"]})
         if p == "/api/theme": return self.out({"theme": os.environ.get("THEME", ""), "home": os.environ.get("HOMEPAGE", ""), "pals": ["one", "two", "three", "four"] if os.environ.get("THEME") == "baby" else []})
         if re.match(r"/api/theme/(pal/\w+|logo|hero|loader)$", p): return self.file("pal.png", "image/png")
         if p == "/api/music-filter": return self.out({"enabled": True})

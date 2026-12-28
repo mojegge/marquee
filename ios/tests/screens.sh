@@ -30,6 +30,12 @@ shot search 14 -tab search -find tune
 shot collections 14 -go collections -winter off
 shot collection 14 -go spider-man
 shot plain 20 -tab home -winter off
+shot playground 12 -go playground
+shot match 12 -go ABCDE
+shot crate 18 -go crate -spin YES
+shot quiz 16 -tab music -go quiz
+shot tv 14 -go tv
+shot tv-on 20 -go tv -tune YES
 serve kuromi ""
 shot kuromi 25 -tab home -winter off
 shot kuromi-winter 25 -tab home -winter on

@@ -123,10 +123,13 @@ struct Pages<Root: View>: View {
 
 /// Pages that aren't about one title.
 enum Extra: Hashable {
-    case collections, collection(String)
+    case collections, collection(String), playground, fun(Fun), match(String)
 
     init?(_ name: String) {
         if name == "collections" { self = .collections }
+        else if name == "playground" { self = .playground }
+        else if let fun = Fun(rawValue: name) { self = .fun(fun) }
+        else if name == "ABCDE" { self = .match(name) } // the simulator checks' game
         else if FilmCollection.all.contains(where: { $0.id == name }) { self = .collection(name) } else { return nil }
     }
 }
@@ -137,6 +140,9 @@ struct ExtraPage: View {
         switch extra {
         case .collections: CollectionsPage()
         case .collection(let id): if let set = FilmCollection.all.first(where: { $0.id == id }) { CollectionPage(set: set) }
+        case .playground: PlaygroundPage()
+        case .fun(let fun): FunPage(fun: fun)
+        case .match(let code): MatchGame(code: code)
         }
     }
 }
