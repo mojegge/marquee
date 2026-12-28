@@ -29,9 +29,9 @@ for s in (1, 2):
         add(f"e{s}{e}", f"Chapter {e}", "Episode", SeriesId="s0", SeriesName="Lighthouse Keepers", SeasonId=f"se{s}", ParentIndexNumber=s, IndexNumber=e, RunTimeTicks=200000000, Overview="Something happens in this one.",
             MediaSources=items["m1"]["MediaSources"])
 for a in range(4):
-    add(f"al{a}", ["Slow Weather", "Glass Garden", "Neon Postcards", "Low Tide"][a], "MusicAlbum", AlbumArtist="The Examples", ProductionYear=2020+a)
+    add(f"al{a}", ["Slow Weather", "Glass Garden", "Neon Postcards", "Low Tide"][a], "MusicAlbum", AlbumArtist="The Examples", AlbumArtists=[{"Name": "The Examples", "Id": "ar0"}], ProductionYear=2020+a)
     for n in range(5):
-        add(f"au{a}{n}", ["Morning Static", "Paper Boats", "Undertow", "Long Way Round", "Afterglow"][n], "Audio", Artists=["The Examples"], AlbumArtist="The Examples", Album=items[f"al{a}"]["Name"], AlbumId=f"al{a}", AlbumPrimaryImageTag="t",
+        add(f"au{a}{n}", ["Morning Static", "Paper Boats", "Undertow", "Long Way Round", "Afterglow"][n], "Audio", Artists=["The Examples"], ArtistItems=[{"Name": "The Examples", "Id": "ar0"}], AlbumArtist="The Examples", Album=items[f"al{a}"]["Name"], AlbumId=f"al{a}", AlbumPrimaryImageTag="t",
             IndexNumber=n+1, RunTimeTicks=80000000, Tags=["Explicit"] if n == 1 else [], ImageTags={})
 add("almix", "Two Songs", "MusicAlbum", AlbumArtist="The Testers", ProductionYear=2026)
 for n, (i, t, s) in enumerate([("mixa", "Leaving", 76), ("mixb", "Arriving", 70)]):
@@ -85,7 +85,7 @@ class H(BaseHTTPRequestHandler):
                      "albums": [card("album", n, f"Web Album {n + 1}", artist="Web Band", year="2024", explicit=n == 1) for n in range(3)]}
             if q["kind"] in found: return self.out({"results": found[q["kind"]]})
             return self.out({"title": "Web Band", "thumb": "", "artist": "", "partial": False, "albums": found["albums"], "singles": [card("album", 9, "Web Single", year="2025")],
-                             "tracks": [{"videoId": f"web{n}", "title": f"Web Song {n + 1}", "artists": ["Web Band"], "album": "Web Album 1", "duration": 8, "thumb": "", "explicit": n == 2} for n in range(30)]})
+                             "tracks": [{"videoId": f"web{n}", "title": f"Web Song {n + 1}", "artists": ["Web Band"], "album": "Web Album 1", "duration": 8, "thumb": "", "explicit": n == 2, "artistId": "artist0", "albumId": "album0"} for n in range(30)]})
         # A real transition between the two test songs, made by server/render.py.
         if p == "/api/mixlive":
             if (q.get("from"), q.get("to")) != ("mixa", "mixb"): return self.out({"error": "no mix"}, code=500)

@@ -86,6 +86,8 @@ struct MainTabs: View {
     @State private var place = Place(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .home
     @State private var music = MusicPlayer.shared
     @State private var playerOpen = false
+    @State private var way = Wayfinder.shared
+    @Namespace private var space
     #if DEBUG
     @State private var rehearsed: Fun?
     #endif
@@ -94,16 +96,17 @@ struct MainTabs: View {
     var body: some View {
         TabView(selection: $place) {
             Tab("Home", systemImage: "house.fill", value: Place.home) {
-                page { if jf.look.home == "kids" { KidsHomeView() } else { HomeView(go: { place = $0 }) } }
+                page(.home) { if jf.look.home == "kids" { KidsHomeView() } else { HomeView(go: { place = $0 }) } }
             }
-            Tab("Movies", systemImage: "film.fill", value: Place.movies) { page { LibraryView(kind: .movies) } }
-            Tab("Shows", systemImage: "tv.fill", value: Place.shows) { page { LibraryView(kind: .shows) } }
-            Tab("Music", systemImage: "music.note", value: Place.music) { page { MusicView() } }
-            Tab(value: Place.search, role: .search) { page { SearchView() } }
+            Tab("Movies", systemImage: "film.fill", value: Place.movies) { page(.movies) { LibraryView(kind: .movies) } }
+            Tab("Shows", systemImage: "tv.fill", value: Place.shows) { page(.shows) { LibraryView(kind: .shows) } }
+            Tab("Music", systemImage: "music.note", value: Place.music) { page(.music) { MusicView() } }
+            Tab(value: Place.search, role: .search) { page(.search) { SearchView() } }
         }
-        .modifier(MiniPlayerBar(open: $playerOpen))
+        .modifier(MiniPlayerBar(open: $playerOpen, space: space))
         .overlay(alignment: .bottom) { InviteBanner() }
-        .sheet(isPresented: $playerOpen) { NowPlayingView() }
+        .sheet(isPresented: $playerOpen) { NowPlayingView().navigationTransition(.zoom(sourceID: "player", in: space)) }
+        .onChange(of: way.wanted) { if way.wanted != nil { playerOpen = false } }
         #if DEBUG
         .modifier(StageDoor(show: $rehearsed))
         .task { if let f = UserDefaults.standard.string(forKey: "stage").flatMap({ Fun(rawValue: $0) }) { try? await Task.sleep(for: .seconds(8)); rehearsed = f } }
@@ -111,15 +114,16 @@ struct MainTabs: View {
         .onChange(of: music.song == nil) { if music.song == nil { playerOpen = false } }
         #if DEBUG
         .task { if UserDefaults.standard.bool(forKey: "player") { try? await Task.sleep(for: .seconds(12)); playerOpen = true } }
+        .task { if UserDefaults.standard.bool(forKey: "goto") { try? await Task.sleep(for: .seconds(18)); if let artist = music.song?.artistPages.first { way.open(artist) } } }
         #endif
     }
 
-    @ViewBuilder private func page<V: View>(@ViewBuilder _ content: () -> V) -> some View {
-        let stack = Pages(root: content())
+    @ViewBuilder private func page<V: View>(_ tab: Place, @ViewBuilder _ content: () -> V) -> some View {
+        let stack = Pages(root: content(), front: place == tab)
         if #available(iOS 26.0, *) { stack } else {
             stack.safeAreaInset(edge: .bottom) {
                 if music.song != nil {
-                    MiniPlayer(open: $playerOpen).frame(height: 56).background(.regularMaterial, in: .rect(cornerRadius: 16)).padding(.horizontal, 10).padding(.bottom, 6)
+                    MiniPlayer(open: $playerOpen, space: space).frame(height: 56).background(.regularMaterial, in: .rect(cornerRadius: 16)).padding(.horizontal, 10).padding(.bottom, 6)
                 }
             }
         }
@@ -129,15 +133,22 @@ struct MainTabs: View {
 /// A stack of pages, where tapping anything opens it.
 struct Pages<Root: View>: View {
     let root: Root
+    /// Whether this is the tab on screen, which is where "Go to artist" and the like open.
+    let front: Bool
     @State private var path = NavigationPath()
+    @State private var way = Wayfinder.shared
+    @Namespace private var space
     @Environment(\.theme) private var theme
 
     var body: some View {
         NavigationStack(path: $path) {
             dressed(root)
                 .navigationDestination(for: Item.self) { dressed(ItemPage(item: $0)) }
+                .navigationDestination(for: Opened.self) { dressed(ItemPage(item: $0.item)).navigationTransition(.zoom(sourceID: $0.source, in: space)) }
                 .navigationDestination(for: Extra.self) { dressed(ExtraPage(extra: $0)) }
         }
+        .environment(\.zoom, space)
+        .onChange(of: way.wanted) { if front, let item = way.wanted { path.append(item); way.wanted = nil } }
         #if DEBUG
         .task { if let id = UserDefaults.standard.string(forKey: "open"), path.isEmpty, let it = try? await Jellyfin.shared.item(id) { path.append(it) } }
         .task { if let id = UserDefaults.standard.string(forKey: "artist"), path.isEmpty { path.append(OnlineCard(id: id, title: "Web Band", kind: "artist").item) } }
@@ -181,14 +192,15 @@ struct ExtraPage: View {
 /// Apple's glass bar above the tabs, which shrinks next to them as you scroll.
 struct MiniPlayerBar: ViewModifier {
     @Binding var open: Bool
+    let space: Namespace.ID
     @State private var music = MusicPlayer.shared
 
     func body(content: Content) -> some View {
         if #available(iOS 26.1, *) {
             content.tabBarMinimizeBehavior(.onScrollDown)
-                .tabViewBottomAccessory(isEnabled: music.song != nil) { MiniPlayer(open: $open) }
+                .tabViewBottomAccessory(isEnabled: music.song != nil) { MiniPlayer(open: $open, space: space) }
         } else if #available(iOS 26.0, *) {
-            content.tabBarMinimizeBehavior(.onScrollDown).tabViewBottomAccessory { MiniPlayer(open: $open) }
+            content.tabBarMinimizeBehavior(.onScrollDown).tabViewBottomAccessory { MiniPlayer(open: $open, space: space) }
         } else {
             content
         }
@@ -197,6 +209,7 @@ struct MiniPlayerBar: ViewModifier {
 
 struct MiniPlayer: View {
     @Binding var open: Bool
+    let space: Namespace.ID
     @State private var music = MusicPlayer.shared
 
     var body: some View {
@@ -205,6 +218,7 @@ struct MiniPlayer: View {
                 Button { open = true } label: {
                     HStack(spacing: 10) {
                         Artwork(item: song, kind: .poster, width: 120).frame(width: 34, height: 34).clipShape(.rect(cornerRadius: 7))
+                            .matchedTransitionSource(id: "player", in: space)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(song.title).font(.subheadline.weight(.semibold))
                             Text(song.artistLine).font(.caption).foregroundStyle(.secondary)
@@ -213,7 +227,7 @@ struct MiniPlayer: View {
                     }.contentShape(.rect)
                 }
                 .accessibilityHint("Opens the player")
-                Button { music.toggle() } label: { Image(systemName: music.playing ? "pause.fill" : "play.fill").font(.title3).frame(width: 40, height: 40) }
+                Button { music.toggle() } label: { PlayIcon(playing: music.playing).font(.title3).frame(width: 40, height: 40) }
                     .accessibilityLabel(music.playing ? "Pause" : "Play")
                 Button { music.next() } label: { Image(systemName: "forward.fill").font(.body).frame(width: 36, height: 40) }
                     .accessibilityLabel("Next song")

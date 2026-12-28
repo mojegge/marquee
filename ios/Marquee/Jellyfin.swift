@@ -137,6 +137,8 @@ struct OnlineSong: Codable, Hashable {
     var thumb: String?
     var explicit: Bool?
     var clean: Bool?
+    var artistId: String?
+    var albumId: String?
 
     var item: Item {
         var it = Item(id: "yt:" + videoId)
@@ -180,6 +182,46 @@ struct OnlinePage: Decodable {
     var singles: [OnlineCard]?
     var tracks: [OnlineSong]?
     var partial: Bool?
+}
+
+// MARK: From a song or an album to its artist and album
+
+extension Item {
+    /// The artists of a song or an album, as pages that can be opened.
+    var artistPages: [Item] {
+        if let online {
+            guard let id = online.artistId, !id.isEmpty else { return [] }
+            return [OnlineCard(id: id, title: online.artists?.first, kind: "artist").item]
+        }
+        guard type == "Audio" || type == "MusicAlbum" else { return [] }
+        let people = type == "Audio" && artistItems?.isEmpty == false ? artistItems : albumArtists
+        return (people ?? []).compactMap { person in
+            guard let id = person.id else { return nil }
+            var it = Item(id: id)
+            it.name = person.name
+            it.type = "MusicArtist"
+            return it
+        }
+    }
+
+    /// The album or single a song is on.
+    var albumPage: Item? {
+        guard type == "Audio" else { return nil }
+        if let online {
+            guard let id = online.albumId, !id.isEmpty else { return nil }
+            return OnlineCard(id: id, title: online.album, kind: "album", thumb: online.thumb, artist: online.artists?.first).item
+        }
+        guard let albumId else { return nil }
+        var it = Item(id: albumId)
+        it.name = album
+        it.type = "MusicAlbum"
+        it.albumArtist = albumArtist
+        it.imageTags = albumPrimaryImageTag.map { ["Primary": $0] }
+        return it
+    }
+
+    /// A single is named after its song.
+    var isSingle: Bool { album?.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
 }
 
 // MARK: Who is signed in

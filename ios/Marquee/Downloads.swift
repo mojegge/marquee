@@ -450,6 +450,7 @@ struct OfflineView: View {
     let retry: () async -> Void
     @State private var music = MusicPlayer.shared
     @State private var playerOpen = false
+    @Namespace private var space
     @State private var trying = false
     @Environment(\.theme) private var theme
 
@@ -465,8 +466,8 @@ struct OfflineView: View {
                 }
         }
         .safeAreaInset(edge: .bottom) {
-            if music.song != nil { MiniPlayer(open: $playerOpen).frame(height: 56).glass(in: .rect(cornerRadius: 18)).padding(.horizontal, 12).padding(.bottom, 4) }
+            if music.song != nil { MiniPlayer(open: $playerOpen, space: space).frame(height: 56).glass(in: .rect(cornerRadius: 18)).padding(.horizontal, 12).padding(.bottom, 4) }
         }
-        .sheet(isPresented: $playerOpen) { NowPlayingView() }
+        .sheet(isPresented: $playerOpen) { NowPlayingView().navigationTransition(.zoom(sourceID: "player", in: space)) }
     }
 }
