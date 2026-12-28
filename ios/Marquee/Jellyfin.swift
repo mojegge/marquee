@@ -251,13 +251,14 @@ final class Jellyfin {
     }
 
     @discardableResult
-    private func send(_ path: String, _ values: [String: Any?] = [:], method: String = "GET", body: [String: Any]? = nil) async throws -> Data {
+    private func send(_ path: String, _ values: [String: Any?] = [:], method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval = 25) async throws -> Data {
         guard let me else { throw Problem("Sign in first.") }
         let query = Self.query(values)
         func attempt() async throws -> (Data, URLResponse) {
             guard let url = URL(string: base + path + (query.isEmpty ? "" : "?" + query)) else { throw Problem("That server address doesn't look right.") }
             var r = URLRequest(url: url)
             r.httpMethod = method
+            r.timeoutInterval = timeout
             r.setValue(authorization(token: me.token, device: me.device), forHTTPHeaderField: "Authorization")
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if let body { r.httpBody = try JSONSerialization.data(withJSONObject: body) }
@@ -306,7 +307,7 @@ final class Jellyfin {
         try await send("/UserPlayedItems/\(id)", ["userId": me?.userId], method: on ? "POST" : "DELETE")
     }
     func playbackInfo(_ id: String, _ body: [String: Any]) async throws -> PlaybackInfo {
-        try Self.decoder.decode(PlaybackInfo.self, from: await send("/Items/\(id)/PlaybackInfo", ["userId": me?.userId], method: "POST", body: body))
+        try Self.decoder.decode(PlaybackInfo.self, from: await send("/Items/\(id)/PlaybackInfo", ["userId": me?.userId], method: "POST", body: body, timeout: 120)) // on-demand titles can take a minute to answer
     }
     func stopConverting(_ playSession: String) async {
         _ = try? await send("/Videos/ActiveEncodings", ["DeviceId": me?.device, "PlaySessionId": playSession], method: "DELETE")
@@ -476,19 +477,23 @@ final class Jellyfin {
         }
     }
 
-    func songURL(_ song: Item) -> URL? {
+    // Links carry the sign-in as ApiKey: newer Jellyfin servers refuse the older api_key. Marquee's own service still uses api_key.
+
+    /// `original` skips Jellyfin's choosing and takes the file as it is, for when the first way fails.
+    func songURL(_ song: Item, original: Bool = false) -> URL? {
         guard let me else { return nil }
         if let online = song.online { return URL(string: "\(service)/stream/\(online.videoId)?" + Self.query(["api_key": me.token])) }
+        if original { return URL(string: "\(base)/Audio/\(song.id)/stream?" + Self.query(["Static": true, "DeviceId": me.device, "ApiKey": me.token])) }
         // The original file when iOS can play it. Anything else (Opus, for one) arrives as AAC in pieces, so skipping around still works.
         return URL(string: "\(base)/Audio/\(song.id)/universal?" + Self.query([
-            "UserId": me.userId, "DeviceId": me.device, "api_key": me.token, "MaxStreamingBitrate": 140_000_000,
+            "UserId": me.userId, "DeviceId": me.device, "ApiKey": me.token, "MaxStreamingBitrate": 140_000_000,
             "Container": "mp3,aac,m4a|aac,m4a|alac,m4b|aac,flac,wav", "TranscodingContainer": "ts", "TranscodingProtocol": "hls",
             "AudioCodec": "aac", "AudioBitRate": 256_000, "EnableRedirection": false, "EnableRemoteMedia": false]))
     }
 
     func fileURL(_ id: String, _ source: MediaSource, _ playSession: String?) -> URL? {
         URL(string: "\(base)/Videos/\(id)/stream?" + Self.query([
-            "Static": true, "MediaSourceId": source.id, "DeviceId": me?.device, "api_key": me?.token, "Tag": source.eTag, "PlaySessionId": playSession]))
+            "Static": true, "MediaSourceId": source.id, "DeviceId": me?.device, "ApiKey": me?.token, "Tag": source.eTag, "PlaySessionId": playSession]))
     }
 }
 
