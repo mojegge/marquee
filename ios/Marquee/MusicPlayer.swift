@@ -30,9 +30,12 @@ final class MusicPlayer {
     @ObservationIgnored private var original: [Item] = []
     /// The next song, already loading so there is no gap.
     @ObservationIgnored private var upcoming: (item: AVPlayerItem, index: Int)?
+    @ObservationIgnored private var current: AVPlayerItem?
     @ObservationIgnored private var watchers: [NSKeyValueObservation] = []
     @ObservationIgnored private var failure: NSKeyValueObservation?
     @ObservationIgnored private var art: (id: String, image: UIImage)?
+    /// This song is already on its second way of loading.
+    @ObservationIgnored private var retried = false
     @ObservationIgnored private var reported = 0.0
     @ObservationIgnored private var remoteOn = false
 
@@ -127,8 +130,9 @@ final class MusicPlayer {
     func stop() {
         report("/Stopped")
         player.pause()
-        player.removeAllItems()
+        current = nil
         upcoming = nil
+        player.removeAllItems()
         queue = []
         original = []
         index = 0
@@ -144,10 +148,11 @@ final class MusicPlayer {
         return repeats == .all && !queue.isEmpty ? 0 : nil
     }
 
-    private func load(_ song: Item) -> AVPlayerItem? { Jellyfin.shared.songURL(song).map { AVPlayerItem(url: $0) } }
+    private func load(_ song: Item, original: Bool = false) -> AVPlayerItem? { Jellyfin.shared.songURL(song, original: original).map { AVPlayerItem(url: $0) } }
 
-    private func begin() {
-        guard let song, let item = load(song) else { return }
+    private func begin(original: Bool = false) {
+        guard let song, let item = load(song, original: original) else { return }
+        retried = original
         upcoming = nil
         player.removeAllItems()
         player.insert(item, after: nil)
@@ -161,12 +166,14 @@ final class MusicPlayer {
     private func started(_ song: Item, _ item: AVPlayerItem) {
         time = 0
         reported = 0
-        failure = item.observe(\.status) { item, _ in
+        current = item
+        failure = item.observe(\.status, options: [.initial, .new]) { item, _ in
             guard item.status == .failed else { return }
             NSLog("Marquee: song failed: %@", String(describing: item.error))
             Task { @MainActor in
                 let me = MusicPlayer.shared
-                guard me.player.currentItem === item || me.player.currentItem == nil else { return }
+                guard me.current === item else { return }
+                if !me.retried, me.song?.online == nil { me.begin(original: true); return }
                 me.problem = "Couldn't play \(me.song?.title ?? "this song")."
                 me.player.pause()
             }
@@ -196,7 +203,11 @@ final class MusicPlayer {
             }
             index = next.index
             upcoming = nil
+            retried = false
             if let song { started(song, next.item) }
+        } else if player.currentItem == nil, let next = upcoming, next.item.status == .failed {
+            index = next.index // the queue drops a song that failed while waiting, so give it its second try
+            begin(original: song?.online == nil)
         } else if player.currentItem == nil, song != nil {
             time = 0
             showOnLockScreen()

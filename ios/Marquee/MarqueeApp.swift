@@ -38,7 +38,15 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(LookBackdrop())
-        .overlay { if video.opening { ProgressView().controlSize(.large).padding(28).glass(in: .rect(cornerRadius: 24)) } }
+        .overlay {
+            if video.opening {
+                VStack(spacing: 16) {
+                    ProgressView().controlSize(.large)
+                    Text("Opening…").font(.headline)
+                    Button("Cancel") { video.cancelOpening() }.glassButton()
+                }.padding(28).glass(in: .rect(cornerRadius: 24))
+            }
+        }
         .font(.body)
         .environment(\.theme, theme)
         .tint(theme.accent)
