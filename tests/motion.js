@@ -10,7 +10,10 @@ const assert=require('node:assert');
    main().innerHTML='<div class="page"><h1>Music</h1><div class="row">'+l.concat(l,l).map(t=>`<div class="card sq"><div class="im" style="background-image:url('${img(t)}')"></div><div class="t">${t.Name}</div></div>`).join('')+'</div><div class="tracks withart" id="list">'+Array.from({length:40},(_,i)=>trackRow(l[i%4],i,true)).join('')+'</div></div>';
    bindTracks(document.querySelector('#list'),l)});
   await wait(ms*.12);await p.shot(name+'-1-page');
-  const moving=await p.evaluate(()=>document.querySelector('#main').getAnimations({subtree:true}).length);assert(moving>3,'the page moves in, got '+moving);
+  // it starts with the next frame the browser draws, which a busy computer can take a while over
+  const moving=()=>p.evaluate(()=>document.querySelector('#main').getAnimations({subtree:true}).length);let n=await moving();
+  for(const end=Date.now()+900;n<=3&&Date.now()<end;n=await moving())await wait(10);
+  assert(n>3,'the page moves in, got '+n);
   await wait(1300);
   // refreshing the same page is quiet
   await p.evaluate(()=>{const h=main().innerHTML;main().innerHTML=h;bindTracks(document.querySelector('#list'),songs)});await wait(60);

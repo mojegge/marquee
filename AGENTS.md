@@ -2,8 +2,8 @@
 
 ## Deploying
 **Pushing to `main` is the deploy.** The live site polls this repo and picks up
-the newest `main` within about 2 minutes. No workflow, token or server access is
-needed, and none should be added to this public repo.
+the newest `main` within about 2 minutes. Deploying needs no workflow, token or
+server access, and none should be added to this public repo.
 
 - After pushing, wait ~30 seconds, then check the live page's `version.txt`
   (it holds the deployed commit SHA) or hard-refresh the app.
@@ -12,6 +12,11 @@ needed, and none should be added to this public repo.
   addresses and lives only on the server. Never commit it, never add real
   hostnames/IPs, tokens or passwords to this repo (it is public).
 - Do not add GitHub Actions that need secrets.
+
+## Tests
+- `.github/workflows/tests.yml` runs every file in `tests/` on each pull request. Run the same thing yourself with `bash tests/run.sh`,
+  most of all before pushing straight to `main`, which skips that check.
+- A new `tests/<name>.js` or `tests/test_<name>.py` is picked up by itself. It must exit with an error when it fails, and not need the internet.
 
 ## Code
 - Everything is in `index.html` (HTML + CSS + vanilla JS). Keep it working in
