@@ -29,11 +29,12 @@ final class AutoMix {
         /// From here on `asset` is the next song on its own.
         let clear: Double
         let asset: AVComposition
-        /// The transition and the song after it. They meet on the exact same sample, so that join needs no crossfade.
+        /// The transition and the song after it. They overlap for a moment.
         let transition: CMPersistentTrackID, song: CMPersistentTrackID
     }
 
-    /// Length of the crossfade between the two players. Both play the same sound at that point, so it can take its time.
+    /// Length of the crossfades at both joins. Both sides play the same sound at that point, so it can take its time, and it
+    /// has to: iOS moves the volume in small steps, and much shorter than this they don't add up.
     static let join = 0.1
 
     @ObservationIgnored private(set) var mix: Mix?
@@ -214,8 +215,10 @@ enum Joiner {
 
         let made = AVMutableComposition()
         guard let one = made.addMutableTrack(withMediaType: .audio, preferredTrackID: 1), let two = made.addMutableTrack(withMediaType: .audio, preferredTrackID: 2) else { throw Problem("Couldn't build a mix.") }
-        try one.insertTimeRange(CMTimeRange(start: .zero, end: time(clear)), of: soundTrack, at: .zero)
-        try two.insertTimeRange(CMTimeRange(start: time(clear + offset), end: time(songLength)), of: songTrack, at: time(clear))
+        try one.insertTimeRange(CMTimeRange(start: .zero, end: time(clear + AutoMix.join)), of: soundTrack, at: .zero)
+        // Compressed sound starts a little wrong when it is opened halfway, so the song starts early, silent.
+        let early = max(0, clear + offset - 0.3) - offset
+        try two.insertTimeRange(CMTimeRange(start: time(early + offset), end: time(songLength)), of: songTrack, at: time(early))
         return Joined(asset: made.copy() as? AVComposition ?? made, leave: leave, offset: offset, clear: clear, transition: one.trackID, song: two.trackID)
     }
 
@@ -223,12 +226,16 @@ enum Joiner {
     static func time(_ seconds: Double) -> CMTime { CMTime(value: CMTimeValue((seconds * rate).rounded()), timescale: 44_100) }
     static func snap(_ seconds: Double) -> Double { (seconds * rate).rounded() / rate }
 
-    /// The volume curves for a transition: in at the start, and nothing else.
+    /// The volume curves for a transition: in at the start, and over to the song itself at the end.
     static func curves(_ mix: AutoMix.Mix) -> [AVMutableAudioMixInputParameters] {
         let one = AVMutableAudioMixInputParameters(), two = AVMutableAudioMixInputParameters()
         one.trackID = mix.transition
         two.trackID = mix.song
         one.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1, timeRange: CMTimeRange(start: .zero, duration: time(AutoMix.join)))
+        let end = CMTimeRange(start: time(mix.clear), duration: time(AutoMix.join))
+        one.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: end)
+        two.setVolume(0, at: .zero)
+        two.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1, timeRange: end)
         return [one, two]
     }
 
