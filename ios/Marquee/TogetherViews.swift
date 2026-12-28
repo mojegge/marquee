@@ -243,7 +243,7 @@ struct TogetherPage: View {
                     }
                 }
             }.padding(18)
-        }.navigationTitle("Watch together")
+        }.navigationTitle("Watch together").navigationBarTitleDisplayMode(.inline)
             .onAppear { party.listing = true }.onDisappear { party.listing = false }
     }
 
