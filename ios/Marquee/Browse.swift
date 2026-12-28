@@ -308,34 +308,42 @@ struct SearchView: View {
     @State private var ideas: [Item] = []
     @State private var found: [Item] = []
     @State private var episodes: [Item] = []
-    @State private var online: [Item] = []
+    @State private var onlineArtists: [Item] = []
+    @State private var onlineAlbums: [Item] = []
+    @State private var onlineSongs: [Item] = []
     @State private var state = ""
+    @State private var onlineFailed = false
     private let jf = Jellyfin.shared
+    private var typed: String { text.trimmingCharacters(in: .whitespaces) }
+    private var nothing: Bool { [found, episodes, onlineArtists, onlineAlbums, onlineSongs].allSatisfy(\.isEmpty) }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
                 if SpotifyList.accepts(text) {
                     SpotifyImportView(link: text).id(text)
-                } else if text.trimmingCharacters(in: .whitespaces).count < 2 {
+                } else if typed.count < 2 {
                     Row(title: "Something you haven't watched", items: ideas)
                 } else {
                     CollectionsRow(text: text)
-                    Row(title: "Films", items: found.filter { $0.type == "Movie" })
-                    Row(title: "Shows", items: found.filter { $0.type == "Series" })
-                    songs("Songs", found.filter { $0.type == "Audio" })
-                    Row(title: "Albums", items: found.filter { $0.type == "MusicAlbum" }, shape: .square)
-                    Row(title: "Artists", items: found.filter { $0.type == "MusicArtist" }, shape: .square)
+                    Row(title: "Films", items: of("Movie"))
+                    Row(title: "Shows", items: of("Series"))
+                    Row(title: "Artists", items: of("MusicArtist"), shape: .square)
+                    SongSection(title: "Songs", songs: of("Audio")).id("songs " + typed)
+                    Row(title: "Albums", items: of("MusicAlbum"), shape: .square)
                     Row(title: "Episodes", items: episodes, shape: .wide, plays: true)
-                    songs("More songs online", online)
+                    Row(title: "Artists online", items: onlineArtists, shape: .square)
+                    SongSection(title: "Songs online", songs: onlineSongs).id("online " + typed)
+                    Row(title: "Albums online", items: onlineAlbums, shape: .square)
                     if state == "searching" { ProgressView().frame(maxWidth: .infinity) }
                     else if state == "failed", found.isEmpty { LoadProblem(text: "Can't reach your server.") { Task { await search() } } }
-                    else if found.isEmpty, episodes.isEmpty, online.isEmpty { ContentUnavailableView.search(text: text) }
+                    else if onlineFailed { Text("Some online music couldn't be loaded.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18) }
+                    else if nothing { ContentUnavailableView.search(text: text) }
                 }
             }.padding(.vertical, 12)
         }
         .navigationTitle("Search")
-        .searchable(text: $text, prompt: "Films, shows, songs, people")
+        .searchable(text: $text, prompt: "Films, shows, songs, artists")
         .autocorrectionDisabled()
         .task(id: text) { await search() }
         .task {
@@ -345,31 +353,39 @@ struct SearchView: View {
         }
     }
 
-    @ViewBuilder private func songs(_ title: String, _ list: [Item]) -> some View {
-        if !list.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                RowTitle(title: title)
-                ForEach(list.prefix(8)) { song in SongRow(song: song) { MusicPlayer.shared.play(list, at: list.firstIndex(of: song) ?? 0) } }
-            }
-        }
-    }
+    private func of(_ type: String) -> [Item] { found.filter { $0.type == type } }
 
     private func search() async {
-        let q = text.trimmingCharacters(in: .whitespaces)
-        guard q.count > 1, !SpotifyList.accepts(q) else { found = []; episodes = []; online = []; state = ""; return }
+        let q = typed
+        guard q.count > 1, !SpotifyList.accepts(q) else {
+            found = []; episodes = []; onlineArtists = []; onlineAlbums = []; onlineSongs = []; state = ""; onlineFailed = false
+            return
+        }
         state = "searching"
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
-        async let library = try? jf.items(["searchTerm": q, "Limit": 60, "IncludeItemTypes": "Audio,MusicAlbum,Movie,Series,MusicArtist"])
+        async let library = try? jf.searchLibrary(q)
         async let parts = try? jf.items(["searchTerm": q, "Limit": 12, "IncludeItemTypes": "Episode", "EnableImageTypes": "Primary,Thumb"])
-        async let web = try? jf.searchOnline(q)
+        async let artists = try? jf.searchOnline(q, for: .artists)
+        async let albums = try? jf.searchOnline(q, for: .albums)
+        async let songs = try? jf.searchOnline(q)
+        // Each part shows as soon as it is there, unless something else has been typed by then.
         let a = await library
         guard !Task.isCancelled else { return }
         found = a ?? []
-        episodes = await parts ?? []
-        let songs = await web ?? []
+        let b = await parts
         guard !Task.isCancelled else { return }
-        online = songs
+        episodes = b ?? []
+        let c = await artists
+        guard !Task.isCancelled else { return }
+        onlineArtists = c ?? []
+        let d = await songs
+        guard !Task.isCancelled else { return }
+        onlineSongs = d ?? []
+        let e = await albums
+        guard !Task.isCancelled else { return }
+        onlineAlbums = e ?? []
+        onlineFailed = c == nil || d == nil || e == nil
         state = a == nil ? "failed" : "done"
     }
 }

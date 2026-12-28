@@ -5,6 +5,7 @@ struct ItemPage: View {
     let item: Item
     var body: some View {
         switch item.type {
+        case _ where item.online != nil: OnlineMusicPage(item: item)
         case "MusicAlbum", "Playlist": SongListPage(item: item)
         case "MusicArtist": ArtistPage(item: item)
         case "Movie", "Series", "Video": TitlePage(id: item.id, start: item)
@@ -32,11 +33,12 @@ struct TitlePage: View {
 
     var body: some View {
         ScrollView {
-            if let it = item {
+            if let it = item ?? (start.id == id && problem == nil ? start : nil) { // what the card knew, until the rest is here
                 VStack(alignment: .leading, spacing: 18) {
                     Artwork(item: it, kind: it.backdropImageTags?.isEmpty == false ? .backdrop : .poster, width: 1280)
                         .containerRelativeFrame(.vertical) { height, _ in max(300, height * 0.45) }
                         .overlay { Fade() }
+                        .modifier(Stretch())
                     details(it).padding(.horizontal, 18)
                     if it.type == "Series" { episodeList }
                     Row(title: "More like this", items: similar)
@@ -149,7 +151,7 @@ struct TitlePage: View {
     private func load() async {
         do {
             let it = try await jf.item(id)
-            item = it
+            withAnimation(.smooth) { item = it }
             problem = nil
             if it.type == "Series" {
                 seasons = try await jf.list("/Shows/\(id)/Seasons", [:])

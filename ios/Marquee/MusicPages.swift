@@ -106,7 +106,8 @@ struct SongListPage: View {
             VStack(spacing: 12) {
                 Artwork(item: item, kind: .poster, width: 800).frame(width: 230, height: 230).clipShape(.rect(cornerRadius: 18)).shadow(radius: 18, y: 8)
                 Text(item.title).font(.title2.bold()).multilineTextAlignment(.center)
-                Text([item.albumArtist, item.productionYear.map(String.init), songs.map { "\($0.count) songs" }].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                if let artist = item.albumArtist { ArtistLink(item: item, name: artist).font(.headline).foregroundStyle(.tint) }
+                Text([item.productionYear.map(String.init), songs.map { "\($0.count) songs" }].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                 HStack(spacing: 12) {
                     Button { MusicPlayer.shared.play(songs ?? []) } label: { Label("Play", systemImage: "play.fill").padding(.horizontal, 10).padding(.vertical, 4) }.glassButton(prominent: true)
                     Button { MusicPlayer.shared.play(songs ?? [], shuffle: true) } label: { Label("Shuffle", systemImage: "shuffle").padding(.vertical, 4) }.glassButton()
@@ -155,7 +156,7 @@ struct ArtistPage: View {
             }.padding(.vertical, 12).frame(maxWidth: .infinity)
             if loading { ProgressView().padding(30) }
             LazyVStack(alignment: .leading, spacing: 22) {
-                VStack(spacing: 0) { ForEach(songs.prefix(5)) { s in SongRow(song: s) { MusicPlayer.shared.play(songs, at: songs.firstIndex(of: s) ?? 0) } } }
+                SongSection(songs: songs, first: 5)
                 Row(title: "Albums", items: albums, shape: .square)
             }.padding(.bottom, 24)
         }
@@ -170,6 +171,62 @@ struct ArtistPage: View {
     }
 }
 
+/// An artist or an album that isn't in the library, with everything the music service has by them.
+struct OnlineMusicPage: View {
+    let item: Item
+    @State private var page: OnlinePage?
+    @State private var songs: [Item] = []
+    @State private var problem: String?
+    private let jf = Jellyfin.shared
+
+    var body: some View {
+        let artist = item.type == "MusicArtist"
+        let by = page?.artist ?? item.albumArtist ?? ""
+        ScrollView {
+            VStack(spacing: 12) {
+                Artwork(item: pictured, kind: .poster, width: 600).frame(width: 200, height: 200).clipShape(.rect(cornerRadius: artist ? 100 : 18))
+                Text(item.title.isEmpty ? page?.title ?? "" : item.title).font(.title.bold()).multilineTextAlignment(.center)
+                if !artist, !by.isEmpty { ArtistLink(item: songs.first, name: by).font(.headline).foregroundStyle(.tint) }
+                Text([item.productionYear.map(String.init), page == nil ? nil : songs.count == 1 ? "1 song" : "\(songs.count) songs"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button { MusicPlayer.shared.play(songs) } label: { Label("Play", systemImage: "play.fill").padding(.horizontal, 10).padding(.vertical, 4) }.glassButton(prominent: true)
+                    Button { MusicPlayer.shared.play(songs, shuffle: true) } label: { Label("Shuffle", systemImage: "shuffle").padding(.vertical, 4) }.glassButton()
+                }.fontWeight(.semibold).disabled(songs.isEmpty)
+            }.padding(.horizontal, 18).padding(.vertical, 12).frame(maxWidth: .infinity)
+            if let page {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    if page.partial == true { Text("Only part of this is available right now.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18) }
+                    SongSection(title: artist ? "Songs" : nil, songs: songs, first: artist ? 8 : .max)
+                    Row(title: "Albums", items: jf.allowed((page.albums ?? []).map(\.item)), shape: .square)
+                    Row(title: "Singles & EPs", items: jf.allowed((page.singles ?? []).map(\.item)), shape: .square)
+                    if songs.isEmpty { ContentUnavailableView("No songs to play here", systemImage: "music.note") }
+                }.padding(.bottom, 24)
+            } else if let problem { LoadProblem(text: problem) { Task { await load() } } }
+            else { ProgressView().padding(30) }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if page == nil { await load() } }
+    }
+
+    /// Opened from a song, an artist comes without a picture until the page is here.
+    private var pictured: Item {
+        var it = item
+        if it.online?.thumb?.isEmpty != false { it.online?.thumb = page?.thumb }
+        return it
+    }
+
+    private func load() async {
+        problem = nil
+        do {
+            let loaded = try await jf.onlinePage(item)
+            var seen = Set<String>()
+            songs = jf.allowed((loaded.tracks ?? []).map(\.item)).filter { seen.insert($0.id).inserted } // a song can be listed twice
+            withAnimation(.smooth) { page = loaded }
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+}
+
 // MARK: The full player
 
 struct NowPlayingView: View {
@@ -180,32 +237,40 @@ struct NowPlayingView: View {
     @State private var lyrics: [LyricLine]?
     @State private var favourite = false
     @State private var stage: Fun?
+    @State private var backs = 0
+    @State private var nexts = 0
+    @State private var hearts = 0
+    @Environment(\.accessibilityReduceMotion) private var still
+    private var change: AnyTransition { still ? .opacity : AnyTransition(.blurReplace) }
 
     var body: some View {
         if let song = music.song {
             VStack(spacing: 18) {
-                Group {
+                ZStack {
                     switch side {
                     case .cover:
                         Artwork(item: song, kind: .poster, width: 900).aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 22)).shadow(radius: 24, y: 12)
-                            .scaleEffect(music.playing ? 1 : 0.88).animation(.spring(duration: 0.4), value: music.playing)
-                    case .lyrics: lyricsView
-                    case .queue: queueView
+                            .scaleEffect(music.playing ? 1 : 0.84).animation(.spring(duration: 0.5, bounce: 0.4), value: music.playing)
+                            .id(song.id).transition(change)
+                    case .lyrics: lyricsView.transition(change)
+                    case .queue: queueView.transition(change)
                     }
                 }.frame(maxWidth: 520, maxHeight: .infinity)
+                    .animation(.smooth(duration: 0.45), value: side).animation(.smooth(duration: 0.55), value: song.id)
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(song.title).font(.title2.bold())
-                        Text(song.artistLine).font(.title3).foregroundStyle(.secondary)
-                    }.lineLimit(1)
+                        ArtistLink(item: song, name: song.artistLine).font(.title3).foregroundStyle(.secondary)
+                    }.lineLimit(1).id(song.id).transition(change)
                     Spacer()
                     if song.online == nil {
-                        Button { Task { if (try? await Jellyfin.shared.setFavourite(!favourite, song.id)) != nil { favourite.toggle() } } } label: {
-                            Image(systemName: favourite ? "heart.fill" : "heart").font(.title3).padding(6)
+                        Button { Task { if (try? await Jellyfin.shared.setFavourite(!favourite, song.id)) != nil { favourite.toggle(); hearts += 1 } } } label: {
+                            Image(systemName: favourite ? "heart.fill" : "heart").font(.title3).symbolEffect(.bounce, value: hearts).padding(6)
                         }.glassButton().accessibilityLabel(favourite ? "Remove from favourites" : "Add to favourites")
                     }
-                }
+                    Menu { SongMenu(song: song) } label: { Image(systemName: "ellipsis").font(.title3).frame(width: 24, height: 24).padding(6) }.glassButton().accessibilityLabel("More for \(song.title)")
+                }.animation(.smooth(duration: 0.45), value: song.id)
                 VStack(spacing: 2) {
                     let length = max(music.length, 1)
                     Slider(value: .init(get: { min(dragging ?? music.time, length) }, set: { dragging = $0 }), in: 0...length) { editing in
@@ -214,10 +279,10 @@ struct NowPlayingView: View {
                     HStack { Text(clock(dragging ?? music.time)); Spacer(); Text("-" + clock(length - (dragging ?? music.time))) }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 44) {
-                    Button { music.previous() } label: { Image(systemName: "backward.fill").font(.title) }.accessibilityLabel("Previous song")
-                    Button { music.toggle() } label: { Image(systemName: music.playing ? "pause.fill" : "play.fill").font(.system(size: 46)).frame(width: 60, height: 60) }.accessibilityLabel(music.playing ? "Pause" : "Play")
-                    Button { music.next() } label: { Image(systemName: "forward.fill").font(.title) }.accessibilityLabel("Next song")
-                }.buttonStyle(.plain)
+                    Button { backs += 1; music.previous() } label: { Image(systemName: "backward.fill").font(.title).symbolEffect(.bounce, value: backs) }.accessibilityLabel("Previous song")
+                    Button { music.toggle() } label: { PlayIcon(playing: music.playing).font(.system(size: 46)).frame(width: 60, height: 60) }.accessibilityLabel(music.playing ? "Pause" : "Play")
+                    Button { nexts += 1; music.next() } label: { Image(systemName: "forward.fill").font(.title).symbolEffect(.bounce, value: nexts) }.accessibilityLabel("Next song")
+                }.buttonStyle(PressStyle()).sensoryFeedback(.impact(weight: .light), trigger: music.playing)
                 HStack {
                     tool("shuffle", "Shuffle", on: music.shuffled) { music.toggleShuffle() }
                     tool(music.repeats == .one ? "repeat.1" : "repeat", "Repeat", on: music.repeats != .off) { music.cycleRepeat() }
@@ -231,7 +296,7 @@ struct NowPlayingView: View {
             }
             .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 14)
             .background {
-                Artwork(item: song, kind: .poster, width: 200).blur(radius: 70).overlay(.black.opacity(0.5)).ignoresSafeArea()
+                CoverGlow(song: song).ignoresSafeArea()
             }
             .environment(\.colorScheme, .dark)
             .presentationDragIndicator(.visible)
@@ -259,12 +324,13 @@ struct NowPlayingView: View {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         ForEach(Array(lyrics.enumerated()), id: \.offset) { n, line in
                             Text(line.text).font(timed ? .title2.bold() : .body).opacity(!timed || n == current ? 1 : 0.4)
+                                .scaleEffect(!timed || still || n == current ? 1 : 0.92, anchor: .leading).animation(.spring(duration: 0.5, bounce: 0.3), value: current)
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                                 .onTapGesture { if let start = line.start { music.seek(to: start) } }.id(n)
                         }
                     }.padding(.vertical, 40)
                 }
-                .onChange(of: current, initial: true) { if let current { withAnimation { scroll.scrollTo(current, anchor: .center) } } }
+                .onChange(of: current, initial: true) { if let current { withAnimation(.smooth(duration: 0.6)) { scroll.scrollTo(current, anchor: .center) } } }
             }
         } else if lyrics == nil { ProgressView() } else { ContentUnavailableView("No lyrics for this song", systemImage: "quote.bubble") }
     }

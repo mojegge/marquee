@@ -91,7 +91,7 @@ struct Artwork: View {
         let now = shown == url ? image : url.flatMap(Pictures.ready)
         theme.panel
             .overlay {
-                if let now { Image(uiImage: now).resizable().scaledToFill() }
+                if let now { Image(uiImage: now).resizable().scaledToFill().transition(.opacity) }
                 else if url == nil {
                     Image(systemName: item.type == "MusicArtist" ? "music.microphone" : item.isMusic ? "music.note" : "film").font(.title2).foregroundStyle(.secondary)
                 }
@@ -101,7 +101,7 @@ struct Artwork: View {
             .task(id: url) {
                 guard let url else { return }
                 let loaded = await Pictures.load(url)
-                if !Task.isCancelled { image = loaded; shown = url }
+                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { image = loaded; shown = url } }
             }
     }
 }
@@ -115,6 +115,8 @@ struct Card: View {
     var shape: CardShape = .poster
     /// Nil fills the column it is in.
     var width: CGFloat?
+    /// The page this card opens grows out of its picture.
+    var source: UUID?
     @Environment(\.theme) private var theme
 
     private var title: String { shape == .wide && item.type == "Episode" ? item.seriesName ?? item.title : item.title }
@@ -146,6 +148,7 @@ struct Card: View {
                     }
                 }
                 .modifier(CardEdge(round: round, seed: item.id.hashValue))
+                .modifier(ZoomSource(id: source))
             HStack(spacing: 4) {
                 if item.isExplicit { Image(systemName: "e.square.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Explicit") }
                 Text(title).font(.footnote.weight(.semibold))
@@ -170,6 +173,7 @@ struct CardLink: View {
     var width: CGFloat?
     var plays = false
     var among: [Item] = []
+    @State private var source = UUID()
 
     var body: some View {
         Group {
@@ -178,16 +182,17 @@ struct CardLink: View {
             } else if plays {
                 Button { VideoPlayer.shared.play(item) } label: { card }
             } else {
-                NavigationLink(value: item) { card }
+                NavigationLink(value: Opened(item: item, source: source)) { card }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .contextMenu {
             if item.type == "Audio" { SongMenu(song: item) }
+            else if item.type == "MusicAlbum" { GoToButtons(item: item) }
             if plays { NavigationLink(value: item) { Label(item.type == "Episode" ? "Go to show" : "Details", systemImage: "info.circle") } }
         }
     }
-    private var card: some View { Card(item: item, shape: shape, width: width) }
+    private var card: some View { Card(item: item, shape: shape, width: width, source: source) }
 }
 
 struct Row: View {
@@ -195,6 +200,7 @@ struct Row: View {
     let items: [Item]
     var shape: CardShape = .poster
     var plays = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         if !items.isEmpty {
@@ -202,7 +208,12 @@ struct Row: View {
                 RowTitle(title: title)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(items) { CardLink(item: $0, shape: shape, width: shape == .wide ? 230 : shape == .square ? 140 : 122, plays: plays, among: items) }
+                        ForEach(items) { it in
+                            CardLink(item: it, shape: shape, width: shape == .wide ? 230 : shape == .square ? 140 : 122, plays: plays, among: items)
+                                .scrollTransition(axis: .horizontal) { [still] card, phase in
+                                    card.scaleEffect(still || phase.isIdentity ? 1 : 0.86).opacity(still || phase.isIdentity ? 1 : 0.6)
+                                }
+                        }
                     }
                     .padding(.horizontal, 18)
                     .scrollTargetLayout()
@@ -213,10 +224,54 @@ struct Row: View {
     }
 }
 
+/// Opens an artist or an album from anywhere, also from the player: the tab in front shows the page.
+@MainActor @Observable final class Wayfinder {
+    static let shared = Wayfinder()
+    var wanted: Item?
+    /// Set once nothing is in front of the tabs any more.
+    var next: Item?
+
+    func open(_ item: Item) {
+        guard item.online == nil else { wanted = item; return }
+        Task { wanted = (try? await Jellyfin.shared.item(item.id)) ?? item } // with its picture and heart
+    }
+}
+
+struct GoToButtons: View {
+    let item: Item
+    var body: some View {
+        if !Jellyfin.shared.unreachable {
+            let artists = item.artistPages
+            ForEach(artists) { artist in
+                Button { Wayfinder.shared.open(artist) } label: { Label(artists.count > 1 ? "Go to \(artist.title)" : "Go to artist", systemImage: "music.microphone") }
+            }
+            if let album = item.albumPage {
+                Button { Wayfinder.shared.open(album) } label: { Label(item.isSingle ? "Go to single" : "Go to album", systemImage: "square.stack") }
+            }
+        }
+    }
+}
+
+/// A name that opens the artist's page, or a choice when there are several.
+struct ArtistLink: View {
+    let item: Item?
+    let name: String
+    var body: some View {
+        let artists = Jellyfin.shared.unreachable ? [] : item?.artistPages ?? []
+        if artists.count > 1 {
+            Menu { ForEach(artists) { artist in Button(artist.title) { Wayfinder.shared.open(artist) } } } label: { Text(name) }.buttonStyle(.plain).accessibilityHint("Shows the artists")
+        } else if let artist = artists.first {
+            Button { Wayfinder.shared.open(artist) } label: { Text(name) }.buttonStyle(.plain).accessibilityHint("Opens the artist")
+        } else { Text(name) }
+    }
+}
+
 struct SongMenu: View {
     let song: Item
     @State private var saved = Downloads.shared
     var body: some View {
+        GoToButtons(item: song)
+        Divider()
         Button { MusicPlayer.shared.playNext(song) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
         Button { MusicPlayer.shared.addToQueue(song) } label: { Label("Add to queue", systemImage: "text.append") }
         if saved.has(song) {
@@ -246,12 +301,14 @@ struct SongRow: View {
         HStack(spacing: 12) {
             Button(action: play) {
                 HStack(spacing: 12) {
-                    if let number { Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 26) }
-                    else { Artwork(item: song, kind: .poster, width: 120).frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 7)) }
+                    let playing = music.song == song
+                    if number != nil, playing { PlayingMark(moving: music.playing).frame(width: 26) }
+                    else if let number { Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 26) }
+                    else { Artwork(item: song, kind: .poster, width: 120).frame(width: 44, height: 44).overlay { if playing { Color.black.opacity(0.5); PlayingMark(moving: music.playing).foregroundStyle(.white) } }.clipShape(.rect(cornerRadius: 7)) }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             if song.isExplicit { Image(systemName: "e.square.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Explicit") }
-                            Text(song.title).foregroundStyle(music.song == song ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                            Text(song.title).foregroundStyle(playing ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
                         }
                         Text(song.artistLine).font(.caption).foregroundStyle(.secondary)
                     }.lineLimit(1)
@@ -265,6 +322,35 @@ struct SongRow: View {
                 .foregroundStyle(.secondary).accessibilityLabel("More for \(song.title)")
         }
         .padding(.horizontal, 18).padding(.vertical, 5)
+    }
+}
+
+/// Moves while the song in this row plays.
+struct PlayingMark: View {
+    let moving: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        Image(systemName: "waveform").foregroundStyle(.tint).symbolEffect(.variableColor.iterative, isActive: moving && !still).accessibilityLabel("Playing")
+    }
+}
+
+/// The first few songs, with a button for the rest.
+struct SongSection: View {
+    var title: String?
+    let songs: [Item]
+    var first = 8
+    @State private var all = false
+
+    var body: some View {
+        if !songs.isEmpty {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                if let title { RowTitle(title: title) }
+                ForEach(all ? songs : Array(songs.prefix(first))) { song in SongRow(song: song) { MusicPlayer.shared.play(songs, at: songs.firstIndex(of: song) ?? 0) } }
+                if !all, songs.count > first {
+                    Button("Show all \(songs.count) songs") { withAnimation(.smooth) { all = true } }.glassButton().padding(.horizontal, 18).padding(.top, 6)
+                }
+            }
+        }
     }
 }
 

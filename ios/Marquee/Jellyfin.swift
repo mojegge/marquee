@@ -137,6 +137,8 @@ struct OnlineSong: Codable, Hashable {
     var thumb: String?
     var explicit: Bool?
     var clean: Bool?
+    var artistId: String?
+    var albumId: String?
 
     var item: Item {
         var it = Item(id: "yt:" + videoId)
@@ -148,6 +150,78 @@ struct OnlineSong: Codable, Hashable {
         it.online = self
         return it
     }
+}
+
+/// An artist or an album from Marquee's own music service, which opens a page of its own.
+struct OnlineCard: Decodable {
+    var id: String
+    var title: String?
+    var kind: String?
+    var thumb: String?
+    var artist: String?
+    var year: String?
+    var explicit: Bool?
+
+    var item: Item {
+        var it = Item(id: "yt:" + id)
+        it.name = title
+        it.type = kind == "artist" ? "MusicArtist" : "MusicAlbum"
+        it.albumArtist = artist?.isEmpty == false ? artist : nil
+        it.productionYear = year.flatMap { Int($0) }
+        it.online = OnlineSong(videoId: id, title: title, thumb: thumb, explicit: explicit)
+        return it
+    }
+}
+
+/// Everything on an online artist's or album's page.
+struct OnlinePage: Decodable {
+    var title: String?
+    var artist: String?
+    var thumb: String?
+    var albums: [OnlineCard]?
+    var singles: [OnlineCard]?
+    var tracks: [OnlineSong]?
+    var partial: Bool?
+}
+
+// MARK: From a song or an album to its artist and album
+
+extension Item {
+    /// The artists of a song or an album, as pages that can be opened.
+    var artistPages: [Item] {
+        if let online {
+            guard let id = online.artistId, !id.isEmpty else { return [] }
+            return [OnlineCard(id: id, title: online.artists?.first, kind: "artist").item]
+        }
+        guard type == "Audio" || type == "MusicAlbum" else { return [] }
+        let people = type == "Audio" && artistItems?.isEmpty == false ? artistItems : albumArtists
+        return (people ?? []).compactMap { person in
+            guard let id = person.id else { return nil }
+            var it = Item(id: id)
+            it.name = person.name
+            it.type = "MusicArtist"
+            return it
+        }
+    }
+
+    /// The album or single a song is on.
+    var albumPage: Item? {
+        guard type == "Audio" else { return nil }
+        if let online {
+            guard let id = online.albumId, !id.isEmpty else { return nil }
+            return OnlineCard(id: id, title: online.album, kind: "album", thumb: online.thumb, artist: online.artists?.first).item
+        }
+        guard let albumId else { return nil }
+        var it = Item(id: albumId)
+        it.name = album
+        it.type = "MusicAlbum"
+        it.albumArtist = albumArtist
+        it.imageTags = albumPrimaryImageTag.map { ["Primary": $0] }
+        return it
+    }
+
+    /// A single is named after its song.
+    var isSingle: Bool { album?.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
 }
 
 // MARK: Who is signed in
@@ -352,6 +426,39 @@ final class Jellyfin {
     func searchOnline(_ text: String) async throws -> [Item] {
         struct Answer: Decodable { var results: [OnlineSong]? }
         return allowed((try Self.decoder.decode(Answer.self, from: await serviceData("/search", ["q": text])).results ?? []).map(\.item))
+    }
+
+    enum OnlineKind: String { case artists, albums }
+
+    func searchOnline(_ text: String, for kind: OnlineKind) async throws -> [Item] {
+        struct Answer: Decodable { var results: [OnlineCard]? }
+        return allowed((try Self.decoder.decode(Answer.self, from: await serviceData("/catalog", ["kind": kind.rawValue, "q": text])).results ?? []).map(\.item))
+    }
+
+    /// An artist with a long career takes the service a while to put together.
+    func onlinePage(_ item: Item) async throws -> OnlinePage {
+        try Self.decoder.decode(OnlinePage.self, from: await serviceData("/catalog", ["kind": item.type == "MusicArtist" ? "artist" : "album", "q": item.online?.videoId], timeout: 90))
+    }
+
+    /// Everything in the library that fits what was typed. An artist's name also brings their songs and albums, which Jellyfin's own search leaves out.
+    func searchLibrary(_ text: String) async throws -> [Item] {
+        async let films = items(["searchTerm": text, "Limit": 60, "IncludeItemTypes": "Movie,Series"])
+        async let songs = items(["searchTerm": text, "Limit": 200, "IncludeItemTypes": "Audio"])
+        async let albums = items(["searchTerm": text, "Limit": 60, "IncludeItemTypes": "MusicAlbum"])
+        async let named = list("/Artists", ["searchTerm": text, "Limit": 30, "ImageTypeLimit": 1])
+        let artists = (try? await named) ?? []
+        var theirs: [Item] = []
+        if !artists.isEmpty {
+            let ids = artists.map(\.id).joined(separator: "|")
+            async let sung = try? items(["ArtistIds": ids, "Limit": 500, "IncludeItemTypes": "Audio", "SortBy": "PlayCount,SortName", "SortOrder": "Descending,Ascending"])
+            async let made = try? items(["AlbumArtistIds": ids, "Limit": 200, "IncludeItemTypes": "MusicAlbum", "SortBy": "ProductionYear,SortName", "SortOrder": "Descending,Ascending"])
+            theirs = (await sung ?? []) + (await made ?? [])
+        }
+        let titled = try await films + songs + albums
+        // Someone who types an artist's whole name wants their songs before songs that only mention them.
+        let whole = artists.contains { $0.title.compare(text, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        var seen = Set<String>()
+        return (artists + (whole ? theirs + titled : titled + theirs)).filter { seen.insert($0.id).inserted }
     }
 
     func addToLibrary(_ song: OnlineSong) async throws {
