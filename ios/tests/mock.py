@@ -27,6 +27,9 @@ for a in range(4):
     for n in range(5):
         add(f"au{a}{n}", ["Morning Static", "Paper Boats", "Undertow", "Long Way Round", "Afterglow"][n], "Audio", Artists=["The Examples"], AlbumArtist="The Examples", Album=items[f"al{a}"]["Name"], AlbumId=f"al{a}", AlbumPrimaryImageTag="t",
             IndexNumber=n+1, RunTimeTicks=80000000, Tags=["Explicit"] if n == 1 else [], ImageTags={})
+add("almix", "Two Songs", "MusicAlbum", AlbumArtist="The Testers", ProductionYear=2026)
+for n, (i, t, s) in enumerate([("mixa", "Leaving", 76), ("mixb", "Arriving", 70)]):
+    add(i, t, "Audio", Artists=["The Testers"], AlbumArtist="The Testers", Album="Two Songs", AlbumId="almix", AlbumPrimaryImageTag="t", IndexNumber=n+1, RunTimeTicks=s*10000000, ImageTags={})
 add("ar0", "The Examples", "MusicArtist")
 add("pl0", "Road trip", "Playlist", ChildCount=5)
 VIEWS = [{"Id": "v1", "Name": "Movies", "Type": "CollectionFolder", "CollectionType": "movies", "ImageTags": {"Primary": "t"}}, {"Id": "v2", "Name": "Shows", "Type": "CollectionFolder", "CollectionType": "tvshows", "ImageTags": {"Primary": "t"}},
@@ -65,6 +68,10 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/theme": return self.out({"theme": os.environ.get("THEME", ""), "home": os.environ.get("HOMEPAGE", ""), "pals": []})
         if p == "/api/music-filter": return self.out({"enabled": True})
         if p == "/api/search": return self.out({"results": [{"videoId": "abc", "title": "Online Tune", "artists": ["Web Band"], "album": "", "duration": 8, "thumb": "", "explicit": False}, {"videoId": "abd", "title": "Rude Tune", "artists": ["Web Band"], "duration": 8, "explicit": True}]})
+        # A real transition between the two test songs, made by server/render.py.
+        if p == "/api/mixlive":
+            if (q.get("from"), q.get("to")) != ("mixa", "mixb"): return self.out({"error": "no mix"}, code=500)
+            return self.out(open(os.path.join(D, "mix.flac"), "rb").read(), "audio/flac", 200, {"X-Mix": json.dumps({"aFrom": 65.522, "bAt": 6.0, "bEnd": 24.0, "dur": 30.0})})
         if p == "/api/subtitles":
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Connection", "close"); self.end_headers(); self.close_connection = True
             self.wfile.write(b"event: ready\ndata: {}\n\n")
@@ -72,6 +79,7 @@ class H(BaseHTTPRequestHandler):
             return self.wfile.write(b'event: end\ndata: {"to": 300}\n\n')
         m = re.match(r"/Items/(\w+)/Images/(\w+)", p)
         if m: return self.file(("w" if m[2] in ("Backdrop", "Thumb") or m[1][0] == "e" else "q" if m[1][:2] in ("al", "ar", "pl", "au") else "p") + str(sum(map(ord, m[1])) % 4) + ".jpg", "image/jpeg")
+        if p.startswith("/Audio/mix") and "/Lyrics" not in p: return self.file("mixa.m4a", "audio/mp4") if "mixa" in p else self.file("mixb.mp3", "audio/mpeg")
         if p.startswith("/Audio/") and p.endswith("/universal"): return self.file("song.m4a", "audio/mp4")
         if p.endswith("/Lyrics"): return self.out({"Lyrics": [{"Text": f"Made-up line number {n}", "Start": n*15000000+1000000} for n in range(6)]})
         m = re.match(r"/Videos/\w+/hls/([\w.]+)$", p)

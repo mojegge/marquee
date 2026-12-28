@@ -7,7 +7,7 @@ import UIKit
 
 struct ItemList: Decodable { var items: [Item]? }
 
-struct UserData: Decodable, Hashable {
+struct UserData: Codable, Hashable {
     var playedPercentage: Double?
     var playbackPositionTicks: Int64?
     var played: Bool?
@@ -15,9 +15,9 @@ struct UserData: Decodable, Hashable {
     var unplayedItemCount: Int?
 }
 
-struct NamedItem: Decodable, Hashable { var name: String?; var id: String? }
+struct NamedItem: Codable, Hashable { var name: String?; var id: String? }
 
-struct Item: Decodable, Identifiable, Hashable {
+struct Item: Codable, Identifiable, Hashable {
     var id: String
     var name: String?
     var type: String?
@@ -81,7 +81,7 @@ struct Item: Decodable, Identifiable, Hashable {
     }
 }
 
-struct MediaSource: Decodable, Hashable {
+struct MediaSource: Codable, Hashable {
     var id: String?
     var eTag: String?
     var bitrate: Int?
@@ -95,7 +95,7 @@ struct MediaSource: Decodable, Hashable {
     var subtitles: [MediaStream] { (mediaStreams ?? []).filter { $0.type == "Subtitle" } }
 }
 
-struct MediaStream: Decodable, Hashable {
+struct MediaStream: Codable, Hashable {
     var index: Int
     var type: String?
     var codec: String?
@@ -121,7 +121,7 @@ struct MediaStream: Decodable, Hashable {
 struct PlaybackInfo: Decodable { var mediaSources: [MediaSource]?; var playSessionId: String? }
 
 /// A song from Marquee's own music service.
-struct OnlineSong: Decodable, Hashable {
+struct OnlineSong: Codable, Hashable {
     var videoId: String
     var title: String?
     var artists: [String]?
@@ -306,6 +306,13 @@ final class Jellyfin {
     func setWatched(_ on: Bool, _ id: String) async throws {
         try await send("/UserPlayedItems/\(id)", ["userId": me?.userId], method: on ? "POST" : "DELETE")
     }
+    /// For whole files. The sign-in goes in a header, so it never ends up in a saved address.
+    func fileRequest(_ path: String, _ values: [String: Any?]) -> URLRequest? {
+        guard let me, !base.isEmpty, let url = URL(string: base + path + "?" + Self.query(values)) else { return nil }
+        var r = URLRequest(url: url, timeoutInterval: 180)
+        r.setValue(authorization(token: me.token, device: me.device), forHTTPHeaderField: "Authorization")
+        return r
+    }
     func playbackInfo(_ id: String, _ body: [String: Any]) async throws -> PlaybackInfo {
         try Self.decoder.decode(PlaybackInfo.self, from: await send("/Items/\(id)/PlaybackInfo", ["userId": me?.userId], method: "POST", body: body, timeout: 120)) // on-demand titles can take a minute to answer
     }
@@ -373,7 +380,8 @@ final class Jellyfin {
     func start() async {
         guard let me else { return }
         ready = false
-        unreachable = false
+        Downloads.shared.open(me.userId)
+        if Downloads.shared.isEmpty { unreachable = false } // otherwise the downloads stay on screen while it tries
         let saved = UserDefaults.standard
         hidesExplicit = saved.bool(forKey: "filter:" + me.userId)
         look = saved.data(forKey: "look:" + me.userId).flatMap { try? JSONDecoder().decode(Look.self, from: $0) } ?? Look()
@@ -391,7 +399,7 @@ final class Jellyfin {
             saved.set(d, forKey: "look:" + me.userId)
         }
         views = await found ?? []
-        if self.me == me { ready = true }
+        if self.me == me { ready = true; await Downloads.shared.carryOn() }
     }
 
     /// The addresses the website's sign-in page is filled in with.
@@ -460,6 +468,7 @@ final class Jellyfin {
     enum Picture { case poster, wide, backdrop, logo }
 
     func picture(_ it: Item, _ kind: Picture, width: Int) -> URL? {
+        if kind == .poster, let saved = Downloads.shared.picture(it) { return saved }
         func url(_ id: String?, _ type: String, _ tag: String?) -> URL? {
             guard let id, let tag else { return nil }
             return URL(string: "\(base)/Items/\(id)/Images/\(type)?\(type == "Backdrop" ? "maxWidth" : "fillWidth")=\(width)&quality=88&tag=\(tag)")
@@ -498,11 +507,12 @@ final class Jellyfin {
 }
 
 /// A line of lyrics, with its time when the song has them.
-struct LyricLine: Hashable { var text: String; var start: Double? }
+struct LyricLine: Hashable, Codable { var text: String; var start: Double? }
 
 extension Jellyfin {
     /// The library's own lyrics first, then LRCLIB, as on the website.
     func lyrics(_ song: Item) async -> [LyricLine] {
+        if let saved = Downloads.shared.lyrics(song) { return saved }
         struct Row: Decodable { var text: String?; var start: Int64? }
         struct Own: Decodable { var lyrics: [Row]? }
         var plain: [LyricLine] = []
