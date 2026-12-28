@@ -308,7 +308,7 @@ final class Jellyfin {
     }
     /// For whole files. The sign-in goes in a header, so it never ends up in a saved address.
     func fileRequest(_ path: String, _ values: [String: Any?]) -> URLRequest? {
-        guard let me, let url = URL(string: base + path + "?" + Self.query(values)) else { return nil }
+        guard let me, !base.isEmpty, let url = URL(string: base + path + "?" + Self.query(values)) else { return nil }
         var r = URLRequest(url: url, timeoutInterval: 180)
         r.setValue(authorization(token: me.token, device: me.device), forHTTPHeaderField: "Authorization")
         return r

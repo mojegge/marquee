@@ -33,7 +33,15 @@ enum MixCheck {
             end.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1, timeRange: CMTimeRange(start: Joiner.time(mix.leave + mix.clear), duration: join))
 
             for (name, asset, track, at, place) in [("into the mix", first, one, mix.leave, mix.leave), ("out of the mix", second, two, mix.leave + mix.clear, mix.clear + mix.offset)] {
-                let played = try mixed(whole, curves, from: at - 0.2, length: 0.4), real = try Joiner.samples(asset, track, from: place - 0.2, length: 0.4)
+                let from = Joiner.snap(place - 0.2), wide = try Joiner.samples(asset, track, from: from - 0.05, length: 0.5)
+                let played = try mixed(whole, curves, from: Joiner.snap(at - 0.2), length: 0.4)
+                let lag = Int((try Joiner.find(played, in: wide) * Joiner.rate).rounded()), real = Array(wide[lag..<(lag + played.count)])
+                let step = Int(0.01 * Joiner.rate)
+                let steps = stride(from: 0, to: played.count - step, by: step).map { i -> String in
+                    let p = Array(played[i..<(i + step)]), r = Array(real[i..<(i + step)])
+                    return String(format: "%.2f", vDSP.rootMeanSquare(vDSP.subtract(p, r)) / max(vDSP.rootMeanSquare(real), 1e-6))
+                }
+                NSLog("MIXCHECK %@: %d samples off, every 10 ms: %@", name, lag - Int((0.05 * Joiner.rate).rounded()), steps.joined(separator: " "))
                 let difference = vDSP.rootMeanSquare(vDSP.subtract(played, real)), level = vDSP.rootMeanSquare(real)
                 NSLog("MIXCHECK %@: difference %.4f of the sound, %@", name, difference / max(level, 1e-6), difference < level * 0.15 ? "PASS" : "FAIL")
             }
