@@ -2,50 +2,57 @@
 import Accelerate
 import AVFoundation
 
-/// Checks both joins of a mix without needing speakers: plays the song and the transition into a buffer exactly as the player
+/// Checks both joins of a mix without needing speakers: plays the song and the transition into a buffer the way the player
 /// would, and compares that with the untouched songs. Only in simulator builds.
 enum MixCheck {
     @MainActor static func run(_ a: Item, _ b: Item) async {
         do {
             while AutoMix.shared.mix == nil, AutoMix.shared.state != .plain { try await Task.sleep(for: .milliseconds(300)) }
-            guard let mix = AutoMix.shared.mix else { return NSLog("MIXCHECK no mix") }
+            guard let mix = AutoMix.shared.mix else { return NSLog("MIXCHECK FAIL no mix") }
             let first = SongFile.asset(try await SongCache.shared.get(a)), second = SongFile.asset(try await SongCache.shared.get(b))
             let one = try await first.loadTracks(withMediaType: .audio)[0], two = try await second.loadTracks(withMediaType: .audio)[0]
 
-            let whole = AVMutableComposition()
-            var curves: [AVMutableAudioMixInputParameters] = []
-            func add(_ track: AVAssetTrack, _ range: CMTimeRange, at start: Double) throws -> AVMutableAudioMixInputParameters {
-                let t = whole.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-                try t.insertTimeRange(range, of: track, at: Joiner.time(start))
-                let c = AVMutableAudioMixInputParameters(track: t)
-                curves.append(c)
-                return c
+            // Into the mix: the song going down on one player while the transition comes up on the other.
+            let around = 0.3, from = Joiner.snap(mix.leave - around), length = 2 * around + AutoMix.join
+            let real = try Joiner.samples(first, one, from: from, length: length)
+            for join in [0.02, 0.05, AutoMix.join, 0.25] {
+                let down = AVMutableAudioMixInputParameters(track: one)
+                down.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(start: Joiner.time(mix.leave), duration: Joiner.time(join)))
+                let up = AVMutableAudioMixInputParameters()
+                up.trackID = mix.transition
+                up.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1, timeRange: CMTimeRange(start: .zero, duration: Joiner.time(join)))
+                let leaving = try mixed(first, [down], from: from, length: length)
+                let coming = [Float](repeating: 0, count: Int((around * Joiner.rate).rounded())) + (try mixed(mix.asset, [up], from: 0, length: length - around))
+                let count = min(leaving.count, coming.count, real.count)
+                let sum = vDSP.add(leaving[0..<count], coming[0..<count])
+                NSLog("MIXCHECK gains %.2f: down %@ / up %@", join, gains(Array(leaving[0..<count]), real, around), gains(Array(coming[0..<count]), real, around))
+                verdict("into the mix, \(join) s", sum, Array(real[0..<count]), counts: join == AutoMix.join)
             }
-            let join = Joiner.time(AutoMix.join)
-            let out = try add(one, CMTimeRange(start: .zero, duration: Joiner.time(mix.leave + AutoMix.join)), at: 0)
-            out.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(start: Joiner.time(mix.leave), duration: join))
-            let parts = try await mix.asset.loadTracks(withMediaType: .audio)
-            let clip = parts.first { $0.trackID == mix.transition }!, rest = parts.first { $0.trackID == mix.song }!
-            let middle = try add(clip, CMTimeRange(start: .zero, duration: Joiner.time(mix.clear + AutoMix.join)), at: mix.leave)
-            middle.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1, timeRange: CMTimeRange(start: Joiner.time(mix.leave), duration: join))
-            middle.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(start: Joiner.time(mix.leave + mix.clear), duration: join))
-            let end = try add(rest, CMTimeRange(start: Joiner.time(mix.clear), duration: Joiner.time(4)), at: mix.leave + mix.clear)
-            end.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1, timeRange: CMTimeRange(start: Joiner.time(mix.leave + mix.clear), duration: join))
 
-            for (name, asset, track, at, place) in [("into the mix", first, one, mix.leave, mix.leave), ("out of the mix", second, two, mix.leave + mix.clear, mix.clear + mix.offset)] {
-                let from = Joiner.snap(place - 0.2), wide = try Joiner.samples(asset, track, from: from - 0.05, length: 0.5)
-                let played = try mixed(whole, curves, from: Joiner.snap(at - 0.2), length: 0.4)
-                let lag = Int((try Joiner.find(played, in: wide) * Joiner.rate).rounded()), real = Array(wide[lag..<(lag + played.count)])
-                let step = Int(0.01 * Joiner.rate)
-                let steps = stride(from: 0, to: played.count - step, by: step).map { i -> String in
-                    let p = Array(played[i..<(i + step)]), r = Array(real[i..<(i + step)])
-                    return String(format: "%.2f", vDSP.rootMeanSquare(vDSP.subtract(p, r)) / max(vDSP.rootMeanSquare(real), 1e-6))
-                }
-                NSLog("MIXCHECK %@: %d samples off, every 10 ms: %@", name, lag - Int((0.05 * Joiner.rate).rounded()), steps.joined(separator: " "))
-                let difference = vDSP.rootMeanSquare(vDSP.subtract(played, real)), level = vDSP.rootMeanSquare(real)
-                NSLog("MIXCHECK %@: difference %.4f of the sound, %@", name, difference / max(level, 1e-6), difference < level * 0.15 ? "PASS" : "FAIL")
-            }
+            // Out of the mix: the transition and the song itself, in one item.
+            let start = Joiner.snap(mix.clear - 0.3)
+            verdict("out of the mix", try mixed(mix.asset, Joiner.curves(mix), from: start, length: 0.6),
+                    try Joiner.samples(second, two, from: start + mix.offset, length: 0.6), counts: true)
         } catch { NSLog("MIXCHECK FAIL %@", String(describing: error)) }
+    }
+
+    private static func verdict(_ name: String, _ played: [Float], _ real: [Float], counts: Bool) {
+        let level = max(vDSP.rootMeanSquare(real), 1e-6), step = Int(0.01 * Joiner.rate)
+        let worst = stride(from: 0, to: min(played.count, real.count) - step, by: step).map {
+            vDSP.rootMeanSquare(vDSP.subtract(Array(played[$0..<($0 + step)]), Array(real[$0..<($0 + step)]))) / level
+        }.max() ?? 9
+        NSLog("MIXCHECK %@: worst 10 ms is %.3f of the sound away, %@", name, worst, worst < 0.1 ? "PASS" : counts ? "FAIL" : "not good")
+    }
+
+    /// How loud each 10 ms is compared with the untouched song, around the join.
+    private static func gains(_ part: [Float], _ real: [Float], _ at: Double) -> String {
+        let step = Int(0.01 * Joiner.rate), first = Int((at * Joiner.rate).rounded()) - step * 3
+        return (0..<32).compactMap { n in
+            let i = first + n * step
+            guard i + step <= min(part.count, real.count) else { return nil }
+            let r = Array(real[i..<(i + step)])
+            return String(format: "%.2f", vDSP.dot(Array(part[i..<(i + step)]), r) / max(vDSP.sumOfSquares(r), 1e-9))
+        }.joined(separator: " ")
     }
 
     private static func mixed(_ asset: AVAsset, _ curves: [AVMutableAudioMixInputParameters], from: Double, length: Double) throws -> [Float] {

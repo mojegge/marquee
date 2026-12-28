@@ -370,9 +370,8 @@ struct DownloadsView: View {
                 HStack(spacing: 12) {
                     Button { MusicPlayer.shared.play(songs) } label: { Label("Play", systemImage: "play.fill").padding(.horizontal, 10).padding(.vertical, 4) }.glassButton(prominent: true)
                     Button { MusicPlayer.shared.play(songs, shuffle: true) } label: { Label("Shuffle", systemImage: "shuffle").padding(.vertical, 4) }.glassButton()
-                    Spacer()
-                    Text("\(songs.count) songs · \(saved.bytes.formatted(.byteCount(style: .file)))").font(.caption).foregroundStyle(.secondary)
                 }.fontWeight(.semibold).padding(.horizontal, 18)
+                Text("\(songs.count) songs · \(saved.bytes.formatted(.byteCount(style: .file)))").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18)
                 let collections = saved.shelf.collections.filter { !saved.songs(in: $0).isEmpty }
                 if !collections.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
