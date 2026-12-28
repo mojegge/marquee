@@ -66,7 +66,12 @@ final class Together {
     @ObservationIgnored private var fresh = false
     @ObservationIgnored private var seeking = false
     @ObservationIgnored private var busy = false
-    @ObservationIgnored private var nudging = false
+    /// Every change of speed costs Apple's player a moment, so one speed is held until the gap is closed. `aim` is how far to
+    /// overshoot to end up in step again; it is learned.
+    @ObservationIgnored private var nudge = 0.0
+    @ObservationIgnored private var nudgedAt = 0.0
+    @ObservationIgnored private var aim = 0.0
+    @ObservationIgnored private var learning = false
     @ObservationIgnored private var interrupted = false
     @ObservationIgnored private var posed = -1
     @ObservationIgnored private var readySeq = -1
@@ -218,7 +223,7 @@ final class Together {
         owner = jf.me
         room = r
         funSeen = r.fun.map(\.n).max() ?? 0
-        (posed, readySeq, gaps, gap, jump, busy, nudging) = (-1, -1, [], nil, nil, false, false)
+        (posed, readySeq, gaps, gap, jump, busy) = (-1, -1, [], nil, nil, false)
         (startAt, lastJump, stalledAt, touchedAt, pausedAt) = (0, 0, 0, 0, 0)
         player.defaultRate = 1
         video.showSpeeds()
@@ -351,12 +356,17 @@ final class Together {
 
     private func hold() {
         wantsPlay = false
+        nudge = 0
+        learning = false
         if player.rate != 0 { player.rate = 0 }
     }
 
     private func go() {
         wantsPlay = true
         began = clock()
+        nudge = 0
+        learning = false
+        gaps = []
         player.rate = 1
     }
 
@@ -487,9 +497,22 @@ final class Together {
             began = 0
         }
         fresh = false
-        if abs(middle) > 0.025 { nudging = true } else if abs(middle) < 0.008 { nudging = false }
-        let rate = nudging ? 1 - max(-0.08, min(0.08, middle * 0.6)) : 1
-        if abs(Double(player.rate) - rate) > 0.004 { player.rate = Float(rate) }
+        if nudge != 0 {
+            guard (middle - aim) * nudge >= 0 || moment - nudgedAt > 12 else { return }
+            nudge = 0
+            nudgedAt = moment
+            learning = true
+            gaps = []
+            player.rate = 1
+        } else if gaps.count == 5, began == 0, moment - nudgedAt > 1 {
+            if learning { learning = false; aim = max(-0.15, min(0.15, aim - middle * 0.7)) }
+            if abs(middle) > 0.025 {
+                let off = aim - middle
+                nudge = (off > 0 ? 1 : -1) * max(0.03, min(0.08, abs(off) * 0.6))
+                nudgedAt = moment
+                player.rate = Float(1 + nudge)
+            } else if player.rate != 1 { player.rate = 1 }
+        }
     }
 
     private func later(_ seconds: Double, _ work: @escaping @MainActor (Together) -> Void) {
@@ -526,9 +549,12 @@ final class Together {
 
     private static func keys(_ r: OpenRoom) -> [String] { r.people.map { r.item.id + "|" + $0 } }
 
+    /// The page with the open rooms is on screen, which says it all already.
+    var listing = false
+
     /// The newest room worth asking about: never a forgotten one, your own, or one you closed.
     var invite: OpenRoom? {
-        guard room == nil, !entering else { return nil }
+        guard room == nil, !entering, !listing else { return nil }
         return rooms.last { r in
             !r.idle && !r.people.contains(jf.me?.userName ?? "") && hidden[r.code] == nil && !Self.keys(r).allSatisfy { hidden[$0] != nil }
         }
@@ -572,7 +598,8 @@ final class Together {
         func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         let watch = Task { while !Task.isCancelled { await pause(1); NSLog("TOGETHER gap %@ rate %.3f at %.2f with %@", gap.map { String(format: "%.0f ms", $0 * 1000) } ?? "-", player.rate, player.currentTime().seconds, room?.people.map(\.name).joined(separator: ", ") ?? "nobody") } }
         defer { watch.cancel() }
-        func close() -> Bool { abs(gap ?? 9) < 0.08 }
+        func close() -> Bool { abs(gap ?? 9) < 0.05 }
+        func together() -> Bool { room?.people.count == 2 }
         if part == "join" {
             for _ in 0..<40 where rooms.isEmpty { await pause(0.5) }
             check("an invite arrives", invite != nil)
@@ -586,19 +613,19 @@ final class Together {
         for _ in 0..<80 where (room?.people.count ?? 0) < 2 { await pause(0.5) }
         check("a friend joins", room?.people.count == 2)
         await pause(6)
-        check("playing together", close() && room?.st.playing == true)
+        check("playing together", together() && close() && room?.st.playing == true)
         for _ in 0..<40 where room?.st.playing != false { await pause(0.5) }
         await pause(1)
-        check("the friend pauses", player.rate == 0 && abs(player.currentTime().seconds - (room?.st.pos ?? -9)) < 0.1)
+        check("the friend pauses", together() && room?.st.by == "Robin" && player.rate == 0 && abs(player.currentTime().seconds - (room?.st.pos ?? -9)) < 0.1)
         for _ in 0..<40 where room?.st.playing != true { await pause(0.5) }
         await pause(5)
-        check("the friend plays", close())
+        check("the friend plays", together() && room?.st.by == "Robin" && close())
         for _ in 0..<40 where expected(room!, serverNow()) < 40 { await pause(0.5) }
         await pause(6)
-        check("the friend skips", close() && player.currentTime().seconds > 40)
+        check("the friend skips", together() && room?.st.by == "Robin" && close() && player.currentTime().seconds > 40)
         player.pause()
         await pause(3)
-        check("this phone pauses", room?.st.playing == false && player.rate == 0)
+        check("this phone pauses", room?.st.by == "Tester" && room?.st.playing == false && player.rate == 0)
         player.play()
         await pause(5)
         check("this phone plays", room?.st.playing == true && close())
@@ -610,9 +637,10 @@ final class Together {
         await pause(8)
         if let next = try? await jf.item("m1") { video.play(next) }
         await pause(14)
-        check("the next film, converted", room?.item.id == "m1" && video.film?.id == "m1" && close())
-        for _ in 0..<40 where (room?.people.count ?? 0) > 1 { await pause(0.5) }
-        check("the friend leaves", room?.people.count == 1)
+        check("the next film, converted", together() && room?.item.id == "m1" && video.film?.id == "m1" && close())
+        let came = together()
+        for _ in 0..<80 where (room?.people.count ?? 0) > 1 { await pause(0.5) }
+        check("the friend leaves", came && room?.people.count == 1)
         video.close()
         await pause(1)
         check("closing the film leaves the room", room == nil)

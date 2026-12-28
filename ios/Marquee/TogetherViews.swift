@@ -1,10 +1,9 @@
 import AVKit
 import SwiftUI
 
-/// Over the film, under Apple's controls: who came, who paused, and reactions floating up.
+/// Over the film, under Apple's controls: who came, who paused, and who is still loading.
 struct PartyNotes: View {
     @State private var party = Together.shared
-    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         let slow = party.room.map { r in r.st.wait ? r.people.filter { $0.waiting && !$0.me }.map(\.name) : [] } ?? []
@@ -15,13 +14,22 @@ struct PartyNotes: View {
             if !slow.isEmpty {
                 Text("Waiting for \(slow.joined(separator: ", "))…").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 10).background(.black.opacity(0.65), in: .capsule).offset(y: 70)
             }
-            GeometryReader { box in
-                ForEach(party.floats) { Rising(float: $0, height: box.size.height, still: still).position(x: box.size.width * (1 - $0.x), y: box.size.height * 0.8) }
-            }
         }
         .foregroundStyle(.white)
         .animation(.default, value: party.notes.map(\.id))
         .allowsHitTesting(false)
+    }
+}
+
+/// Reactions, over everything else.
+struct PartyReactions: View {
+    @State private var party = Together.shared
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        GeometryReader { box in
+            ForEach(party.floats) { Rising(float: $0, height: box.size.height, still: still).position(x: box.size.width * (1 - $0.x), y: box.size.height * 0.8) }
+        }.foregroundStyle(.white).allowsHitTesting(false)
     }
 
     private struct Rising: View {
@@ -116,19 +124,20 @@ struct PartyBar: View {
             view.addSubview(host.view)
             host.didMove(toParent: c)
         }
-        if let overlay = c.contentOverlayView {
-            let notes = UIHostingController(rootView: PartyNotes())
-            add(notes, to: overlay)
-            notes.view.isUserInteractionEnabled = false
+        func cover(_ host: UIViewController, _ view: UIView) {
+            add(host, to: view)
+            host.view.isUserInteractionEnabled = false
             NSLayoutConstraint.activate([
-                notes.view.leadingAnchor.constraint(equalTo: overlay.leadingAnchor), notes.view.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
-                notes.view.topAnchor.constraint(equalTo: overlay.topAnchor), notes.view.bottomAnchor.constraint(equalTo: overlay.bottomAnchor)])
+                host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                host.view.topAnchor.constraint(equalTo: view.topAnchor), host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
         }
+        if let overlay = c.contentOverlayView { cover(UIHostingController(rootView: PartyNotes()), overlay) }
         let bar = UIHostingController(rootView: PartyBar())
         bar.sizingOptions = .intrinsicContentSize
         bar.safeAreaRegions = []
         add(bar, to: c.view)
         NSLayoutConstraint.activate([bar.view.centerXAnchor.constraint(equalTo: c.view.centerXAnchor), bar.view.topAnchor.constraint(equalTo: c.view.safeAreaLayoutGuide.topAnchor)])
+        cover(UIHostingController(rootView: PartyReactions()), c.view)
         Together.shared.bar = bar.view
         Together.shared.poke()
     }
@@ -235,6 +244,7 @@ struct TogetherPage: View {
                 }
             }.padding(18)
         }.navigationTitle("Watch together")
+            .onAppear { party.listing = true }.onDisappear { party.listing = false }
     }
 
     private func join() { if let clean { party.join(clean) } }

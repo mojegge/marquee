@@ -13,7 +13,10 @@ U=$(xcrun simctl create Marquee-Party "iPhone 17" "$runtime") || exit 1
 trap 'xcrun simctl delete "$U"; kill $mock 2>/dev/null' EXIT
 xcrun simctl boot "$U" && xcrun simctl bootstatus "$U" > /dev/null
 xcrun simctl install "$U" "$T/sim/Debug-iphonesimulator/Marquee.app" || exit 1
-serve() { kill "${mock:-}" 2>/dev/null; wait "${mock:-}" 2>/dev/null; FRIEND=$1 python3 ios/tests/mock.py & mock=$!; sleep 1; }
+serve() {
+  xcrun simctl terminate "$U" $B 2>/dev/null # or the last app would bring its old room along to the new server
+  kill "${mock:-}" 2>/dev/null; wait "${mock:-}" 2>/dev/null; FRIEND=$1 python3 ios/tests/mock.py & mock=$!; sleep 1
+}
 launch() {
   name=$1; shift
   xcrun simctl terminate "$U" $B 2>/dev/null
@@ -29,7 +32,7 @@ serve guest; launch evening -party start
 for n in $(seq 1 26); do sleep 5; picture "evening$n"; done
 for _ in $(seq 1 12); do grep -q 'closing the film' party/evening.log && break; sleep 5; done
 cp ~/mock.log party/evening-server.log
-for p in title invite code joined evening3 evening5 evening12 evening14 evening16; do
+for p in title invite code joined evening3 evening5 evening12 evening17 evening19; do
   sips -s format jpeg -s formatOptions 45 -Z 760 "party/$p.png" --out "$T/$p.jpg" > /dev/null && echo "PICTURE $p $(base64 -i "$T/$p.jpg" | tr -d '\n')"
 done
 grep -hE 'ROOM|ROBIN' party/evening-server.log | cut -c1-260
