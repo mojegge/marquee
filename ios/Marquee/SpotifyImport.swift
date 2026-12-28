@@ -59,6 +59,7 @@ struct SpotifyImportView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var input = ""
     @State private var request = ""
+    @State private var wide = false
     @State private var result: SpotifyList?
     @State private var saved = false
     @State private var busy = false
@@ -101,20 +102,26 @@ struct SpotifyImportView: View {
                 Button("Import", action: start).glassButton(prominent: true).disabled(busy || input.isEmpty)
             }
             if busy { ProgressView(result == nil ? "Finding songs…" : "Updating…") }
-            if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary) }
+            if !message.isEmpty {
+                Text(message).font(.callout).foregroundStyle(.secondary)
+                if result == nil && !busy && (savedID != nil || link != nil) {
+                    Button("Try again") { Task { await load() } }.glassButton()
+                }
+            }
             if let result {
-                ViewThatFits(in: .horizontal) {
-                    if !typeSize.isAccessibilitySize {
-                        HStack(alignment: .top, spacing: 28) {
-                            details(result).frame(width: 260)
-                            tracks(result).frame(minWidth: 380)
-                        }
+                if wide && !typeSize.isAccessibilitySize {
+                    HStack(alignment: .top, spacing: 28) {
+                        details(result).frame(width: 260)
+                        tracks(result).frame(maxWidth: .infinity)
                     }
+                } else {
                     VStack(spacing: 20) { details(result); tracks(result) }
                 }
             }
         }
-        .frame(maxWidth: 1000, alignment: .leading).padding(.horizontal, 18)
+        .frame(maxWidth: 1000, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 680 } action: { wide = $0 }
+        .padding(.horizontal, 18)
         .frame(maxWidth: .infinity)
     }
 
@@ -168,7 +175,7 @@ struct SpotifyImportView: View {
     private func start() {
         guard !busy else { return }
         guard SpotifyList.accepts(input) else {
-            message = "Use a Spotify playlist or album link."
+            message = "Use a public Spotify playlist or album link."
             return
         }
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
