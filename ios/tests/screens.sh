@@ -11,7 +11,7 @@ runtime=$(xcrun simctl list runtimes | grep -E '^iOS 26' | tail -1 | grep -oE 'c
 U=$(xcrun simctl create Marquee-Test "iPhone 17" "$runtime") || exit 1
 trap 'xcrun simctl delete "$U"; kill $mock 2>/dev/null' EXIT
 xcrun simctl boot "$U" && xcrun simctl bootstatus "$U" > /dev/null
-serve() { kill "${mock:-}" 2>/dev/null; wait "${mock:-}" 2>/dev/null; THEME=$1 HOMEPAGE=$2 python3 ios/tests/mock.py & mock=$!; sleep 1; }
+serve() { kill "${mock:-}" 2>/dev/null; wait "${mock:-}" 2>/dev/null; THEME=$1 HOMEPAGE=$2 python3 ios/tests/mock.py & mock=$!; for _ in $(seq 60); do curl -s -o /dev/null --max-time 1 http://127.0.0.1:8123/System/Info/Public && break; sleep 0.5; done; }
 serve "" ""
 codesign --force -s - "$T/sim/Debug-iphonesimulator/Marquee.app" # background downloads want a signature
 xcrun simctl install "$U" "$T/sim/Debug-iphonesimulator/Marquee.app" || exit 1

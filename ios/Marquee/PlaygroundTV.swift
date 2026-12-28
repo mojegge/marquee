@@ -166,7 +166,7 @@ struct TVGuide: View {
             } else if let problem { LoadProblem(text: problem) { Task { await load() } } }
             else { Loading().padding(.top, 200) }
         }
-        .navigationTitle("Marquee TV")
+        .navigationTitle("Marquee TV").navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(30)); now = Date.now.timeIntervalSince1970 * 1000 } }
         .fullScreenCover(isPresented: .init(get: { tuned != nil }, set: { if !$0 { tuned = nil } })) {
