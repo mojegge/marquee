@@ -73,6 +73,9 @@ struct PlaygroundPage: View {
             Text("Extra things to do with your films, shows and music.").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 300), spacing: 14, alignment: .top)], spacing: 18) { ForEach(Fun.allCases) { FunCard(fun: $0) } }
                 .padding(18)
+            NavigationLink(value: Extra.together) {
+                HStack { Label("Join a Watch together room", systemImage: "person.2.fill"); Spacer(); Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary) }.padding(.vertical, 8).padding(.horizontal, 4)
+            }.glassButton().padding(.horizontal, 18).padding(.bottom, 24)
         }.navigationTitle("Playground")
     }
 }

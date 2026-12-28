@@ -13,6 +13,13 @@ don't commit them. The GitHub workflow builds with the placeholders, so its unsi
 Looks (`Looks.swift`, `Winter.swift`) follow the login, as on the website. Their pictures come from the server after signing in:
 never add character artwork to this repo. The fonts are the website's, under the SIL Open Font License.
 
+## Watch together
+`Together.swift` joins the website's rooms (`server/together.py`) and keeps the film on the room's moment; `TogetherViews.swift` has the
+button, panel and invites. The sums are the ones in `index.html` (`tgTick`): change both together. Apple's player has its own buttons, so
+presses are noticed by what they do to the film (`pressed`): anything in the app that moves the film itself must go through `hold`, `go` or
+`move`, or it counts as the person's press. Another film played while in a room takes the room along. `tests/together.sh` goes through
+an evening with a pretend friend, using the real room code.
+
 ## AutoMix
 The server renders each change of song (`GET /api/mixlive`, see `docs/automix.md`). `AutoMix.swift` downloads that and the next song, finds
 where they fit by comparing the sound, and builds the transition plus the rest of the next song as one item. `MusicPlayer` starts it on a second

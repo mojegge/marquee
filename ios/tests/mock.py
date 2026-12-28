@@ -1,6 +1,10 @@
 """A pretend Jellyfin and Marquee service with made-up titles, for checking the app in the simulator."""
-import json, os, re, sys, time, urllib.parse
+import json, os, re, sys, threading, time, urllib.parse
+import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "server"))
+import remote, together  # the real rooms, so the app is checked against what the website uses
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "media")
 LOG = open(os.path.expanduser("~/mock.log"), "w", buffering=1)
 def ud(**k): return {"PlayedPercentage": None, "PlaybackPositionTicks": 0, "Played": False, "IsFavorite": False, **k}
@@ -60,6 +64,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/System/Info/Public": return self.out({"ServerName": "Pretend"})
         if p == "/Users/AuthenticateByName": return self.out({"AccessToken": "pretend", "User": {"Id": "u1", "Name": "Tester"}})
         if "/hls/" not in p and 'pretend' not in self.headers.get("Authorization", "") + self.headers.get("X-Emby-Token", "") + u.query and "/Images/" not in p: return self.out({}, code=401)
+        if p.startswith("/api/together/"): return self.out(*(lambda j, code: (j, "application/json", code))(*together.handle(p[14:], self.command, urllib.parse.parse_qs(u.query), {"Id": "u1", "Name": "Tester"}, json.loads(body or b"{}"))))
+        if p == "/api/remote/poll": return self.out(remote.poll("u1", q["dev"], int(q["ver"]), int(q["rooms"])))
         if p == "/api/match" and self.command == "GET": return self.out({"rooms": [{"code": "ABCDE", "host": "Robin", "kids": True, "count": 8}]})
         if p.startswith("/api/match"): return self.out({"code": "ABCDE", "items": [f"m{n}" for n in range(8)], "kids": True, "people": [{"name": "Tester", "done": 1, "me": True}, {"name": "Robin", "done": 3, "me": False}], "mine": {"m0": True}, "matches": ["m0"]})
         if p == "/api/theme": return self.out({"theme": os.environ.get("THEME", ""), "home": os.environ.get("HOMEPAGE", ""), "pals": ["one", "two", "three", "four"] if os.environ.get("THEME") == "baby" else []})
@@ -120,4 +126,29 @@ class H(BaseHTTPRequestHandler):
         if m and m[1] in items: return self.out(items[m[1]])
         LOG.write(f"   404 {p}\n"); self.out({}, code=404)
     do_GET = do_POST = do_DELETE = do_HEAD = go
-ThreadingHTTPServer(("127.0.0.1", 8123), H).serve_forever()
+def friend():
+    """Robin, watching along: joins the app's room and presses things, or has a room open already (FRIEND=host)."""
+    me, dev = {"Id": "u2", "Name": "Robin"}, "robin"
+    do = lambda what, **k: together.act(dev, {"code": code, "do": what, **k})
+    host = os.environ["FRIEND"] == "host"
+    if host: code = together.create(me, dev, {"item": {"id": "m3", "title": "Northbound", "sub": "2018", "dur": 90}, "pos": 0})["code"]
+    else:
+        while not together._rooms: time.sleep(0.2)
+        time.sleep(4); code = next(iter(together._rooms)); together.join(me, dev, {"code": code})
+    began, todo, said = time.time(), [] if host else [(12, "pause", {}), (17, "play", {}), (25, "seek", {"pos": 45}), (29, "react", {"emoji": "🔥"}), (90, "leave", {})], 0
+    while True:
+        r = do("beat", gap=0.0)
+        if r["st"]["wait"]: do("ready", seq=r["st"]["seq"])
+        if time.time() - said > 2:
+            said = time.time(); LOG.write(f"   ROOM {[(x['name'], x['gap']) for x in r['people']]} {r['st']}\n")
+        while todo and time.time() - began > todo[0][0]:
+            _, what, k = todo.pop(0); LOG.write(f"   ROBIN {what} {k}\n")
+            if what == "leave": return together.leave(dev, {"code": code})
+            do(what, **k)
+        time.sleep(0.2)
+class Server(ThreadingHTTPServer):
+    def server_bind(self):   # the usual one looks up this machine's name first, which can take a Mac half a minute
+        socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = self.server_address
+server = Server(("127.0.0.1", 8123), H)
+if os.environ.get("FRIEND"): threading.Thread(target=friend, daemon=True).start()
+server.serve_forever()

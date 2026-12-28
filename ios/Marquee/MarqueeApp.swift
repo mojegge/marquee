@@ -30,6 +30,7 @@ struct RootView: View {
         .preferredColorScheme(theme.light ? .light : .dark)
         .task(id: jf.me) { if !jf.ready { await jf.start() } } // also runs when a film closes, which must not start over
         .task(id: artFor) { await LookArt.shared.load() }
+        .task(id: roomsFor) { if phase != .background { await Together.shared.watchRooms() } }
         .onChange(of: phase) { if phase == ScenePhase.active { cameBack() } }
         .alert("Sorry", isPresented: videoProblem) {} message: { Text(video.problem ?? "") }
         .alert("Music", isPresented: musicProblem) {} message: { Text(music.problem ?? "") }
@@ -55,6 +56,7 @@ struct RootView: View {
             Button("Cancel") { video.cancelOpening() }.glassButton()
         }.padding(28).glass(in: .rect(cornerRadius: 24))
     }
+    private var roomsFor: [String] { [jf.me?.userId ?? "", phase == .background ? "away" : "here"] }
     private var artFor: [String] { [jf.look.theme, jf.me?.userId ?? "", jf.ready ? "ready" : ""] + (jf.look.pals ?? []) }
 
     @ViewBuilder private func screen(_ theme: Theme) -> some View {
@@ -100,6 +102,7 @@ struct MainTabs: View {
             Tab(value: Place.search, role: .search) { page { SearchView() } }
         }
         .modifier(MiniPlayerBar(open: $playerOpen))
+        .overlay(alignment: .bottom) { InviteBanner() }
         .sheet(isPresented: $playerOpen) { NowPlayingView() }
         #if DEBUG
         .modifier(StageDoor(show: $rehearsed))
@@ -148,11 +151,12 @@ struct Pages<Root: View>: View {
 
 /// Pages that aren't about one title.
 enum Extra: Hashable {
-    case collections, collection(String), playground, fun(Fun), match(String)
+    case collections, collection(String), playground, fun(Fun), match(String), together
 
     init?(_ name: String) {
         if name == "collections" { self = .collections }
         else if name == "playground" { self = .playground }
+        else if name == "together" { self = .together }
         else if let fun = Fun(rawValue: name) { self = .fun(fun) }
         else if name == "ABCDE" { self = .match(name) } // the simulator checks' game
         else if FilmCollection.all.contains(where: { $0.id == name }) { self = .collection(name) } else { return nil }
@@ -168,6 +172,7 @@ struct ExtraPage: View {
         case .playground: PlaygroundPage()
         case .fun(let fun): FunPage(fun: fun)
         case .match(let code): MatchGame(code: code)
+        case .together: TogetherPage()
         }
     }
 }
@@ -347,6 +352,7 @@ enum Rehearsal {
         }
         if jf.unreachable, !Downloads.shared.isEmpty { MusicPlayer.shared.play(Downloads.shared.songs) }
         if let film = d.string(forKey: "film"), let it = try? await jf.item(film) { VideoPlayer.shared.play(it) }
+        if let part = d.string(forKey: "party") { await Together.shared.rehearse(part); return }
         for _ in 0..<20 {
             try? await Task.sleep(for: .seconds(5))
             NSLog("REHEARSAL saved %d waiting %d failed %d, mix %@", Downloads.shared.shelf.songs.count, Downloads.shared.shelf.waiting.count, Downloads.shared.failed, String(describing: AutoMix.shared.state))
