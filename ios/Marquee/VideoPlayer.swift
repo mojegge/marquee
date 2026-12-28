@@ -25,8 +25,10 @@ final class VideoPlayer: NSObject {
         var subtitle: Int
         var choice: Choice
         var next: Item?
+        var start: Double
     }
 
+    @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var now: Playing?
     @ObservationIgnored private var controller: AVPlayerViewController?
     @ObservationIgnored private let player = AVPlayer()
@@ -51,18 +53,25 @@ final class VideoPlayer: NSObject {
     }
 
     /// Plays a film or episode. A show plays its next episode.
-    func play(_ item: Item, from start: Double? = nil, choice: Choice = Choice()) {
+    /// `converted` asks the server to repackage the file, for when the untouched one won't play.
+    func play(_ item: Item, from start: Double? = nil, choice: Choice = Choice(), converted: Bool = false) {
         guard !opening else { return }
         opening = true
-        Task {
+        job = Task {
             defer { opening = false }
             do {
                 var item = item
                 if item.type == "Series" || item.type == "Season" { item = try await nextEpisode(of: item.type == "Season" ? item.seriesId ?? item.id : item.id) }
-                try await open(Jellyfin.shared.item(item.id), from: start, choice: choice)
-            } catch is CancellationError {} catch { problem = error.localizedDescription }
+                try await open(Jellyfin.shared.item(item.id), from: start, choice: choice, converted: converted)
+            } catch {
+                guard !Task.isCancelled else { return }
+                if converted { controller?.dismiss(animated: true); finish(leaving: true) }
+                problem = (error as? URLError)?.code == .timedOut ? "This title is taking too long to answer. Try again, or pick another." : error.localizedDescription
+            }
         }
     }
+
+    func cancelOpening() { job?.cancel() }
 
     private func nextEpisode(of series: String) async throws -> Item {
         let jf = Jellyfin.shared
@@ -71,7 +80,7 @@ final class VideoPlayer: NSObject {
         throw Problem("There is no episode to play.")
     }
 
-    private func open(_ item: Item, from start: Double?, choice: Choice) async throws {
+    private func open(_ item: Item, from start: Double?, choice: Choice, converted: Bool) async throws {
         let jf = Jellyfin.shared
         let start = start ?? item.resumeSeconds
         let bitrate = 140_000_000
@@ -85,14 +94,14 @@ final class VideoPlayer: NSObject {
             return try await jf.playbackInfo(item.id, body)
         }
 
-        var info = try await ask(audio: choice.audio, subtitle: nil, direct: true, source: nil)
+        var info = try await ask(audio: choice.audio, subtitle: nil, direct: !converted, source: nil)
         guard let first = info.mediaSources?.first else { throw Problem("The server can't play this one.") }
         let audio = choice.audio ?? Self.pickAudio(first, original: item.originalLanguage)
         let subtitle = choice.subtitle ?? Self.pickSubtitle(first, audio: audio)
         let track = first.subtitles.first { $0.index == subtitle }
         // Picture subtitles (from Blu-rays) can only be drawn into the film by the server.
         let burned = track != nil && track?.isTextSubtitleStream != true
-        let direct = !burned && Self.canPlayFile(first, audio: audio)
+        let direct = !converted && !burned && Self.canPlayFile(first, audio: audio)
         if !direct || audio != first.defaultAudioStreamIndex {
             info = try await ask(audio: audio, subtitle: burned ? subtitle : nil, direct: direct, source: first.id)
         }
@@ -107,14 +116,16 @@ final class VideoPlayer: NSObject {
             method = "Transcode"
         }
         guard let url else { throw Problem("The server can't play this one.") }
+        try Task.checkCancellation()
 
         finish(leaving: false)
         MusicPlayer.shared.pause()
         MusicPlayer.shared.remote(on: false)
-        now = Playing(item: item, source: source, session: info.playSessionId ?? "", method: method, audio: audio, subtitle: subtitle, choice: choice)
+        now = Playing(item: item, source: source, session: info.playSessionId ?? "", method: method, audio: audio, subtitle: subtitle, choice: choice, start: start)
         reported = start
 
-        let media = AVPlayerItem(url: url)
+        // Jellyfin sends on-demand titles as "application/force-download", which iOS refuses to play, so say what they are.
+        let media = AVPlayerItem(asset: AVURLAsset(url: url, options: method == "DirectPlay" ? [AVURLAssetOverrideMIMETypeKey: "video/mp4"] : nil))
         media.externalMetadata = Self.metadata(item)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -183,6 +194,11 @@ final class VideoPlayer: NSObject {
 
     private func failed(_ media: AVPlayerItem, _ why: String) {
         guard media === player.currentItem else { return }
+        if let was = now, was.method == "DirectPlay", !opening {
+            let t = player.currentTime().seconds
+            play(was.item, from: t.isFinite && t > 1 ? t : was.start, choice: was.choice, converted: true)
+            return
+        }
         controller?.dismiss(animated: true)
         finish(leaving: true)
         problem = "This couldn't be played. " + why
@@ -211,6 +227,7 @@ final class VideoPlayer: NSObject {
             if was.method == "Transcode" { Task { await Jellyfin.shared.stopConverting(was.session) } }
         }
         guard leaving else { return }
+        job?.cancel() // closing the player also stops a second try that is still loading
         player.pause()
         player.replaceCurrentItem(with: nil)
         subtitles = nil
@@ -379,7 +396,7 @@ final class SubtitleReader {
         whole = true
         job?.cancel()
         let jf = Jellyfin.shared
-        guard let url = URL(string: "\(jf.base)/Videos/\(item)/\(source.id ?? item)/Subtitles/\(track.index)/0/Stream.vtt?" + Jellyfin.query(["api_key": jf.me?.token])) else { return }
+        guard let url = URL(string: "\(jf.base)/Videos/\(item)/\(source.id ?? item)/Subtitles/\(track.index)/0/Stream.vtt?" + Jellyfin.query(["ApiKey": jf.me?.token])) else { return }
         job = Task { [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 1800)),
                   let text = String(data: data, encoding: .utf8) else { return }

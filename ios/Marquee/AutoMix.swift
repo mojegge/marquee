@@ -216,7 +216,7 @@ enum Joiner {
         guard let one = made.addMutableTrack(withMediaType: .audio, preferredTrackID: 1), let two = made.addMutableTrack(withMediaType: .audio, preferredTrackID: 2) else { throw Problem("Couldn't build a mix.") }
         try one.insertTimeRange(CMTimeRange(start: .zero, end: time(clear + AutoMix.join)), of: soundTrack, at: .zero)
         try two.insertTimeRange(CMTimeRange(start: time(clear + offset), end: time(songLength)), of: songTrack, at: time(clear))
-        return Joined(asset: made, leave: leave, offset: offset, clear: clear, transition: one.trackID, song: two.trackID)
+        return Joined(asset: made.copy() as? AVComposition ?? made, leave: leave, offset: offset, clear: clear, transition: one.trackID, song: two.trackID)
     }
 
     static func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 176_400) }
@@ -242,6 +242,12 @@ enum Joiner {
             AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? Problem("Couldn't read a song.") }
+        let out = collect(output, from: from, length: length)
+        if reader.status == .failed { throw reader.error ?? Problem("Couldn't read a song.") }
+        return out
+    }
+
+    static func collect(_ output: AVAssetReaderOutput, from: Double, length: Double) -> [Float] {
         var out = [Float](repeating: 0, count: Int(length * rate))
         while let buffer = output.copyNextSampleBuffer() {
             guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
@@ -252,7 +258,6 @@ enum Joiner {
             piece.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: bytes, destination: $0.baseAddress!) }
             for (i, value) in piece.enumerated() where out.indices.contains(at + i) { out[at + i] = value }
         }
-        if reader.status == .failed { throw reader.error ?? Problem("Couldn't read a song.") }
         return out
     }
 

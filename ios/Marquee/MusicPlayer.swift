@@ -47,9 +47,14 @@ final class MusicPlayer {
     /// The second player, waiting to start at the exact moment this one reaches the mix.
     @ObservationIgnored private var armed: (mix: AutoMix.Mix, player: AVQueuePlayer, item: AVPlayerItem, ready: Bool)?
     @ObservationIgnored private var clock: Any?
+    /// Rings at the moment of the change.
+    @ObservationIgnored private var bell: Any?
+    @ObservationIgnored private var current: AVPlayerItem?
     @ObservationIgnored private var watchers: [NSKeyValueObservation] = []
     @ObservationIgnored private var failure: NSKeyValueObservation?
     @ObservationIgnored private var art: (id: String, image: UIImage)?
+    /// This song is already on its second way of loading.
+    @ObservationIgnored private var retried = false
     @ObservationIgnored private var reported = 0.0
     @ObservationIgnored private var remoteOn = false
 
@@ -164,9 +169,10 @@ final class MusicPlayer {
         disarm()
         AutoMix.shared.clear()
         player.pause()
-        player.removeAllItems()
+        current = nil
         upcoming = nil
         blend = nil
+        player.removeAllItems()
         queue = []
         original = []
         index = 0
@@ -182,13 +188,14 @@ final class MusicPlayer {
         return repeats == .all && !queue.isEmpty ? 0 : nil
     }
 
-    private func load(_ song: Item) -> AVPlayerItem? {
-        if let file = SongCache.shared.ready(song) { return shaped(AVPlayerItem(asset: SongFile.asset(file))) }
-        return Jellyfin.shared.songURL(song).map { shaped(AVPlayerItem(url: $0)) }
+    private func load(_ song: Item, original: Bool = false) -> AVPlayerItem? {
+        if !original, let file = SongCache.shared.ready(song) { return tapped(AVPlayerItem(asset: SongFile.asset(file))) }
+        return Jellyfin.shared.songURL(song, original: original).map { tapped(AVPlayerItem(url: $0)) }
     }
 
-    private func begin(at start: Double = 0) {
-        guard let song, let item = load(song) else { return }
+    private func begin(original: Bool = false, at start: Double = 0) {
+        guard let song, let item = load(song, original: original) else { return }
+        retried = original
         disarm()
         upcoming = nil
         blend = nil
@@ -206,12 +213,14 @@ final class MusicPlayer {
     private func started(_ song: Item, _ item: AVPlayerItem) {
         time = 0
         reported = 0
-        failure = item.observe(\.status) { item, _ in
+        current = item
+        failure = item.observe(\.status, options: [.initial, .new]) { item, _ in
             guard item.status == .failed else { return }
             NSLog("Marquee: song failed: %@", String(describing: item.error))
             Task { @MainActor in
                 let me = MusicPlayer.shared
-                guard me.player.currentItem === item || me.player.currentItem == nil else { return }
+                guard me.current === item else { return }
+                if !me.retried, me.song?.online == nil { me.begin(original: true); return }
                 me.problem = "Couldn't play \(me.song?.title ?? "this song")."
                 me.player.pause()
             }
@@ -220,7 +229,7 @@ final class MusicPlayer {
             Task { await Jellyfin.shared.post("/Sessions/Playing", ["ItemId": song.id, "CanSeek": true, "PlayMethod": "DirectStream", "PositionTicks": 0, "IsPaused": false]) }
         }
         showOnLockScreen()
-        if blend == nil || upcoming == nil { loadUpcoming() }
+        loadUpcoming()
         loadArt(song)
     }
 
@@ -277,6 +286,9 @@ final class MusicPlayer {
             fade(item, at: leave)
             next.setRate(1, time: .zero, atHostTime: CMSyncConvertTime(Joiner.time(leave), from: ticking, to: CMClockGetHostTimeClock()))
             armed?.ready = true
+            bell = player.addBoundaryTimeObserver(forTimes: [NSValue(time: Joiner.time(leave + AutoMix.join))], queue: .main) {
+                MainActor.assumeIsolated { MusicPlayer.shared.takeOver() }
+            }
         }
     }
 
@@ -294,7 +306,10 @@ final class MusicPlayer {
         was.player.cancelPendingPrerolls()
         was.player.pause()
         was.player.removeAllItems()
-        if let item = player.currentItem { item.audioMix = blend.map { sound(Joiner.curves($0.mix)) } ?? plain[ObjectIdentifier(item)] }
+        if let bell { player.removeTimeObserver(bell) }
+        bell = nil
+        guard let item = player.currentItem else { return }
+        if let blend { item.audioMix = sound(Joiner.curves(blend.mix)) } else { item.audioMix = nil; _ = tapped(item) }
     }
 
     /// Turns the playing song down over the same moment the transition comes up.
@@ -311,6 +326,14 @@ final class MusicPlayer {
         }
     }
 
+    private func tapped(_ item: AVPlayerItem) -> AVPlayerItem {
+        // Only files on the phone know their tracks straight away.
+        if soundTap != nil, (item.asset as? AVURLAsset)?.url.isFileURL == true, let track = item.asset.tracks(withMediaType: .audio).first {
+            item.audioMix = sound([AVMutableAudioMixInputParameters(track: track)])
+        }
+        return item
+    }
+
     private func sound(_ curves: [AVMutableAudioMixInputParameters]) -> AVAudioMix {
         for c in curves { c.audioTapProcessor = soundTap?() }
         let mix = AVMutableAudioMix()
@@ -319,13 +342,17 @@ final class MusicPlayer {
     }
 
     /// The transition is playing: from here on the second player is the player.
-    private func takeOver() {
+    private func takeOver(late: Bool = false) {
         guard let ready = armed, ready.ready else { return }
-        guard ready.player.timeControlStatus == .playing, ready.item.currentTime().seconds > 0 else { return drop(ready.item, "it didn't start") }
+        guard ready.player.rate > 0, ready.item.currentTime().seconds > 0 else {
+            if late { drop(ready.item, "it didn't start") }
+            return
+        }
         armed = nil
         let old = player
         old.volume = 0
-        if let clock { old.removeTimeObserver(clock) }
+        for observer in [clock, bell].compactMap({ $0 }) { old.removeTimeObserver(observer) }
+        bell = nil
         watchers = []
         upcoming = nil
         failure = nil
@@ -347,6 +374,7 @@ final class MusicPlayer {
         }
         blend = (mix, true)
         index = n
+        retried = false
         started(mix.to, item)
     }
 
@@ -361,7 +389,11 @@ final class MusicPlayer {
             upcoming = nil
             blend = nil
             disarm()
+            retried = false
             if let song { started(song, next.item) }
+        } else if player.currentItem == nil, let next = upcoming, next.item.status == .failed {
+            index = next.index // the queue drops a song that failed while waiting, so give it its second try
+            begin(original: song?.online == nil)
         } else if player.currentItem == nil, song != nil {
             time = 0
             showOnLockScreen()
@@ -369,6 +401,8 @@ final class MusicPlayer {
     }
 
     private func statusChanged() {
+        // Paused by a phone call, or waiting for the network: the moment that was planned is no longer right.
+        if player.timeControlStatus != .playing { disarm() }
         let now = player.timeControlStatus != .paused && player.currentItem != nil
         guard now != playing else { return }
         playing = now
@@ -385,7 +419,7 @@ final class MusicPlayer {
         }
         time = seconds
         if let armed {
-            if armed.ready, seconds >= armed.mix.leave + 0.05 { return takeOver() }
+            if armed.ready, seconds >= armed.mix.leave + 0.1 { return takeOver(late: true) }
         } else { arm() }
         if abs(seconds - reported) > 10 { reported = seconds; report("/Progress") }
     }
