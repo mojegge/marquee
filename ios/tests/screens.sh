@@ -37,4 +37,4 @@ shot offline 20 -tab music
 # Small copies in the log, for when the artifact can't be opened.
 for n in mix saving offline; do sips -s format jpeg -s formatOptions 45 -Z 760 "screens/$n.png" --out "$T/$n.jpg" > /dev/null && echo "PICTURE $n $(base64 -i "$T/$n.jpg" | tr -d '\n')"; done
 cp ~/mock.log screens/server.log
-grep -hE 'Marquee:|REHEARSAL|MIXCHECK' screens/*.log | cut -c1-400
+grep -hE 'Marquee:|REHEARSAL|MIXCHECK' screens/*.log | cut -c1-600
