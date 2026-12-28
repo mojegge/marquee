@@ -216,6 +216,7 @@ struct CollectionsRow: View {
                 }.scrollTargetBehavior(.viewAligned)
             }
         }
+        .frame(minHeight: 1) // lazy lists never show an empty view, and then it would never load
         .task(id: "\(text ?? "")\(video.closed)") {
             if text != nil { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled else { return }
