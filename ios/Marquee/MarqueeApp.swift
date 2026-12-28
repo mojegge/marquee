@@ -140,6 +140,7 @@ struct Pages<Root: View>: View {
         }
         #if DEBUG
         .task { if let id = UserDefaults.standard.string(forKey: "open"), path.isEmpty, let it = try? await Jellyfin.shared.item(id) { path.append(it) } }
+        .task { if let id = UserDefaults.standard.string(forKey: "artist"), path.isEmpty { path.append(OnlineCard(id: id, title: "Web Band", kind: "artist").item) } }
         .task { if let name = UserDefaults.standard.string(forKey: "go"), path.isEmpty, let extra = Extra(name) { path.append(extra) } }
         #endif
     }

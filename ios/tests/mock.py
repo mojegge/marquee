@@ -79,6 +79,13 @@ class H(BaseHTTPRequestHandler):
                                         {"title": "Unreleased", "artists": ["The Examples"]}]})
         if p == "/api/music-filter": return self.out({"enabled": True})
         if p == "/api/search": return self.out({"results": [{"videoId": "abc", "title": "Online Tune", "artists": ["Web Band"], "album": "", "duration": 8, "thumb": "", "explicit": False}, {"videoId": "abd", "title": "Rude Tune", "artists": ["Web Band"], "duration": 8, "explicit": True}]})
+        if p == "/api/catalog":
+            card = lambda kind, n, title, **k: {"id": f"{kind}{n}", "title": title, "kind": kind, "thumb": "", "artist": "", "year": None, **k}
+            found = {"artists": [card("artist", n, t) for n, t in enumerate(["Web Band", "Web Band Tribute"])],
+                     "albums": [card("album", n, f"Web Album {n + 1}", artist="Web Band", year="2024", explicit=n == 1) for n in range(3)]}
+            if q["kind"] in found: return self.out({"results": found[q["kind"]]})
+            return self.out({"title": "Web Band", "thumb": "", "artist": "", "partial": False, "albums": found["albums"], "singles": [card("album", 9, "Web Single", year="2025")],
+                             "tracks": [{"videoId": f"web{n}", "title": f"Web Song {n + 1}", "artists": ["Web Band"], "album": "Web Album 1", "duration": 8, "thumb": "", "explicit": n == 2} for n in range(30)]})
         # A real transition between the two test songs, made by server/render.py.
         if p == "/api/mixlive":
             if (q.get("from"), q.get("to")) != ("mixa", "mixb"): return self.out({"error": "no mix"}, code=500)
@@ -115,11 +122,14 @@ class H(BaseHTTPRequestHandler):
         if p == "/Items/Latest": return self.out({"v1": of("Movie"), "v2": of("Series"), "v3": of("MusicAlbum")}.get(q.get("ParentId"), []))
         if p.endswith("/Similar"): return L(of("Movie")[2:])
         if p == "/Artists/AlbumArtists": return L(of("MusicArtist") if q.get("StartIndex") == "0" else [])
+        if p == "/Artists": return L([i for i in of("MusicArtist") if q.get("searchTerm", "").lower() in i["Name"].lower()])
         if p.startswith("/Playlists/"): return L(of("Audio")[:5])
         if p == "/Items":
             if q.get("Ids"): return L([items[i] for i in q["Ids"].split(",") if i in items])
             r = of(*q.get("IncludeItemTypes", "Movie").split(","))
             if q.get("ParentId", "").startswith("al"): r = [i for i in r if i.get("AlbumId") == q["ParentId"]]
+            for k in ("ArtistIds", "AlbumArtistIds"):
+                if k in q: r = [i for i in r if i.get("AlbumArtist") in [items[a]["Name"] for a in q[k].split("|")]]
             if "searchTerm" in q: r = [i for i in r if q["searchTerm"].lower() in i["Name"].lower()]
             s = int(q.get("StartIndex", 0)); return L(r[s:s+int(q.get("Limit", 500))])
         m = re.match(r"/Items/(\w+)$", p)

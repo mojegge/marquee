@@ -5,6 +5,7 @@ struct ItemPage: View {
     let item: Item
     var body: some View {
         switch item.type {
+        case _ where item.online != nil: OnlineMusicPage(item: item)
         case "MusicAlbum", "Playlist": SongListPage(item: item)
         case "MusicArtist": ArtistPage(item: item)
         case "Movie", "Series", "Video": TitlePage(id: item.id, start: item)

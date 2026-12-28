@@ -28,6 +28,8 @@ shot movies 12 -tab movies
 shot music 14 -tab music -album al0
 shot player 22 -tab music -album al0 -player YES
 shot search 14 -tab search -find tune
+shot search-artist 14 -tab search -find examples # none of their songs have the name in the title
+shot online-artist 14 -tab search -artist artist0
 shot collections 14 -go collections -winter off
 shot collection 14 -go spider-man
 shot plain 20 -tab home -winter off

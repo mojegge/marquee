@@ -268,6 +268,26 @@ struct SongRow: View {
     }
 }
 
+/// The first few songs, with a button for the rest.
+struct SongSection: View {
+    var title: String?
+    let songs: [Item]
+    var first = 8
+    @State private var all = false
+
+    var body: some View {
+        if !songs.isEmpty {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                if let title { RowTitle(title: title) }
+                ForEach(all ? songs : Array(songs.prefix(first))) { song in SongRow(song: song) { MusicPlayer.shared.play(songs, at: songs.firstIndex(of: song) ?? 0) } }
+                if !all, songs.count > first {
+                    Button("Show all \(songs.count) songs") { all = true }.glassButton().padding(.horizontal, 18).padding(.top, 6)
+                }
+            }
+        }
+    }
+}
+
 func clock(_ seconds: Double) -> String {
     let s = Int(max(0, seconds.isFinite ? seconds : 0))
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)

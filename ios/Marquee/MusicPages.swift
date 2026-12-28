@@ -155,7 +155,7 @@ struct ArtistPage: View {
             }.padding(.vertical, 12).frame(maxWidth: .infinity)
             if loading { ProgressView().padding(30) }
             LazyVStack(alignment: .leading, spacing: 22) {
-                VStack(spacing: 0) { ForEach(songs.prefix(5)) { s in SongRow(song: s) { MusicPlayer.shared.play(songs, at: songs.firstIndex(of: s) ?? 0) } } }
+                SongSection(songs: songs, first: 5)
                 Row(title: "Albums", items: albums, shape: .square)
             }.padding(.bottom, 24)
         }
@@ -167,6 +167,53 @@ struct ArtistPage: View {
             albums = (try? await jf.items(["AlbumArtistIds": item.id, "IncludeItemTypes": "MusicAlbum", "SortBy": "ProductionYear,SortName", "SortOrder": "Descending"])) ?? []
             loading = false
         }
+    }
+}
+
+/// An artist or an album that isn't in the library, with everything the music service has by them.
+struct OnlineMusicPage: View {
+    let item: Item
+    @State private var page: OnlinePage?
+    @State private var songs: [Item] = []
+    @State private var problem: String?
+    private let jf = Jellyfin.shared
+
+    var body: some View {
+        let artist = item.type == "MusicArtist"
+        ScrollView {
+            VStack(spacing: 12) {
+                Artwork(item: item, kind: .poster, width: 600).frame(width: 200, height: 200).clipShape(.rect(cornerRadius: artist ? 100 : 18))
+                Text(item.title).font(.title.bold()).multilineTextAlignment(.center)
+                Text([artist ? nil : page?.artist ?? item.albumArtist, item.productionYear.map(String.init), page == nil ? nil : songs.count == 1 ? "1 song" : "\(songs.count) songs"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button { MusicPlayer.shared.play(songs) } label: { Label("Play", systemImage: "play.fill").padding(.horizontal, 10).padding(.vertical, 4) }.glassButton(prominent: true)
+                    Button { MusicPlayer.shared.play(songs, shuffle: true) } label: { Label("Shuffle", systemImage: "shuffle").padding(.vertical, 4) }.glassButton()
+                }.fontWeight(.semibold).disabled(songs.isEmpty)
+            }.padding(.horizontal, 18).padding(.vertical, 12).frame(maxWidth: .infinity)
+            if let page {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    if page.partial == true { Text("Only part of this is available right now.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18) }
+                    SongSection(title: artist ? "Songs" : nil, songs: songs, first: artist ? 8 : .max)
+                    Row(title: "Albums", items: jf.allowed((page.albums ?? []).map(\.item)), shape: .square)
+                    Row(title: "Singles & EPs", items: jf.allowed((page.singles ?? []).map(\.item)), shape: .square)
+                    if songs.isEmpty { ContentUnavailableView("No songs to play here", systemImage: "music.note") }
+                }.padding(.bottom, 24)
+            } else if let problem { LoadProblem(text: problem) { Task { await load() } } }
+            else { ProgressView().padding(30) }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if page == nil { await load() } }
+    }
+
+    private func load() async {
+        problem = nil
+        do {
+            let loaded = try await jf.onlinePage(item)
+            var seen = Set<String>()
+            songs = jf.allowed((loaded.tracks ?? []).map(\.item)).filter { seen.insert($0.id).inserted } // a song can be listed twice
+            page = loaded
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 }
 
