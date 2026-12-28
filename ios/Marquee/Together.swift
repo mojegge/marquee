@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 /// What the server says about a room. See server/together.py.
-struct Room: Decodable {
+struct PartyRoom: Decodable {
     struct Film: Decodable, Hashable { var id: String; var title: String; var sub: String; var dur: Double }
     /// "At server time `at`, the film is at `pos`." While `wait` is set, everyone is still loading.
     struct Timeline: Decodable { var playing: Bool; var pos: Double; var at: Double; var wait: Bool; var seq: Int; var by: String }
@@ -18,7 +18,7 @@ struct Room: Decodable {
 }
 
 /// A room anyone signed in could join.
-struct OpenRoom: Decodable, Hashable { var code: String; var item: Room.Film; var idle: Bool; var people: [String] }
+struct OpenRoom: Decodable, Hashable { var code: String; var item: PartyRoom.Film; var idle: Bool; var people: [String] }
 
 /// Watch together: keeps this phone's film on the same moment as everyone else's, in the app or on the website.
 /// The rules and most of the numbers are the website's (`tgTick` in index.html): change both together.
@@ -30,9 +30,10 @@ final class Together {
     struct Note: Identifiable { let id = UUID(); var text: String }
     struct Bubble: Identifiable { let id = UUID(); var emoji: String; var name: String; var x = Double.random(in: 0.04...0.24) }
     private struct Closed: Error {}
+    private struct Refusal: Decodable { var error: String? }
     private struct Jump { var to: Double; var began: Double; var ready: Double?; var timed = false }
 
-    private(set) var room: Room?
+    private(set) var room: PartyRoom?
     private(set) var rooms: [OpenRoom] = []
     private(set) var notes: [Note] = []
     private(set) var floats: [Bubble] = []
@@ -57,13 +58,27 @@ final class Together {
 
     // The server's clock
     @ObservationIgnored private var samples: [(rtt: Double, offset: Double, at: Double)] = []
-    @ObservationIgnored private var offset = 0.0, rtt = 0.0
+    @ObservationIgnored private var offset = 0.0
+    @ObservationIgnored private var rtt = 0.0
 
     // Where this player is, and what it is doing about it
-    @ObservationIgnored private var wantsPlay = false, fresh = false, seeking = false, busy = false, nudging = false, interrupted = false
-    @ObservationIgnored private var posed = -1, readySeq = -1, seekCount = 0
-    @ObservationIgnored private var startAt = 0.0, began = 0.0, lastJump = 0.0, stalledAt = 0.0, pausedAt = 0.0, touchedAt = 0.0
-    @ObservationIgnored private var lead = 0.9, lag = 0.03
+    @ObservationIgnored private var wantsPlay = false
+    @ObservationIgnored private var fresh = false
+    @ObservationIgnored private var seeking = false
+    @ObservationIgnored private var busy = false
+    @ObservationIgnored private var nudging = false
+    @ObservationIgnored private var interrupted = false
+    @ObservationIgnored private var posed = -1
+    @ObservationIgnored private var readySeq = -1
+    @ObservationIgnored private var seekCount = 0
+    @ObservationIgnored private var startAt = 0.0
+    @ObservationIgnored private var began = 0.0
+    @ObservationIgnored private var lastJump = 0.0
+    @ObservationIgnored private var stalledAt = 0.0
+    @ObservationIgnored private var pausedAt = 0.0
+    @ObservationIgnored private var touchedAt = 0.0
+    @ObservationIgnored private var lead = 0.9
+    @ObservationIgnored private var lag = 0.03
     @ObservationIgnored private var gaps: [Double] = []
     @ObservationIgnored private(set) var gap: Double?
     @ObservationIgnored private var jump: Jump?
@@ -107,8 +122,7 @@ final class Together {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 410 { throw Closed() }
         guard (200..<300).contains(status) else {
-            struct Answer: Decodable { var error: String? }
-            throw Problem((try? JSONDecoder().decode(Answer.self, from: data))?.error ?? "Watch together isn't answering right now.")
+            throw Problem((try? JSONDecoder().decode(Refusal.self, from: data))?.error ?? "Watch together isn't answering right now.")
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -134,7 +148,7 @@ final class Together {
     private func act(_ body: [String: Any]) async {
         guard let room else { return }
         do {
-            let answer: Room = try await call("/together/act", body: ["code": room.code, "rtt": rtt].merging(body) { $1 })
+            let answer: PartyRoom = try await call("/together/act", body: ["code": room.code, "rtt": rtt].merging(body) { $1 })
             apply(answer)
         } catch {
             if !Task.isCancelled, body["do"] as? String != "beat", !(error is Closed) { note("Couldn't reach the room") }
@@ -168,7 +182,7 @@ final class Together {
             if !here, let open = self.openRoom(item.id) { try await self.enter(open.code); return }
             await self.ping(5)
             let t = self.player.currentTime().seconds
-            let made: Room = try await self.call("/together/create", body: [
+            let made: PartyRoom = try await self.call("/together/create", body: [
                 "item": Self.card(item), "rtt": self.rtt, "pos": here && t.isFinite ? max(0, t) : item.resumeSeconds, "playing": here ? self.player.rate != 0 : true])
             self.enter(made)
             if here { self.panel = true }
@@ -195,11 +209,11 @@ final class Together {
     private func enter(_ code: String) async throws {
         leave()
         await ping(6)
-        let joined: Room = try await call("/together/join", body: ["code": code, "rtt": rtt])
+        let joined: PartyRoom = try await call("/together/join", body: ["code": code, "rtt": rtt])
         enter(joined)
     }
 
-    private func enter(_ r: Room) {
+    private func enter(_ r: PartyRoom) {
         MusicPlayer.shared.pause()
         owner = jf.me
         room = r
@@ -250,7 +264,7 @@ final class Together {
         var fails = 0
         while !Task.isCancelled, let now = room {
             do {
-                let answer: Room = try await call("/together/poll", ["dev": dev, "code": now.code, "ver": now.ver], timeout: 35)
+                let answer: PartyRoom = try await call("/together/poll", ["dev": dev, "code": now.code, "ver": now.ver], timeout: 35)
                 if Task.isCancelled { return }
                 fails = 0
                 apply(answer)
@@ -273,7 +287,7 @@ final class Together {
         let t = player.currentTime().seconds
         let pos = was.people.count < 2 && video.film?.id == was.item.id && t.isFinite ? max(0, t) : expected(was, serverNow())
         let item: [String: Any] = ["id": was.item.id, "title": was.item.title, "sub": was.item.sub, "dur": was.item.dur]
-        guard let answer: Room = try? await call("/together/join", body: ["code": was.code, "rtt": rtt, "revive": ["item": item, "pos": pos, "playing": was.st.playing] as [String: Any]]),
+        guard let answer: PartyRoom = try? await call("/together/join", body: ["code": was.code, "rtt": rtt, "revive": ["item": item, "pos": pos, "playing": was.st.playing] as [String: Any]]),
               room?.code == was.code else { return false }
         room?.ver = -1
         posed = -1
@@ -283,7 +297,7 @@ final class Together {
         return true
     }
 
-    private func apply(_ r: Room) {
+    private func apply(_ r: PartyRoom) {
         guard let old = room, old.code == r.code, r.ver >= old.ver else { return }
         room = r
         if old.st.seq != r.st.seq {
@@ -333,7 +347,7 @@ final class Together {
 
     // MARK: Staying together
 
-    private func expected(_ r: Room, _ now: Double) -> Double { r.st.pos + (r.st.playing && !r.st.wait ? max(0, now - r.st.at) : 0) }
+    private func expected(_ r: PartyRoom, _ now: Double) -> Double { r.st.pos + (r.st.playing && !r.st.wait ? max(0, now - r.st.at) : 0) }
 
     private func hold() {
         wantsPlay = false
@@ -379,7 +393,7 @@ final class Together {
     }
 
     /// Apple's player has its own buttons, so a press is noticed by what it does to the film.
-    private func pressed(at t: Double, end: Double, _ s: Room.Timeline) -> Bool {
+    private func pressed(at t: Double, end: Double, _ s: PartyRoom.Timeline) -> Bool {
         let now = clock(), away = UIApplication.shared.applicationState == .background && !video.inPicture
         if seeking { seen = nil; return false }
         if let seen, t - seen.t < -0.6 || t - seen.t > (now - seen.at) * 1.2 + 0.6 { touchedAt = now }
@@ -545,7 +559,7 @@ final class Together {
         Task { try? await Task.sleep(for: .seconds(3.5)); notes.removeAll { $0.id == n.id } }
     }
 
-    private func float(_ r: Room.Reaction) {
+    private func float(_ r: PartyRoom.Reaction) {
         let f = Bubble(emoji: r.emoji, name: r.name)
         floats = (floats + [f]).suffix(20)
         Task { try? await Task.sleep(for: .seconds(3.6)); floats.removeAll { $0.id == f.id } }

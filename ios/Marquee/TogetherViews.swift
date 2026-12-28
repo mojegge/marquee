@@ -66,7 +66,7 @@ struct PartyBar: View {
         .padding(.top, height == .compact ? 6 : 62)
     }
 
-    private func panel(_ room: Room) -> some View {
+    private func panel(_ room: PartyRoom) -> some View {
         VStack(spacing: height == .compact ? 8 : 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
@@ -100,7 +100,7 @@ struct PartyBar: View {
         .glass(in: .rect(cornerRadius: 24))
     }
 
-    private func place(_ p: Room.Person) -> String {
+    private func place(_ p: PartyRoom.Person) -> String {
         if p.waiting { return "loading" }
         guard let gap = p.me ? party.gap : p.gap else { return "" }
         let ms = "\(Int((abs(gap) * 1000).rounded())) ms"
