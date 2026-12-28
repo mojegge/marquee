@@ -8,6 +8,11 @@ don't commit them. The GitHub workflow builds with the placeholders, so its unsi
 
 `tests/screens.sh` runs the app in the simulator against a pretend server with made-up titles.
 
+`collections.mjs` copies the film collections from the website's `collections.js`; run it from the repo root after changing them there.
+
+Looks (`Looks.swift`, `Winter.swift`) follow the login, as on the website. Their pictures come from the server after signing in:
+never add character artwork to this repo. The fonts are the website's, under the SIL Open Font License.
+
 ## AutoMix
 The server renders each change of song (`GET /api/mixlive`, see `docs/automix.md`). `AutoMix.swift` downloads that and the next song, finds
 where they fit by comparing the sound, and builds the transition plus the rest of the next song as one item. `MusicPlayer` starts it on a second
@@ -18,3 +23,9 @@ line up, the songs simply play one after another. `MusicPlayer.player` is replac
 ## Downloads
 `Downloads.swift` keeps songs, covers and lyrics in Application Support, per person, using a background session. When the server can't be
 reached the app opens on them. A file is only kept if it is really sound and as long as the song.
+
+## Playground
+`Playground.swift` has the games. `PlaygroundTV.swift` works out what is on from the clock, with the same sums as the website's `fun.js`, so
+that every screen shows the same programme: change both together. `SoundLab.swift` changes the sound of songs with an audio tap, which iOS
+only allows on whole files, so a streaming song is fetched and swapped in first. `PlaygroundStage.swift` has Visuals (its Metal shaders are
+compiled when it opens) and Sing along. `python3 tests/mock.py` answers for Movie match too.

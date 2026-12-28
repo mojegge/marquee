@@ -410,7 +410,7 @@ struct SavedCollectionPage: View {
             }.padding(18)
             LazyVStack(spacing: 0) { ForEach(Array(songs.enumerated()), id: \.element.id) { n, s in SongRow(song: s, number: n + 1) { MusicPlayer.shared.play(songs, at: n) } } }
         }
-        .background(theme.background.ignoresSafeArea())
+        .background(LookBackdrop())
         .navigationBarTitleDisplayMode(.inline)
         .modifier(RemoveQuestion(collection: collection, asking: $asking) { dismiss() })
     }
@@ -456,7 +456,7 @@ struct OfflineView: View {
     var body: some View {
         NavigationStack {
             ScrollView { DownloadsView() }
-                .background(theme.background.ignoresSafeArea())
+                .background(LookBackdrop())
                 .navigationTitle("Downloaded")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {

@@ -75,6 +75,7 @@ struct SpotifyImportView: View {
                 ScrollView { content.padding(.vertical) }
                     .navigationTitle(savedID == nil ? "Import from Spotify" : "From Spotify")
                     .navigationBarTitleDisplayMode(.inline)
+                    .background(LookBackdrop())
             }
         }
         .task(id: request) { await load() }

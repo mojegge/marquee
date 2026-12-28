@@ -13,6 +13,7 @@ struct UserData: Codable, Hashable {
     var played: Bool?
     var isFavorite: Bool?
     var unplayedItemCount: Int?
+    var lastPlayedDate: String?
 }
 
 struct NamedItem: Codable, Hashable { var name: String?; var id: String? }
@@ -25,6 +26,7 @@ struct Item: Codable, Identifiable, Hashable {
     var overview: String?
     var productionYear: Int?
     var endDate: String?
+    var premiereDate: String?
     var officialRating: String?
     var communityRating: Double?
     var criticRating: Double?
@@ -33,6 +35,10 @@ struct Item: Codable, Identifiable, Hashable {
     var tags: [String]?
     var taglines: [String]?
     var originalLanguage: String?
+    var originalTitle: String?
+    var path: String?
+    var providerIds: [String: String?]?
+    var locationType: String?
     var seriesId: String?
     var seriesName: String?
     var seasonId: String?
@@ -65,6 +71,7 @@ struct Item: Codable, Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
     var title: String { name ?? "" }
+    var imdb: String? { (providerIds?["Imdb"] ?? nil).flatMap { $0.isEmpty ? nil : $0 } }
     var seconds: Double { Double(runTimeTicks ?? 0) / 1e7 }
     var resumeSeconds: Double { Double(userData?.playbackPositionTicks ?? 0) / 1e7 }
     var isMusic: Bool { ["Audio", "MusicAlbum", "Playlist", "MusicArtist"].contains(type ?? "") }
@@ -205,7 +212,7 @@ final class Jellyfin {
     private(set) var look = Look()
     private(set) var unreachable = false
 
-    struct Look: Decodable { var theme = ""; var home = "" }
+    struct Look: Decodable { var theme = ""; var home = ""; var pals: [String]? }
 
     let host = UserDefaults.standard.string(forKey: "host") ?? "https://" + (Bundle.main.object(forInfoDictionaryKey: "MarqueeHost") as? String ?? "")
     private var service: String { host + "/api" }

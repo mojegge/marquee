@@ -179,6 +179,7 @@ struct NowPlayingView: View {
     @State private var dragging: Double?
     @State private var lyrics: [LyricLine]?
     @State private var favourite = false
+    @State private var stage: Fun?
 
     var body: some View {
         if let song = music.song {
@@ -222,6 +223,9 @@ struct NowPlayingView: View {
                     tool(music.repeats == .one ? "repeat.1" : "repeat", "Repeat", on: music.repeats != .off) { music.cycleRepeat() }
                     AirPlayButton().frame(width: 44, height: 44).frame(maxWidth: .infinity)
                     tool("quote.bubble", "Lyrics", on: side == .lyrics) { side = side == .lyrics ? .cover : .lyrics }
+                    Menu {
+                        ForEach([Fun.visuals, .sing, .sound]) { f in Button { stage = f } label: { Label(f.title, systemImage: f.icon) } }
+                    } label: { Image(systemName: "sparkles").frame(maxWidth: .infinity, minHeight: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Visuals and sound")
                     tool("list.bullet", "Queue", on: side == .queue) { side = side == .queue ? .cover : .queue }
                 }.glass(in: .capsule)
             }
@@ -231,6 +235,7 @@ struct NowPlayingView: View {
             }
             .environment(\.colorScheme, .dark)
             .presentationDragIndicator(.visible)
+            .modifier(StageDoor(show: $stage))
             .task(id: song.id) {
                 favourite = song.userData?.isFavorite == true
                 lyrics = nil

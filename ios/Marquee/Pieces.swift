@@ -2,23 +2,36 @@ import SwiftUI
 
 // MARK: Colours
 
-/// The same three looks as the website.
+/// The same three looks as the website, each with its Christmas version. LookFont and LookArt hold their lettering and pictures.
 struct Theme {
+    var name = ""
     var background = Color(red: 0.043, green: 0.043, blue: 0.063)
     var panel = Color(red: 0.114, green: 0.114, blue: 0.157)
     var accent = Color(red: 1, green: 0.353, blue: 0.31)
+    /// The colour of text.
+    var ink = Color.primary
     var light = false
+    /// Set while the Christmas look is on.
+    var winter: Winter?
 
-    init(_ name: String = "") {
+    init(_ name: String = "", winter: Bool = false) {
+        self.name = ["kuromi", "baby"].contains(name) ? name : ""
+        self.winter = winter ? Winter(name) : nil
         if name == "kuromi" {
             background = Color(red: 0.047, green: 0.031, blue: 0.071)
             panel = Color(red: 0.137, green: 0.094, blue: 0.196)
             accent = Color(red: 1, green: 0.478, blue: 0.722)
+            if winter { background = Color(hex: 0x0b0a1c); panel = Color(hex: 0x211d42) }
         } else if name == "baby" {
             background = Color(red: 1, green: 0.953, blue: 0.973)
             panel = Color(red: 1, green: 0.851, blue: 0.91)
             accent = Color(red: 0.839, green: 0.251, blue: 0.498)
+            ink = Color(hex: 0x64304a)
             light = true
+        } else if winter {
+            background = Color(hex: 0x08111f)
+            panel = Color(hex: 0x182943)
+            accent = Color(hex: 0xff6464)
         }
     }
 }
@@ -29,9 +42,9 @@ extension EnvironmentValues { @Entry var theme = Theme() }
 extension View {
     @ViewBuilder func glassButton(prominent: Bool = false) -> some View {
         if #available(iOS 26.0, *) {
-            if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
+            if prominent { buttonStyle(.glassProminent).foregroundStyle(.white) } else { buttonStyle(.glass) }
         } else {
-            if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
+            if prominent { buttonStyle(.borderedProminent).foregroundStyle(.white) } else { buttonStyle(.bordered) }
         }
     }
     @ViewBuilder func glass<S: Shape>(in shape: S) -> some View {
@@ -132,7 +145,7 @@ struct Card: View {
                             .font(.caption2.bold()).foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 4).background(.black.opacity(0.6), in: .capsule).padding(6)
                     }
                 }
-                .clipShape(round ? AnyShape(.circle) : AnyShape(.rect(cornerRadius: 12)))
+                .modifier(CardEdge(round: round, seed: item.id.hashValue))
             HStack(spacing: 4) {
                 if item.isExplicit { Image(systemName: "e.square.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Explicit") }
                 Text(title).font(.footnote.weight(.semibold))
@@ -143,6 +156,11 @@ struct Card: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
+}
+
+private struct CardEdge: ViewModifier {
+    let round: Bool, seed: Int
+    func body(content: Content) -> some View { if round { content.clipShape(.circle) } else { content.lookFrame(corner: 12, seed: seed) } }
 }
 
 /// What a tap does: songs play, half-watched things carry on, everything else opens its page.
@@ -181,7 +199,7 @@ struct Row: View {
     var body: some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text(title).font(.title3.bold()).padding(.horizontal, 18).accessibilityAddTraits(.isHeader)
+                RowTitle(title: title)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(items) { CardLink(item: $0, shape: shape, width: shape == .wide ? 230 : shape == .square ? 140 : 122, plays: plays, among: items) }

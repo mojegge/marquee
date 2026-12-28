@@ -8,11 +8,13 @@ items = {}
 def add(i, name, typ, **k):
     items[i] = {"Id": i, "Name": name, "Type": typ, "ServerId": "x", "ImageTags": {"Primary": "t"}, "BackdropImageTags": ["b"] if typ in ("Movie", "Series") else [], "UserData": ud(), **k}
 for n, t in enumerate(["Harbour Lights", "The Paper Planet", "Midnight Bakery", "Northbound", "Tin Rocket", "The Quiet Orchard", "Seven Umbrellas", "Copper Sky"]):
-    add(f"m{n}", t, "Movie", ProductionYear=2015+n, OfficialRating=["PG", "U", "GB-12A"][n % 3], CommunityRating=6.5+n/5, CriticRating=70+n, RunTimeTicks=1500000000, Genres=["Animation", "Family"] if n % 2 else ["Drama"],
+    add(f"m{n}", t, "Movie", ProductionYear=2015+n, OfficialRating=["PG", "U", "GB-12A"][n % 3], CommunityRating=6.5+n/5, CriticRating=70+n, RunTimeTicks=3000000000 if os.environ.get("LONG") else 1500000000, Genres=["Animation", "Family"] if n % 2 else ["Drama"],
         Overview="A made-up film used to test the app. " * 3, People=[{"Name": "Ann Example", "Id": "p1"}], Taglines=["A test tagline"],
         MediaSources=[{"Id": f"m{n}", "Bitrate": 900000, "DefaultAudioStreamIndex": 1, "MediaStreams": [
             {"Index": 0, "Type": "Video", "Codec": "h264", "CodecTag": "avc1"}, {"Index": 1, "Type": "Audio", "Codec": "aac", "Language": "jpn", "DisplayTitle": "Japanese - AAC", "IsDefault": True},
             {"Index": 2, "Type": "Subtitle", "Codec": "subrip", "Language": "eng", "DisplayTitle": "English - SRT", "IsTextSubtitleStream": True, "IsExternal": False}]}])
+# The made-up films stand in for real ones here, so that there are collections to show.
+for n, i in enumerate("tt0145487 tt0316654 tt0413300 tt0948470 tt1872181 tt2911666 tt4425200 tt6146586".split()): items[f"m{n}"]["ProviderIds"] = {"Imdb": i}
 items["m0"]["UserData"] = ud(PlayedPercentage=40.0, PlaybackPositionTicks=80000000)
 for n, t in enumerate(["Lighthouse Keepers", "Pocket Robots", "Station Nine"]):
     add(f"s{n}", t, "Series", ProductionYear=2018+n, OfficialRating="TV-Y", Genres=["Animation", "Kids"], CommunityRating=8.1, Overview="A made-up show. " * 4)
@@ -58,6 +60,10 @@ class H(BaseHTTPRequestHandler):
         if p == "/System/Info/Public": return self.out({"ServerName": "Pretend"})
         if p == "/Users/AuthenticateByName": return self.out({"AccessToken": "pretend", "User": {"Id": "u1", "Name": "Tester"}})
         if "/hls/" not in p and 'pretend' not in self.headers.get("Authorization", "") + self.headers.get("X-Emby-Token", "") + u.query and "/Images/" not in p: return self.out({}, code=401)
+        if p == "/api/match" and self.command == "GET": return self.out({"rooms": [{"code": "ABCDE", "host": "Robin", "kids": True, "count": 8}]})
+        if p.startswith("/api/match"): return self.out({"code": "ABCDE", "items": [f"m{n}" for n in range(8)], "kids": True, "people": [{"name": "Tester", "done": 1, "me": True}, {"name": "Robin", "done": 3, "me": False}], "mine": {"m0": True}, "matches": ["m0"]})
+        if p == "/api/theme": return self.out({"theme": os.environ.get("THEME", ""), "home": os.environ.get("HOMEPAGE", ""), "pals": ["one", "two", "three", "four"] if os.environ.get("THEME") == "baby" else []})
+        if re.match(r"/api/theme/(pal/\w+|logo|hero|loader)$", p): return self.file("pal.png", "image/png")
         if p == "/api/imports": return self.out({"imports": []})
         if p == "/api/import/spotify":
             return self.out({"id": "0123456789012345678901", "name": "Weekend favourites", "kind": "playlist",
@@ -65,7 +71,6 @@ class H(BaseHTTPRequestHandler):
                                         {"title": "Online Tune", "yt": {"videoId": "abc", "title": "Online Tune", "artists": ["Web Band"]}},
                                         {"title": "Paper Boats", "lib": "au01"},
                                         {"title": "Unreleased", "artists": ["The Examples"]}]})
-        if p == "/api/theme": return self.out({"theme": os.environ.get("THEME", ""), "home": os.environ.get("HOMEPAGE", ""), "pals": []})
         if p == "/api/music-filter": return self.out({"enabled": True})
         if p == "/api/search": return self.out({"results": [{"videoId": "abc", "title": "Online Tune", "artists": ["Web Band"], "album": "", "duration": 8, "thumb": "", "explicit": False}, {"videoId": "abd", "title": "Rude Tune", "artists": ["Web Band"], "duration": 8, "explicit": True}]})
         # A real transition between the two test songs, made by server/render.py.
@@ -81,10 +86,10 @@ class H(BaseHTTPRequestHandler):
         if m: return self.file(("w" if m[2] in ("Backdrop", "Thumb") or m[1][0] == "e" else "q" if m[1][:2] in ("al", "ar", "pl", "au") else "p") + str(sum(map(ord, m[1])) % 4) + ".jpg", "image/jpeg")
         if p.startswith("/Audio/mix") and "/Lyrics" not in p: return self.file("mixa.m4a", "audio/mp4") if "mixa" in p else self.file("mixb.mp3", "audio/mpeg")
         if p.startswith("/Audio/") and p.endswith("/universal"): return self.file("song.m4a", "audio/mp4")
-        if p.endswith("/Lyrics"): return self.out({"Lyrics": [{"Text": f"Made-up line number {n}", "Start": n*15000000+1000000} for n in range(6)]})
+        if p.endswith("/Lyrics"): return self.out({"Lyrics": [{"Text": f"Made-up line number {n}", "Start": n*15000000+1000000} for n in range(60)]})
         m = re.match(r"/Videos/\w+/hls/([\w.]+)$", p)
         if m: return self.file("hls/" + m[1], "application/vnd.apple.mpegurl" if m[1].endswith("m3u8") else "video/mp4")
-        if re.match(r"/Videos/\w+/stream", p): return self.file("film.mp4", "video/mp4")
+        if re.match(r"/Videos/\w+/stream", p): return self.file("tv.mp4" if os.environ.get("LONG") else "film.mp4", "video/mp4")
         m = re.match(r"/Items/(\w+)/PlaybackInfo", p)
         if m: return self.out({"PlaySessionId": "ps", "MediaSources": [{**items[m[1]]["MediaSources"][0], "SupportsDirectPlay": m[1] != "m1", "SupportsDirectStream": m[1] != "m1", "ETag": "e", **({"TranscodingUrl": "/Videos/m1/hls/master.m3u8?api_key=pretend"} if m[1] == "m1" else {})}]})
         if self.command in ("POST", "DELETE"): return self.out(b"", code=204)

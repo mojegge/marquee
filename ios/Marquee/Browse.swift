@@ -12,15 +12,32 @@ struct Shelf: Identifiable {
 
 struct Hero: View {
     let items: [Item]
+    @State private var start = Int.random(in: 0..<97)
     @Environment(\.theme) private var theme
+    /// Fades into the page. Dark writing on a light look also needs the picture paler behind it, and at the top for the clock and the name.
+    private var fade: [Gradient.Stop] {
+        let page = theme.background
+        return theme.light
+            ? [.init(color: page.opacity(0.9), location: 0), .init(color: page.opacity(0.72), location: 0.17), .init(color: page.opacity(0), location: 0.3),
+               .init(color: page.opacity(0.1), location: 0.42), .init(color: page.opacity(0.82), location: 0.62), .init(color: page, location: 0.88)]
+            : [.init(color: page.opacity(0), location: 0.35), .init(color: page.opacity(0.5), location: 0.675), .init(color: page, location: 1)]
+    }
+    /// The system's dots are white, which can't be seen on a light page.
+    private func dots() {
+        let all = UIPageControl.appearance()
+        all.currentPageIndicatorTintColor = theme.light ? UIColor(theme.accent) : nil
+        all.pageIndicatorTintColor = theme.light ? UIColor(theme.accent.opacity(0.3)) : nil
+    }
 
     var body: some View {
+        let _ = dots()
         TabView {
-            ForEach(items) { it in
+            ForEach(Array(items.enumerated()), id: \.element) { n, it in
                 Artwork(item: it, kind: .backdrop, width: 1280)
-                    .overlay { LinearGradient(colors: [.clear, theme.background.opacity(0.5), theme.background], startPoint: .init(x: 0.5, y: 0.35), endPoint: .bottom) }
+                    .overlay { LinearGradient(stops: fade, startPoint: .top, endPoint: .bottom) }
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 10) {
+                            BillboardPal(turn: start + n).frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, -8)
                             Text(it.title).font(.largeTitle.weight(.heavy)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
                             Text([it.productionYear.map(String.init), it.officialRating, it.genres?.prefix(2).joined(separator: ", ")].compactMap { $0 }.joined(separator: " · "))
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -37,17 +54,24 @@ struct Hero: View {
     }
 }
 
-struct ShelvesView<Top: View>: View {
+struct ShelvesView<Middle: View>: View {
     let hero: [Item]
+    /// The rows above and below the ones in the middle, which look after themselves.
+    let first: [Shelf]
     let shelves: [Shelf]
-    @ViewBuilder var bottom: Top
+    @ViewBuilder var middle: Middle
+    @Environment(\.theme) private var theme
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 26) {
             if !hero.isEmpty { Hero(items: hero) }
+            if let winter = theme.winter { Lights(winter: winter).padding(.vertical, hero.isEmpty ? 0 : -14) }
+            ForEach(first) { Row(title: $0.title, items: $0.items, shape: $0.shape, plays: $0.plays) }
+            middle
             ForEach(shelves) { Row(title: $0.title, items: $0.items, shape: $0.shape, plays: $0.plays) }
-            bottom
-        }.padding(.bottom, 24)
+            Parade()
+            if let winter = theme.winter { Clearing(winter: winter) }
+        }.padding(.bottom, theme.winter == nil ? 24 : 0)
     }
 }
 
@@ -65,13 +89,12 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             if let problem, !loaded { LoadProblem(text: problem) { Task { await load() } } }
-            else if !loaded { ProgressView().controlSize(.large).padding(.top, 240).frame(maxWidth: .infinity) }
-            else { ShelvesView(hero: hero, shelves: watching + more) { EmptyView() } }
+            else if !loaded { Loading().padding(.top, 240) }
+            else { ShelvesView(hero: hero, first: watching, shelves: more) { PlaygroundRow(); CollectionsRow() } }
         }
         .ignoresSafeArea(edges: hero.isEmpty ? [] : .top)
-        .navigationTitle(hero.isEmpty ? "Home" : "")
-        .navigationBarTitleDisplayMode(hero.isEmpty ? .automatic : .inline)
-        .modifier(AccountButton())
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(AccountButton()).modifier(WordmarkBar())
         .refreshable { await load() }
         // Not tied to the page being in front, so opening a film early doesn't cut the rows short.
         .task { if !started { started = true; Task { await load(); if !loaded { started = false } } } }
@@ -147,24 +170,27 @@ struct KidsHomeView: View {
     var body: some View {
         ScrollView {
             if let problem, shelves.isEmpty { LoadProblem(text: problem) { Task { await load() } } }
-            else if shelves.isEmpty { ProgressView().controlSize(.large).padding(.top, 240).frame(maxWidth: .infinity) }
-            else { ShelvesView(hero: hero, shelves: shelves) { EmptyView() } }
+            else if shelves.isEmpty { Loading().padding(.top, 240) }
+            else { ShelvesView(hero: hero, first: Array(shelves.prefix(2)), shelves: Array(shelves.dropFirst(2))) { PlaygroundRow(); CollectionsRow() } }
         }
         .ignoresSafeArea(edges: hero.isEmpty ? [] : .top)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(AccountButton())
+        .modifier(AccountButton()).modifier(WordmarkBar())
         .refreshable { await load() }
         .task { if shelves.isEmpty { await load() } }
         .onChange(of: video.closed) { Task { await load() } }
     }
 
     enum Level { case little, bigger }
+    static func little(_ rating: String) -> Bool {
+        rating.range(of: "^(?:(?:GB|UK|IE)-)?(?:U|UC)$|^(?:US-)?(?:G|TV-Y|TV-G)$", options: [.regularExpression, .caseInsensitive]) != nil
+    }
     static func level(_ it: Item) -> Level? {
         let genres = Set(it.genres ?? []), rating = (it.officialRating ?? "").trimmingCharacters(in: .whitespaces)
         func has(_ g: String...) -> Bool { !genres.isDisjoint(with: g) }
         func rated(_ pattern: String) -> Bool { rating.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
         if has("Horror", "Thriller", "War", "Crime") { return nil }
-        let little = rated("^(?:(?:GB|UK|IE)-)?(?:U|UC)$|^(?:US-)?(?:G|TV-Y|TV-G)$")
+        let little = little(rating)
         let bigger = rated("^(?:(?:GB|UK|IE)-)?PG$|^(?:US-)?(?:PG|TV-Y7|TV-PG)$")
         if little, has("Animation", "Kids", "Children") || has("Family") && !has("Drama", "Biography", "Romance", "History") { return .little }
         if little || bigger {
@@ -294,6 +320,7 @@ struct SearchView: View {
                 } else if text.trimmingCharacters(in: .whitespaces).count < 2 {
                     Row(title: "Something you haven't watched", items: ideas)
                 } else {
+                    CollectionsRow(text: text)
                     Row(title: "Films", items: found.filter { $0.type == "Movie" })
                     Row(title: "Shows", items: found.filter { $0.type == "Series" })
                     songs("Songs", found.filter { $0.type == "Audio" })
@@ -321,7 +348,7 @@ struct SearchView: View {
     @ViewBuilder private func songs(_ title: String, _ list: [Item]) -> some View {
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title3.bold()).padding(.horizontal, 18).accessibilityAddTraits(.isHeader)
+                RowTitle(title: title)
                 ForEach(list.prefix(8)) { song in SongRow(song: song) { MusicPlayer.shared.play(list, at: list.firstIndex(of: song) ?? 0) } }
             }
         }
