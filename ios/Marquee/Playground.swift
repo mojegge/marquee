@@ -283,6 +283,7 @@ private struct MatchRooms: Decodable {
 @MainActor
 private enum MatchAPI {
     struct Gone: Error {}
+    private struct Bad: Decodable { var error: String? }
     static func call<T: Decodable>(_ code: String = "", _ body: [String: Any]? = nil) async throws -> T {
         let jf = Jellyfin.shared, dev = jf.me?.device ?? ""
         guard let r = jf.serviceRequest("/match" + (code.isEmpty ? "" : "/" + code), body == nil ? ["dev": dev] : [:], method: body == nil ? "GET" : "POST",
@@ -291,7 +292,6 @@ private enum MatchAPI {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 404 { throw Gone() }
         guard status == 200 else {
-            struct Bad: Decodable { var error: String? }
             throw Problem((try? JSONDecoder().decode(Bad.self, from: data).error).map { $0 + "." } ?? "Couldn't reach the game.")
         }
         return try JSONDecoder().decode(T.self, from: data)
