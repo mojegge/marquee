@@ -25,11 +25,28 @@ final class MusicPlayer {
         return d.isFinite ? d : 0
     }
 
-    @ObservationIgnored private let player = AVQueuePlayer()
+    /// Replaced by a new one at every mix, so never hold on to it.
+    @ObservationIgnored private(set) var player = AVQueuePlayer()
+    /// Playground can listen to or change the sound of each song here. Doesn't work on songs that stream in pieces.
+    @ObservationIgnored var soundTap: (() -> MTAudioProcessingTap?)?
+    /// Anything but 1 switches mixing off.
+    var rate: Float = 1 {
+        didSet {
+            guard rate != oldValue else { return }
+            player.defaultRate = rate
+            if player.rate != 0 { player.rate = rate }
+            mixChanged()
+        }
+    }
     /// The order before shuffling.
     @ObservationIgnored private var original: [Item] = []
     /// The next song, already loading so there is no gap.
     @ObservationIgnored private var upcoming: (item: AVPlayerItem, index: Int)?
+    /// Set while a transition and the song after it are playing as one. `entered` once the next song has come in.
+    @ObservationIgnored private var blend: (mix: AutoMix.Mix, entered: Bool)?
+    /// The second player, waiting to start at the exact moment this one reaches the mix.
+    @ObservationIgnored private var armed: (mix: AutoMix.Mix, player: AVQueuePlayer, item: AVPlayerItem, ready: Bool)?
+    @ObservationIgnored private var clock: Any?
     @ObservationIgnored private var watchers: [NSKeyValueObservation] = []
     @ObservationIgnored private var failure: NSKeyValueObservation?
     @ObservationIgnored private var art: (id: String, image: UIImage)?
@@ -37,19 +54,24 @@ final class MusicPlayer {
     @ObservationIgnored private var remoteOn = false
 
     private init() {
-        watchers = [
-            player.observe(\.timeControlStatus) { _, _ in Task { @MainActor in MusicPlayer.shared.statusChanged() } },
-            player.observe(\.currentItem) { _, _ in Task { @MainActor in MusicPlayer.shared.itemChanged() } },
-        ]
-        player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { t in
-            MainActor.assumeIsolated { MusicPlayer.shared.tick(t.seconds) }
-        }
+        watch()
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
             // Carry on after a phone call.
             guard note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue,
                   let raw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
                   AVAudioSession.InterruptionOptions(rawValue: raw).contains(.shouldResume) else { return }
             MainActor.assumeIsolated { if MusicPlayer.shared.remoteOn { MusicPlayer.shared.resume() } }
+        }
+    }
+
+    /// Follows the player that is in use now.
+    private func watch() {
+        watchers = [
+            player.observe(\.timeControlStatus) { _, _ in Task { @MainActor in MusicPlayer.shared.statusChanged() } },
+            player.observe(\.currentItem) { _, _ in Task { @MainActor in MusicPlayer.shared.itemChanged() } },
+        ]
+        clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { t in
+            MainActor.assumeIsolated { MusicPlayer.shared.tick(t.seconds) }
         }
     }
 
@@ -73,7 +95,7 @@ final class MusicPlayer {
     }
 
     func toggle() { playing ? pause() : resume() }
-    func pause() { player.pause() }
+    func pause() { disarm(); player.pause() }
     func resume() {
         guard song != nil else { return }
         if player.currentItem == nil { begin(); return }
@@ -96,8 +118,15 @@ final class MusicPlayer {
         begin()
     }
     func seek(to seconds: Double) {
+        disarm()
         time = seconds
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+        var place = seconds
+        if let blend {
+            place = seconds - blend.mix.offset
+            // Before the next song is on its own there is only the transition, so go back to the plain song.
+            guard blend.entered, place >= blend.mix.clear else { return begin(at: seconds) }
+        }
+        player.seek(to: CMTime(seconds: place, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
             Task { @MainActor in MusicPlayer.shared.showOnLockScreen(); MusicPlayer.shared.report("/Progress") }
         }
     }
@@ -107,11 +136,11 @@ final class MusicPlayer {
         shuffled.toggle()
         queue = shuffled ? [song] + original.filter { $0 != song }.shuffled() : original
         index = queue.firstIndex(of: song) ?? 0
-        loadUpcoming()
+        queueChanged()
     }
     func cycleRepeat() {
         repeats = repeats == .off ? .all : repeats == .all ? .one : .off
-        loadUpcoming()
+        queueChanged()
     }
 
     func playNext(_ song: Item) { insert(song, at: index + 1) }
@@ -121,14 +150,23 @@ final class MusicPlayer {
         guard self.song != nil else { play([song]); return }
         queue.insert(song, at: place)
         original.append(song)
+        queueChanged()
+    }
+    private func queueChanged() {
+        disarm()
+        // The next song is already on its way in, and it's no longer the next song.
+        if let blend, !blend.entered, following(automatic: true).map({ queue[$0] }) != blend.mix.to { return begin(at: time) }
         loadUpcoming()
     }
 
     func stop() {
         report("/Stopped")
+        disarm()
+        AutoMix.shared.clear()
         player.pause()
         player.removeAllItems()
         upcoming = nil
+        blend = nil
         queue = []
         original = []
         index = 0
@@ -144,11 +182,17 @@ final class MusicPlayer {
         return repeats == .all && !queue.isEmpty ? 0 : nil
     }
 
-    private func load(_ song: Item) -> AVPlayerItem? { Jellyfin.shared.songURL(song).map { AVPlayerItem(url: $0) } }
+    private func load(_ song: Item) -> AVPlayerItem? {
+        if let file = SongCache.shared.ready(song) { return shaped(AVPlayerItem(asset: SongFile.asset(file))) }
+        return Jellyfin.shared.songURL(song).map { shaped(AVPlayerItem(url: $0)) }
+    }
 
-    private func begin() {
+    private func begin(at start: Double = 0) {
         guard let song, let item = load(song) else { return }
+        disarm()
         upcoming = nil
+        blend = nil
+        if start > 0 { item.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil) }
         player.removeAllItems()
         player.insert(item, after: nil)
         try? AVAudioSession.sharedInstance().setCategory(.playback)
@@ -156,6 +200,7 @@ final class MusicPlayer {
         remote(on: true)
         player.play()
         started(song, item)
+        time = start
     }
 
     private func started(_ song: Item, _ item: AVPlayerItem) {
@@ -175,16 +220,134 @@ final class MusicPlayer {
             Task { await Jellyfin.shared.post("/Sessions/Playing", ["ItemId": song.id, "CanSeek": true, "PlayMethod": "DirectStream", "PositionTicks": 0, "IsPaused": false]) }
         }
         showOnLockScreen()
-        loadUpcoming()
+        if blend == nil || upcoming == nil { loadUpcoming() }
         loadArt(song)
     }
 
     private func loadUpcoming() {
         if let old = upcoming?.item, old !== player.currentItem { player.remove(old) }
         upcoming = nil
-        guard player.currentItem != nil, let n = following(automatic: true), let item = load(queue[n]) else { return }
+        guard player.currentItem != nil, let n = following(automatic: true) else { return AutoMix.shared.clear() }
+        // While a transition plays, the song after it is already in the same item.
+        if let blend, !blend.entered { return }
+        guard let item = load(queue[n]) else { return }
         player.insert(item, after: player.currentItem)
         upcoming = (item, n)
+        planMix()
+    }
+
+    // MARK: Mixing into the next song
+
+    func mixChanged() {
+        disarm()
+        AutoMix.shared.clear()
+        planMix()
+    }
+
+    private func planMix() {
+        guard rate == 1, let song, let item = player.currentItem, let n = following(automatic: true), blend?.entered != false else { return AutoMix.shared.clear() }
+        let next = queue[n]
+        // In a blend the song's sound comes from the copy that was fetched for it.
+        let file = blend != nil ? SongCache.shared.ready(song) : (item.asset as? AVURLAsset).flatMap { $0.url.isFileURL ? $0.url : nil }
+        Task {
+            // Songs that arrive in pieces have no tracks to look at.
+            let streamed = file == nil && ((try? await item.asset.loadTracks(withMediaType: .audio))?.isEmpty ?? true)
+            guard player.currentItem === item, self.song == song, following(automatic: true).map({ queue[$0] }) == next else { return }
+            AutoMix.shared.prepare(song, next, file: file, streamed: streamed)
+        }
+    }
+
+    /// Gets the second player ready a few seconds early, and tells it the exact moment to start.
+    private func arm() {
+        guard armed == nil, playing, rate == 1, let mix = AutoMix.shared.mix, mix.from == song, let item = player.currentItem,
+              player.timeControlStatus == .playing, blend?.entered != false, following(automatic: true).map({ queue[$0] }) == mix.to else { return }
+        let left = mix.leave - time
+        guard left < 10, left > 1.5 else { return }
+        let next = AVQueuePlayer(), media = AVPlayerItem(asset: mix.asset)
+        media.audioMix = sound(Joiner.curves(mix))
+        next.automaticallyWaitsToMinimizeStalling = false
+        next.insert(media, after: nil)
+        armed = (mix, next, media, false)
+        Task {
+            for _ in 0..<40 where media.status == .unknown { try? await Task.sleep(for: .milliseconds(50)) }
+            guard armed?.item === media else { return }
+            guard media.status == .readyToPlay, await next.preroll(atRate: 1) else { return drop(media, "it didn't load") }
+            let leave = mix.leave - (blend?.mix.offset ?? 0)
+            guard armed?.item === media, playing, let ticking = item.timebase, leave - item.currentTime().seconds > 0.3 else { return drop(media, "too late") }
+            fade(item, at: leave)
+            next.setRate(1, time: .zero, atHostTime: CMSyncConvertTime(Joiner.time(leave), from: ticking, to: CMClockGetHostTimeClock()))
+            armed?.ready = true
+        }
+    }
+
+    private func drop(_ media: AVPlayerItem, _ why: String) {
+        guard armed?.item === media else { return }
+        NSLog("Marquee: mix dropped, %@", why)
+        disarm()
+        AutoMix.shared.clear()
+    }
+
+    /// Calls off a mix that hasn't started. The song just plays on.
+    private func disarm() {
+        guard let was = armed else { return }
+        armed = nil
+        was.player.cancelPendingPrerolls()
+        was.player.pause()
+        was.player.removeAllItems()
+        if let item = player.currentItem { item.audioMix = blend.map { sound(Joiner.curves($0.mix)) } ?? plain[ObjectIdentifier(item)] }
+    }
+
+    /// Turns the playing song down over the same moment the transition comes up.
+    private func fade(_ item: AVPlayerItem, at leave: Double) {
+        let range = CMTimeRange(start: Joiner.time(leave), duration: Joiner.time(AutoMix.join))
+        if let blend {
+            let curves = Joiner.curves(blend.mix)
+            curves[1].setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: range)
+            item.audioMix = sound(curves)
+        } else if let track = item.asset.tracks(withMediaType: .audio).first {
+            let curve = AVMutableAudioMixInputParameters(track: track)
+            curve.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: range)
+            item.audioMix = sound([curve])
+        }
+    }
+
+    private func sound(_ curves: [AVMutableAudioMixInputParameters]) -> AVAudioMix {
+        for c in curves { c.audioTapProcessor = soundTap?() }
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = curves
+        return mix
+    }
+
+    /// The transition is playing: from here on the second player is the player.
+    private func takeOver() {
+        guard let ready = armed, ready.ready else { return }
+        guard ready.player.timeControlStatus == .playing, ready.item.currentTime().seconds > 0 else { return drop(ready.item, "it didn't start") }
+        armed = nil
+        let old = player
+        old.volume = 0
+        if let clock { old.removeTimeObserver(clock) }
+        watchers = []
+        upcoming = nil
+        failure = nil
+        blend = (ready.mix, false)
+        player = ready.player
+        player.automaticallyWaitsToMinimizeStalling = true
+        watch()
+        old.pause()
+        old.removeAllItems()
+        tick(player.currentTime().seconds)
+    }
+
+    /// The next song has come in, so the screen changes to it.
+    private func enter(_ mix: AutoMix.Mix) {
+        guard let item = player.currentItem, let n = following(automatic: true) else { return }
+        if let song, song.online == nil {
+            let id = song.id, ticks = song.runTimeTicks ?? 0
+            Task { await Jellyfin.shared.post("/Sessions/Playing/Stopped", ["ItemId": id, "PositionTicks": ticks]) }
+        }
+        blend = (mix, true)
+        index = n
+        started(mix.to, item)
     }
 
     /// The player has moved on to the song that was waiting, or run out.
@@ -196,6 +359,8 @@ final class MusicPlayer {
             }
             index = next.index
             upcoming = nil
+            blend = nil
+            disarm()
             if let song { started(song, next.item) }
         } else if player.currentItem == nil, song != nil {
             time = 0
@@ -213,7 +378,15 @@ final class MusicPlayer {
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite, player.currentItem != nil else { return }
+        var seconds = seconds
+        if let now = blend {
+            if !now.entered, seconds >= now.mix.enter { enter(now.mix) }
+            seconds = blend?.entered == true ? max(0, seconds + now.mix.offset) : min(now.mix.leave + seconds, length)
+        }
         time = seconds
+        if let armed {
+            if armed.ready, seconds >= armed.mix.leave + 0.05 { return takeOver() }
+        } else { arm() }
         if abs(seconds - reported) > 10 { reported = seconds; report("/Progress") }
     }
 
