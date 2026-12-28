@@ -179,7 +179,7 @@ struct TVGuide: View {
         func x(_ t: Double) -> Double { (t - from) / 60000 * Self.minute }
         return HStack(alignment: .top, spacing: 6) {
             VStack(spacing: 6) {
-                Color.clear.frame(height: 22)
+                Color.clear.frame(width: 104, height: 22)
                 ForEach(channels) { c in
                     Button { tuned = c.number - 1 } label: {
                         VStack(alignment: .leading, spacing: 1) {
