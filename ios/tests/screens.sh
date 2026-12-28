@@ -47,5 +47,9 @@ shot baby-show 12 -tab shows -open s0
 serve "" ""
 shot video 14 -film m0
 shot converted 20 -film m1
+shot mix 45 -tab music -album almix -seek 50 -player YES
+shot saving 14 -tab music -part Downloaded -album al0 -save YES
+kill $mock; sleep 1
+shot offline 20 -tab music
 cp ~/mock.log screens/server.log
-grep -hE 'Marquee:|REHEARSAL' screens/*.log | cut -c1-400
+grep -hE 'Marquee:|REHEARSAL|MIXCHECK' screens/*.log | cut -c1-400

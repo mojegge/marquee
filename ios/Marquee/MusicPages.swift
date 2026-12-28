@@ -2,8 +2,8 @@ import AVKit
 import SwiftUI
 
 struct MusicView: View {
-    enum Part: String, CaseIterable { case start = "For you", albums = "Albums", artists = "Artists", songs = "Songs", playlists = "Playlists" }
-    @State private var part = Part.start
+    enum Part: String, CaseIterable { case start = "For you", albums = "Albums", artists = "Artists", songs = "Songs", playlists = "Playlists", downloaded = "Downloaded" }
+    @State private var part = Part(rawValue: UserDefaults.standard.string(forKey: "part") ?? "") ?? .start
     @State private var shelves: [Shelf] = []
     @State private var items: [Item] = []
     @State private var done = false
@@ -23,6 +23,7 @@ struct MusicView: View {
             }
             switch part {
             case .start: LazyVStack(alignment: .leading, spacing: 26) { ForEach(shelves) { Row(title: $0.title, items: $0.items, shape: $0.shape) } }.padding(.top, 8)
+            case .downloaded: DownloadsView()
             case .songs:
                 LazyVStack(spacing: 0) {
                     ForEach(items) { s in SongRow(song: s) { MusicPlayer.shared.play(items, at: items.firstIndex(of: s) ?? 0) }.onAppear { more(s) } }
@@ -34,7 +35,7 @@ struct MusicView: View {
             }
             if busy { ProgressView().padding(30) }
             else if let problem { LoadProblem(text: problem) { Task { await load() } } }
-            else if done, part == .start ? shelves.allSatisfy(\.items.isEmpty) : items.isEmpty { ContentUnavailableView("Nothing here yet", systemImage: "music.note").padding(.top, 40) }
+            else if done, part != .downloaded, part == .start ? shelves.allSatisfy(\.items.isEmpty) : items.isEmpty { ContentUnavailableView("Nothing here yet", systemImage: "music.note").padding(.top, 40) }
         }
         .navigationTitle("Music")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { shuffleAll() } label: { Image(systemName: "shuffle") }.accessibilityLabel("Shuffle everything") } }
@@ -74,6 +75,7 @@ struct MusicView: View {
             case .albums: page = try await jf.items(common.merging(["IncludeItemTypes": "MusicAlbum"]) { $1 })
             case .songs: page = try await jf.items(common.merging(["IncludeItemTypes": "Audio"]) { $1 })
             case .artists: page = try await jf.list("/Artists/AlbumArtists", common)
+            case .downloaded: break
             case .playlists: page = try await jf.items(["IncludeItemTypes": "Playlist", "SortBy": "SortName", "Limit": 500, "Fields": "ChildCount"])
             }
             guard wanted == part else { return }
@@ -106,6 +108,7 @@ struct SongListPage: View {
                     let on = favourite ?? (item.userData?.isFavorite == true)
                     Button { Task { if (try? await jf.setFavourite(!on, item.id)) != nil { favourite = !on } } } label: { Image(systemName: on ? "heart.fill" : "heart").padding(.vertical, 4) }
                         .glassButton().accessibilityLabel(on ? "Remove from favourites" : "Add to favourites")
+                    DownloadButton(item: item, songs: songs ?? [])
                 }.fontWeight(.semibold).disabled(songs?.isEmpty != false)
             }.padding(.horizontal, 18).padding(.vertical, 12)
             if let songs {
@@ -256,7 +259,28 @@ struct NowPlayingView: View {
         } else if lyrics == nil { ProgressView() } else { ContentUnavailableView("No lyrics for this song", systemImage: "quote.bubble") }
     }
 
+    @State private var auto = AutoMix.shared
+    private var mixStatus: String {
+        guard auto.on else { return "Songs play one after another" }
+        switch auto.state {
+        case .making: return "Getting the next mix ready"
+        case .ready: return "Next mix ready"
+        case .plain: return "No mix for the next song"
+        case .idle: return "Blends each song into the next"
+        }
+    }
+
     private var queueView: some View {
+        VStack(spacing: 6) {
+            Toggle(isOn: $auto.on) {
+                Text("AutoMix").font(.headline)
+                Text(mixStatus).font(.caption).foregroundStyle(.secondary)
+            }.padding(.horizontal, 4)
+            queueList
+        }
+    }
+
+    private var queueList: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 0) {

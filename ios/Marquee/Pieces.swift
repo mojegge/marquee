@@ -215,9 +215,15 @@ struct Row: View {
 
 struct SongMenu: View {
     let song: Item
+    @State private var saved = Downloads.shared
     var body: some View {
         Button { MusicPlayer.shared.playNext(song) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
         Button { MusicPlayer.shared.addToQueue(song) } label: { Label("Add to queue", systemImage: "text.append") }
+        if saved.has(song) {
+            Button(role: .destructive) { saved.remove(song) } label: { Label("Remove download", systemImage: "trash") }
+        } else if !saved.isWaiting(song) {
+            Button { saved.save([song]) } label: { Label("Download to this phone", systemImage: "arrow.down.circle") }
+        }
         if let online = song.online {
             Button {
                 Task {
@@ -234,6 +240,7 @@ struct SongRow: View {
     var number: Int?
     let play: () -> Void
     @State private var music = MusicPlayer.shared
+    @State private var saved = Downloads.shared
 
     var body: some View {
         HStack(spacing: 12) {
@@ -249,6 +256,8 @@ struct SongRow: View {
                         Text(song.artistLine).font(.caption).foregroundStyle(.secondary)
                     }.lineLimit(1)
                     Spacer(minLength: 0)
+                    if saved.has(song) { Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Downloaded") }
+                    else if saved.isWaiting(song) { Image(systemName: "arrow.down.circle.dotted").font(.caption).foregroundStyle(.tint).accessibilityLabel("Downloading") }
                     if song.seconds > 0 { Text(clock(song.seconds)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                 }.contentShape(.rect)
             }.buttonStyle(.plain)

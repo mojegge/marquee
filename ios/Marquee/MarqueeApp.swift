@@ -2,7 +2,10 @@ import SwiftUI
 
 @main
 struct MarqueeApp: App {
-    var body: some Scene { WindowGroup { RootView() } }
+    var body: some Scene {
+        WindowGroup { RootView() }
+            .backgroundTask(.urlSession(Downloads.session)) { await Downloads.shared.wake() }
+    }
 }
 
 enum Place: String, Hashable { case home, movies, shows, music, search }
@@ -10,6 +13,7 @@ enum Place: String, Hashable { case home, movies, shows, music, search }
 struct RootView: View {
     @State private var jf = Jellyfin.shared
     @State private var video = VideoPlayer.shared
+    @State private var saved = Downloads.shared
     @State private var music = MusicPlayer.shared
     @AppStorage("winter") private var winter = "auto"
     @Environment(\.scenePhase) private var phase
@@ -20,6 +24,8 @@ struct RootView: View {
         Group {
             if jf.me == nil {
                 SignInView()
+            } else if jf.unreachable, !saved.isEmpty {
+                OfflineView { await jf.start() }
             } else if jf.unreachable {
                 ContentUnavailableView {
                     Label("Can't reach your server", systemImage: "wifi.exclamationmark")
@@ -53,7 +59,10 @@ struct RootView: View {
         .preferredColorScheme(theme.light ? .light : .dark)
         .task(id: jf.me) { if !jf.ready { await jf.start() } } // also runs when a film closes, which must not start over
         .task(id: jf.look.theme + (jf.look.pals ?? []).joined() + (jf.me?.userId ?? "")) { await LookArt.shared.load() }
-        .onChange(of: phase) { if phase == .active, jf.unreachable { Task { await jf.start() } } }
+        .onChange(of: phase) {
+            guard phase == .active else { return }
+            Task { if jf.unreachable { await jf.start() } else { await saved.carryOn() } }
+        }
         .alert("Sorry", isPresented: .init(get: { video.problem != nil }, set: { if !$0 { video.problem = nil } })) {} message: { Text(video.problem ?? "") }
         .alert("Music", isPresented: .init(get: { music.problem != nil }, set: { if !$0 { music.problem = nil } })) {} message: { Text(music.problem ?? "") }
         #if DEBUG
@@ -258,6 +267,7 @@ struct SignInView: View {
 struct AccountView: View {
     @State private var jf = Jellyfin.shared
     @State private var filterProblem = false
+    @State private var auto = AutoMix.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -281,6 +291,9 @@ struct AccountView: View {
                         Task { do { try await jf.setHidesExplicit(on) } catch { filterProblem = true } }
                     }))
                 } footer: { Text("Shared with the website. Pages already open update when you come back to them.") }
+                Section {
+                    Toggle("AutoMix", isOn: $auto.on)
+                } footer: { Text("Blends each song into the next, like a DJ. Your server makes the mixes, and it takes a minute the first time two songs meet.") }
                 Section { Button("Sign out", role: .destructive) { dismiss(); jf.signOut() } }
                 Section { LabeledContent("Server", value: URL(string: jf.base)?.host() ?? jf.base) }
             }
@@ -303,11 +316,20 @@ enum Rehearsal {
         if jf.me == nil {
             do { try await jf.signIn(servers: [server], user: "tester", password: "tester") } catch { print("REHEARSAL sign in failed", error) }
         }
-        while !jf.ready { try? await Task.sleep(for: .milliseconds(300)) }
-        if let album = d.string(forKey: "album"), let songs = try? await jf.items(["ParentId": album, "IncludeItemTypes": "Audio"]) { MusicPlayer.shared.play(songs) }
+        while !jf.ready, !jf.unreachable { try? await Task.sleep(for: .milliseconds(300)) }
+        if let album = d.string(forKey: "album"), let songs = try? await jf.items(["ParentId": album, "IncludeItemTypes": "Audio"]) {
+            MusicPlayer.shared.play(songs)
+            if d.bool(forKey: "save"), let page = try? await jf.item(album) { Downloads.shared.save(songs, from: page) }
+            if d.double(forKey: "seek") > 0 {
+                try? await Task.sleep(for: .seconds(2))
+                MusicPlayer.shared.seek(to: d.double(forKey: "seek"))
+                if songs.count > 1 { Task { await MixCheck.run(songs[0], songs[1]) } }
+            }
+        }
         if let film = d.string(forKey: "film"), let it = try? await jf.item(film) { VideoPlayer.shared.play(it) }
         for _ in 0..<20 {
             try? await Task.sleep(for: .seconds(5))
+            NSLog("REHEARSAL saved %d waiting %d failed %d, mix %@", Downloads.shared.shelf.songs.count, Downloads.shared.shelf.waiting.count, Downloads.shared.failed, String(describing: AutoMix.shared.state))
             NSLog("REHEARSAL song %d playing %d at %.1f, film %@, problems: %@ / %@", MusicPlayer.shared.index, MusicPlayer.shared.playing ? 1 : 0, MusicPlayer.shared.time, VideoPlayer.shared.summary, MusicPlayer.shared.problem ?? "-", VideoPlayer.shared.problem ?? "-")
         }
     }
