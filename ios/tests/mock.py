@@ -79,7 +79,7 @@ class H(BaseHTTPRequestHandler):
         if m: return self.file(("w" if m[2] in ("Backdrop", "Thumb") or m[1][0] == "e" else "q" if m[1][:2] in ("al", "ar", "pl", "au") else "p") + str(sum(map(ord, m[1])) % 4) + ".jpg", "image/jpeg")
         if p.startswith("/Audio/mix") and "/Lyrics" not in p: return self.file("mixa.m4a", "audio/mp4") if "mixa" in p else self.file("mixb.mp3", "audio/mpeg")
         if p.startswith("/Audio/") and p.endswith("/universal"): return self.file("song.m4a", "audio/mp4")
-        if p.endswith("/Lyrics"): return self.out({"Lyrics": [{"Text": f"Made-up line number {n}", "Start": n*15000000+1000000} for n in range(6)]})
+        if p.endswith("/Lyrics"): return self.out({"Lyrics": [{"Text": f"Made-up line number {n}", "Start": n*15000000+1000000} for n in range(60)]})
         m = re.match(r"/Videos/\w+/hls/([\w.]+)$", p)
         if m: return self.file("hls/" + m[1], "application/vnd.apple.mpegurl" if m[1].endswith("m3u8") else "video/mp4")
         if re.match(r"/Videos/\w+/stream", p): return self.file("film.mp4", "video/mp4")

@@ -3,21 +3,27 @@ import SwiftUI
 
 /// Extra things to do with your films, shows and music, as on the website.
 enum Fun: String, CaseIterable, Identifiable {
-    case tv, quiz, match, crate
+    case tv, visuals, sing, sound, quiz, match, crate
     var id: String { rawValue }
-    var title: String { switch self { case .tv: "Marquee TV"; case .quiz: "Guess the song"; case .match: "Movie match"; case .crate: "Film crate" } }
+    var title: String { switch self { case .tv: "Marquee TV"; case .visuals: "Visuals"; case .sing: "Sing along"; case .sound: "Sound lab"; case .quiz: "Guess the song"; case .match: "Movie match"; case .crate: "Film crate" } }
     var line: String {
         switch self {
         case .tv: "Live channels from your library"
+        case .visuals: "Trippy pictures that move to the music"
+        case .sing: "Big words, quieter vocals"
+        case .sound: "Slowed, sped up, 8D and more"
         case .quiz: "Ten songs, beat the clock"
         case .match: "Swipe on two phones, see what you both want"
         case .crate: "Crack one open, watch what drops"
         }
     }
-    var icon: String { switch self { case .tv: "tv.fill"; case .quiz: "questionmark.bubble.fill"; case .match: "heart.fill"; case .crate: "shippingbox.fill" } }
+    var icon: String { switch self { case .tv: "tv.fill"; case .visuals: "sparkles"; case .sing: "music.microphone"; case .sound: "slider.horizontal.3"; case .quiz: "questionmark.bubble.fill"; case .match: "heart.fill"; case .crate: "shippingbox.fill" } }
     var colours: [Color] {
         switch self {
         case .tv: [Color(hex: 0xe0364f), Color(hex: 0xff8a3c)]
+        case .visuals: [Color(hex: 0x5b2be0), Color(hex: 0xe23bc0)]
+        case .sing: [Color(hex: 0xd6407f), Color(hex: 0xff9b6a)]
+        case .sound: [Color(hex: 0x0a6f8f), Color(hex: 0x22b98a)]
         case .quiz: [Color(hex: 0x1d4ed8), Color(hex: 0x7c5cff)]
         case .match: [Color(hex: 0xb3123f), Color(hex: 0xff5c8a)]
         case .crate: [Color(hex: 0xa15c00), Color(hex: 0xe2a400)]
@@ -28,17 +34,25 @@ enum Fun: String, CaseIterable, Identifiable {
 struct FunCard: View {
     let fun: Fun
     var width: CGFloat?
+    @State private var show: Fun?
     var body: some View {
-        NavigationLink(value: Extra.fun(fun)) {
-            VStack(alignment: .leading, spacing: 5) {
-                LinearGradient(colors: fun.colours, startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay { Image(systemName: fun.icon).font(.system(size: 42)).foregroundStyle(.white).shadow(radius: 6, y: 3) }
-                    .lookFrame(corner: 12, seed: fun.title.count)
-                Text(fun.title).font(.footnote.weight(.semibold))
-                Text(fun.line).font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
-            }.frame(width: width).contentShape(.rect)
-        }.buttonStyle(.plain)
+        Group {
+            // These three play over whatever is on screen; the others are pages.
+            if [.visuals, .sing, .sound].contains(fun) { Button { Task { if await Stage.music() { show = fun } } } label: { card } } else { NavigationLink(value: Extra.fun(fun)) { card } }
+        }
+        .buttonStyle(.plain)
+        .modifier(StageDoor(show: $show))
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            LinearGradient(colors: fun.colours, startPoint: .topLeading, endPoint: .bottomTrailing)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay { Image(systemName: fun.icon).font(.system(size: 42)).foregroundStyle(.white).shadow(radius: 6, y: 3) }
+                .lookFrame(corner: 12, seed: fun.title.count)
+            Text(fun.title).font(.footnote.weight(.semibold))
+            Text(fun.line).font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+        }.frame(width: width).contentShape(.rect)
     }
 }
 
@@ -71,6 +85,7 @@ struct FunPage: View {
         case .quiz: QuizPage()
         case .match: MatchLobby()
         case .crate: CratePage()
+        default: PlaygroundPage()
         }
     }
 }

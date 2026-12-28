@@ -34,6 +34,8 @@ shot playground 12 -go playground
 shot match 12 -go ABCDE
 shot crate 18 -go crate -spin YES
 shot quiz 16 -tab music -go quiz
+shot visuals 24 -tab music -album al0 -stage visuals
+shot sing 24 -tab music -album al0 -stage sing
 shot tv 14 -go tv
 shot tv-on 20 -go tv -tune YES
 serve kuromi ""

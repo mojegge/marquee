@@ -328,11 +328,37 @@ final class MusicPlayer {
     }
 
     private func tapped(_ item: AVPlayerItem) -> AVPlayerItem {
+        item.audioTimePitchAlgorithm = .varispeed // slowed songs sound deeper, like a record
         // Only files on the phone know their tracks straight away.
         if soundTap != nil, (item.asset as? AVURLAsset)?.url.isFileURL == true, let track = item.asset.tracks(withMediaType: .audio).first {
             item.audioMix = sound([AVMutableAudioMixInputParameters(track: track)])
         }
         return item
+    }
+
+    // MARK: Playground's side of the sound
+
+    /// Whether the song that is playing passes through `soundTap`.
+    var tapOn: Bool { player.currentItem?.audioMix?.inputParameters.contains { $0.audioTapProcessor != nil } == true }
+    var upNext: Item? { following(automatic: true).map { queue[$0] } }
+
+    /// `soundTap` was set or cleared: use it for what is already loaded too.
+    func soundChanged() {
+        disarm()
+        if let item = player.currentItem { if let blend { item.audioMix = sound(Joiner.curves(blend.mix)) } else { item.audioMix = nil; _ = tapped(item) } }
+        if let item = upcoming?.item { item.audioMix = nil; _ = tapped(item) }
+        player.currentItem?.audioTimePitchAlgorithm = .varispeed
+    }
+
+    /// Swaps songs that are streaming for their copies on the phone, once those have arrived, at the same spot.
+    func useFiles() {
+        func streams(_ item: AVPlayerItem?) -> Bool { (item?.asset as? AVURLAsset).map { !$0.url.isFileURL } ?? false }
+        guard soundTap != nil, let song else { return }
+        if streams(player.currentItem), SongCache.shared.ready(song) != nil {
+            let going = playing
+            begin(at: time)
+            if !going { pause() }
+        } else if streams(upcoming?.item), let next = upNext, SongCache.shared.ready(next) != nil { loadUpcoming() }
     }
 
     private func sound(_ curves: [AVMutableAudioMixInputParameters]) -> AVAudioMix {

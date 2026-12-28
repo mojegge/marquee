@@ -23,3 +23,9 @@ line up, the songs simply play one after another. `MusicPlayer.player` is replac
 ## Downloads
 `Downloads.swift` keeps songs, covers and lyrics in Application Support, per person, using a background session. When the server can't be
 reached the app opens on them. A file is only kept if it is really sound and as long as the song.
+
+## Playground
+`Playground.swift` has the games. `PlaygroundTV.swift` works out what is on from the clock, with the same sums as the website's `fun.js`, so
+that every screen shows the same programme: change both together. `SoundLab.swift` changes the sound of songs with an audio tap, which iOS
+only allows on whole files, so a streaming song is fetched and swapped in first. `PlaygroundStage.swift` has Visuals (its Metal shaders are
+compiled when it opens) and Sing along. `python3 tests/mock.py` answers for Movie match too.

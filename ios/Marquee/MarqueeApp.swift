@@ -75,6 +75,9 @@ struct MainTabs: View {
     @State private var place = Place(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .home
     @State private var music = MusicPlayer.shared
     @State private var playerOpen = false
+    #if DEBUG
+    @State private var rehearsed: Fun?
+    #endif
     private let jf = Jellyfin.shared
 
     var body: some View {
@@ -89,6 +92,10 @@ struct MainTabs: View {
         }
         .modifier(MiniPlayerBar(open: $playerOpen))
         .sheet(isPresented: $playerOpen) { NowPlayingView() }
+        #if DEBUG
+        .modifier(StageDoor(show: $rehearsed))
+        .task { if let f = UserDefaults.standard.string(forKey: "stage").flatMap({ Fun(rawValue: $0) }) { try? await Task.sleep(for: .seconds(8)); rehearsed = f } }
+        #endif
         .onChange(of: music.song == nil) { if music.song == nil { playerOpen = false } }
         #if DEBUG
         .task { if UserDefaults.standard.bool(forKey: "player") { try? await Task.sleep(for: .seconds(12)); playerOpen = true } }
