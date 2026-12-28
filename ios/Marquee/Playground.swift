@@ -168,7 +168,7 @@ struct CratePage: View {
                 } else { CrateReel(films: films) { Task { await fill() } }.id(films.map(\.id)) }
             }.padding(18)
         }
-        .navigationTitle("Film crate")
+        .navigationTitle("Film crate").navigationBarTitleDisplayMode(.inline)
         #if DEBUG
         .task { if UserDefaults.standard.bool(forKey: "spin") { await fill() } }
         #endif
@@ -322,7 +322,7 @@ struct MatchLobby: View {
                 if let problem { Text(problem).foregroundStyle(.secondary) }
             }.padding(18).frame(maxWidth: .infinity)
         }
-        .navigationTitle("Movie match")
+        .navigationTitle("Movie match").navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $game) { MatchGame(code: $0).background(LookBackdrop()) }
         .task {
             while !Task.isCancelled {
@@ -649,7 +649,7 @@ struct QuizPage: View {
                 }
             }.padding(18).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
-        .navigationTitle("Guess the song").navigationBarTitleDisplayMode(quiz.stage == .start ? .automatic : .inline)
+        .navigationTitle("Guess the song").navigationBarTitleDisplayMode(.inline)
         .overlay { Confetti(burst: burst) }
         .sensoryFeedback(trigger: quiz.results.count) { _, _ in quiz.results.last.map { $0 ? .success : .error } }
         .onChange(of: quiz.stage) { if quiz.stage == .over, quiz.record { burst += 1 } }

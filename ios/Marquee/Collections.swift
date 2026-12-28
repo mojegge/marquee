@@ -249,7 +249,7 @@ struct CollectionsPage: View {
             } else if let problem { LoadProblem(text: problem) { Task { await load() } } }
             else { Loading().padding(.top, 200) }
         }
-        .navigationTitle("Collections")
+        .navigationTitle("Collections").navigationBarTitleDisplayMode(.inline)
         .task(id: everything) { await load() }
     }
 
