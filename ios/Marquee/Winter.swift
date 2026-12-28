@@ -185,7 +185,7 @@ struct Clearing: View {
     var body: some View {
         Canvas { c, size in
             var dice = Dice(7)
-            let w = size.width, ground = size.height
+            let w = Double(size.width), ground = Double(size.height), middle = w * 0.5
             func hill(_ y: Double, _ rise: Double, _ top: Color) {
                 var p = Path()
                 p.move(to: CGPoint(x: 0, y: y))
@@ -195,15 +195,19 @@ struct Clearing: View {
             }
             func wood(_ y: Double, _ gap: Double, _ low: Double, _ high: Double, _ fill: Color, _ snow: Color) {
                 var x = -10.0
-                while x < w + 20 { pine(c, x + .random(in: -8...8, using: &dice), y + .random(in: 0...6, using: &dice), .random(in: low...high, using: &dice), fill, snow); x += gap }
+                while x < w + 20 {
+                    let across = Double.random(in: -8...8, using: &dice), down = Double.random(in: 0...6, using: &dice), tall = Double.random(in: low...high, using: &dice)
+                    pine(c, x + across, y + down, tall, fill, snow)
+                    x += gap
+                }
             }
             wood(150, 44, 56, 98, winter.farTree, winter.farSnow)
             hill(142, 24, winter.farHill)
             wood(182, 78, 66, 104, winter.tree, winter.snow)
             hill(176, 18, winter.hill)
-            tree(c, w / 2 - 112, 206)
-            snowman(c, w / 2 - 14, 208)
-            cabin(c, w / 2 + 104, 212)
+            tree(c, middle - 112, 206)
+            snowman(c, middle - 14, 208)
+            cabin(c, middle + 104, 212)
         }
         .frame(height: 260)
         .allowsHitTesting(false).accessibilityHidden(true)

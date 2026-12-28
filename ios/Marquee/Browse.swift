@@ -300,7 +300,9 @@ struct SearchView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
-                if text.trimmingCharacters(in: .whitespaces).count < 2 {
+                if SpotifyList.accepts(text) {
+                    SpotifyImportView(link: text).id(text)
+                } else if text.trimmingCharacters(in: .whitespaces).count < 2 {
                     Row(title: "Something you haven't watched", items: ideas)
                 } else {
                     CollectionsRow(text: text)
@@ -339,7 +341,7 @@ struct SearchView: View {
 
     private func search() async {
         let q = text.trimmingCharacters(in: .whitespaces)
-        guard q.count > 1 else { found = []; episodes = []; online = []; state = ""; return }
+        guard q.count > 1, !SpotifyList.accepts(q) else { found = []; episodes = []; online = []; state = ""; return }
         state = "searching"
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }

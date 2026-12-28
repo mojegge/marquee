@@ -64,6 +64,13 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/api/match"): return self.out({"code": "ABCDE", "items": [f"m{n}" for n in range(8)], "kids": True, "people": [{"name": "Tester", "done": 1, "me": True}, {"name": "Robin", "done": 3, "me": False}], "mine": {"m0": True}, "matches": ["m0"]})
         if p == "/api/theme": return self.out({"theme": os.environ.get("THEME", ""), "home": os.environ.get("HOMEPAGE", ""), "pals": ["one", "two", "three", "four"] if os.environ.get("THEME") == "baby" else []})
         if re.match(r"/api/theme/(pal/\w+|logo|hero|loader)$", p): return self.file("pal.png", "image/png")
+        if p == "/api/imports": return self.out({"imports": []})
+        if p == "/api/import/spotify":
+            return self.out({"id": "0123456789012345678901", "name": "Weekend favourites", "kind": "playlist",
+                             "tracks": [{"title": "Morning Static", "lib": "au00"},
+                                        {"title": "Online Tune", "yt": {"videoId": "abc", "title": "Online Tune", "artists": ["Web Band"]}},
+                                        {"title": "Paper Boats", "lib": "au01"},
+                                        {"title": "Unreleased", "artists": ["The Examples"]}]})
         if p == "/api/music-filter": return self.out({"enabled": True})
         if p == "/api/search": return self.out({"results": [{"videoId": "abc", "title": "Online Tune", "artists": ["Web Band"], "album": "", "duration": 8, "thumb": "", "explicit": False}, {"videoId": "abd", "title": "Rude Tune", "artists": ["Web Band"], "duration": 8, "explicit": True}]})
         # A real transition between the two test songs, made by server/render.py.
@@ -100,8 +107,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/Artists/AlbumArtists": return L(of("MusicArtist") if q.get("StartIndex") == "0" else [])
         if p.startswith("/Playlists/"): return L(of("Audio")[:5])
         if p == "/Items":
+            if q.get("Ids"): return L([items[i] for i in q["Ids"].split(",") if i in items])
             r = of(*q.get("IncludeItemTypes", "Movie").split(","))
-            if "Ids" in q: r = [i for i in r if i["Id"] in q["Ids"].split(",")]
             if q.get("ParentId", "").startswith("al"): r = [i for i in r if i.get("AlbumId") == q["ParentId"]]
             if "searchTerm" in q: r = [i for i in r if q["searchTerm"].lower() in i["Name"].lower()]
             s = int(q.get("StartIndex", 0)); return L(r[s:s+int(q.get("Limit", 500))])

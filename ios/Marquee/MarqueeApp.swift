@@ -19,8 +19,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        // The sign-in page is plain Marquee: looks belong to a person.
-        let theme = jf.me == nil ? Theme() : Theme(jf.look.theme, winter: Winter.on(winter)), _ = LookFont.use(theme.name)
+        let theme = self.theme
         screen(theme)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(LookBackdrop())
@@ -39,6 +38,12 @@ struct RootView: View {
         #endif
     }
 
+    /// The sign-in page is plain Marquee: looks belong to a person.
+    private var theme: Theme {
+        let theme = jf.me == nil ? Theme() : Theme(jf.look.theme, winter: Winter.on(winter))
+        LookFont.use(theme.name)
+        return theme
+    }
     // Kept apart from the body, which is otherwise too much for the compiler in one go.
     private var videoProblem: Binding<Bool> { .init(get: { video.problem != nil }, set: { if !$0 { video.problem = nil } }) }
     private var musicProblem: Binding<Bool> { .init(get: { music.problem != nil }, set: { if !$0 { music.problem = nil } }) }

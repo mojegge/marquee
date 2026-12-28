@@ -48,6 +48,7 @@ shot baby 25 -tab home -winter off
 shot baby-winter 25 -tab home -winter on
 shot baby-show 12 -tab shows -open s0
 serve "" ""
+shot spotify 8 -tab search -find spotify:playlist:0123456789012345678901
 shot video 14 -film m0
 shot converted 20 -film m1
 shot mix 45 -tab music -album almix -seek 50 -player YES
