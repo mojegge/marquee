@@ -1,0 +1,32 @@
+#!/bin/bash
+# Opens each main screen in the simulator against tests/mock.py (made-up titles, no real server) and saves pictures and logs.
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+B=org.example.marquee
+T="${RUNNER_TEMP:-/tmp}"
+mkdir -p screens
+xcodebuild -project ios/Marquee.xcodeproj -target Marquee -configuration Debug -sdk iphonesimulator -arch "$(uname -m)" \
+  SYMROOT="$T/sim" OBJROOT="$T/simobj" CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|BUILD ' ; test "${PIPESTATUS[0]}" = 0 || exit 1
+runtime=$(xcrun simctl list runtimes | grep -E '^iOS 26' | tail -1 | grep -oE 'com\.apple\S+')
+U=$(xcrun simctl create Marquee-Test "iPhone 17" "$runtime") || exit 1
+trap 'xcrun simctl delete "$U"; kill $mock 2>/dev/null' EXIT
+xcrun simctl boot "$U" && xcrun simctl bootstatus "$U" > /dev/null
+python3 ios/tests/mock.py & mock=$!
+xcrun simctl install "$U" "$T/sim/Debug-iphonesimulator/Marquee.app" || exit 1
+shot() {
+  name=$1; wait=$2; shift 2
+  xcrun simctl terminate "$U" $B 2>/dev/null
+  xcrun simctl launch --stderr="$PWD/screens/$name.log" "$U" $B -server http://127.0.0.1:8123 -host http://127.0.0.1:8123 "$@" || exit 1
+  sleep "$wait"; xcrun simctl io "$U" screenshot "screens/$name.png"
+}
+shot home 25 -tab home
+shot film 12 -open m0
+shot show 12 -tab shows -open s0
+shot movies 12 -tab movies
+shot music 14 -tab music -album al0
+shot player 22 -tab music -album al0 -player YES
+shot search 14 -tab search -find tune
+shot video 14 -film m0
+shot converted 20 -film m1
+cp ~/mock.log screens/server.log
+grep -hE 'Marquee:|REHEARSAL' screens/*.log | cut -c1-400

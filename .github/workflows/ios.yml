@@ -1,0 +1,44 @@
+name: iPhone app
+# Builds the app in ios/ without signing it. It never runs on main, which is what the website serves.
+on:
+  push:
+    branches-ignore: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check for the iOS 26 SDK, which Liquid Glass needs
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version); echo "iOS SDK $sdk"
+          test "${sdk%%.*}" -ge 26
+      - name: Build for iPhone
+        run: |
+          xcodebuild -project ios/Marquee.xcodeproj -target Marquee -configuration Release -sdk iphoneos \
+            SYMROOT="$RUNNER_TEMP/build" OBJROOT="$RUNNER_TEMP/obj" CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload && cp -R "$RUNNER_TEMP/build/Release-iphoneos/Marquee.app" Payload/
+          zip -qry Marquee-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Marquee-unsigned
+          path: Marquee-unsigned.ipa
+  screens:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the app against a pretend server and take pictures
+        run: bash ios/tests/screens.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens
+          path: screens
