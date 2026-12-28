@@ -55,6 +55,9 @@ final class MusicPlayer {
     @ObservationIgnored private var art: (id: String, image: UIImage)?
     /// This song is already on its second way of loading.
     @ObservationIgnored private var retried = false
+    /// How often a song from Marquee's own service has failed. It comes back within seconds after a restart, so it gets more time.
+    @ObservationIgnored private var fails = 0
+    @ObservationIgnored private var again: Task<Void, Never>?
     @ObservationIgnored private var reported = 0.0
     @ObservationIgnored private var remoteOn = false
 
@@ -100,10 +103,14 @@ final class MusicPlayer {
     }
 
     func toggle() { playing ? pause() : resume() }
-    func pause() { disarm(); player.pause() }
+    func pause() {
+        disarm()
+        player.pause()
+        if again != nil { giveUp(); statusChanged() }
+    }
     func resume() {
         guard song != nil else { return }
-        if player.currentItem == nil { begin(); return }
+        if player.currentItem == nil || player.currentItem?.status == .failed { begin(at: time); return }
         try? AVAudioSession.sharedInstance().setActive(true)
         remote(on: true)
         player.play()
@@ -125,6 +132,7 @@ final class MusicPlayer {
     func seek(to seconds: Double) {
         disarm()
         time = seconds
+        if again != nil { return } // the next try starts there
         var place = seconds
         if let blend {
             place = seconds - blend.mix.offset
@@ -166,6 +174,7 @@ final class MusicPlayer {
 
     func stop() {
         report("/Stopped")
+        giveUp()
         disarm()
         AutoMix.shared.clear()
         player.pause()
@@ -188,14 +197,17 @@ final class MusicPlayer {
         return repeats == .all && !queue.isEmpty ? 0 : nil
     }
 
-    private func load(_ song: Item, original: Bool = false) -> AVPlayerItem? {
+    private func load(_ song: Item, original: Bool = false, again: Bool = false) -> AVPlayerItem? {
         if !original, let file = SongCache.shared.ready(song) { return tapped(AVPlayerItem(asset: SongFile.asset(file))) }
-        return Jellyfin.shared.songURL(song, original: original).map { tapped(AVPlayerItem(url: $0)) }
+        return Jellyfin.shared.songURL(song, original: original, again: again).map { tapped(AVPlayerItem(url: $0)) }
     }
 
-    private func begin(original: Bool = false, at start: Double = 0) {
-        guard let song, let item = load(song, original: original) else { return }
+    private func begin(original: Bool = false, at start: Double = 0, fails: Int = 0) {
+        giveUp()
+        // The first new try is for a service that was only restarting. After that it should look for the song afresh.
+        guard let song, let item = load(song, original: original, again: fails > 1) else { return }
         retried = original
+        self.fails = fails
         disarm()
         upcoming = nil
         blend = nil
@@ -210,6 +222,26 @@ final class MusicPlayer {
         time = start
     }
 
+    /// Waits a little longer each time, about 15 seconds in all, and then plays on from the same spot.
+    private func tryAgain() {
+        let wait = [3, 5, 7][fails], count = fails + 1, id = song?.online?.videoId ?? ""
+        NSLog("Marquee: trying %@ again in %d s", id, wait)
+        // iOS puts an app that isn't making sound to sleep, unless it asks for a moment.
+        let awake = UIApplication.shared.beginBackgroundTask(withName: "song")
+        again = Task {
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled { again = nil; begin(at: time, fails: count) }
+            UIApplication.shared.endBackgroundTask(awake)
+        }
+        // Otherwise the queue would move on to the next song by itself.
+        upcoming = nil
+        player.removeAllItems()
+    }
+    private func giveUp() {
+        again?.cancel()
+        again = nil
+    }
+
     private func started(_ song: Item, _ item: AVPlayerItem) {
         time = 0
         reported = 0
@@ -221,6 +253,7 @@ final class MusicPlayer {
                 let me = MusicPlayer.shared
                 guard me.current === item else { return }
                 if !me.retried, me.song?.online == nil { me.begin(original: true); return }
+                if me.song?.online != nil, me.fails < 3 { return me.tryAgain() }
                 me.problem = "Couldn't play \(me.song?.title ?? "this song")."
                 me.player.pause()
             }
@@ -402,6 +435,7 @@ final class MusicPlayer {
         blend = (mix, true)
         index = n
         retried = false
+        fails = 0
         started(mix.to, item)
     }
 
@@ -417,11 +451,12 @@ final class MusicPlayer {
             blend = nil
             disarm()
             retried = false
+            fails = 0
             if let song { started(song, next.item) }
         } else if player.currentItem == nil, let next = upcoming, next.item.status == .failed {
             index = next.index // the queue drops a song that failed while waiting, so give it its second try
             begin(original: song?.online == nil)
-        } else if player.currentItem == nil, song != nil {
+        } else if player.currentItem == nil, song != nil, again == nil {
             time = 0
             showOnLockScreen()
         }
@@ -430,7 +465,7 @@ final class MusicPlayer {
     private func statusChanged() {
         // Paused by a phone call, or waiting for the network: the moment that was planned is no longer right.
         if player.timeControlStatus != .playing { disarm() }
-        let now = player.timeControlStatus != .paused && player.currentItem != nil
+        let now = again != nil || player.timeControlStatus != .paused && player.currentItem != nil
         guard now != playing else { return }
         playing = now
         showOnLockScreen()

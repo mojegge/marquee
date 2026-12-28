@@ -496,9 +496,13 @@ final class Jellyfin {
     // Links carry the sign-in as ApiKey: newer Jellyfin servers refuse the older api_key. Marquee's own service still uses api_key.
 
     /// `original` skips Jellyfin's choosing and takes the file as it is, for when the first way fails.
-    func songURL(_ song: Item, original: Bool = false) -> URL? {
+    /// `again` makes Marquee's own service look for the song afresh.
+    func songURL(_ song: Item, original: Bool = false, again: Bool = false) -> URL? {
         guard let me else { return nil }
-        if let online = song.online { return URL(string: "\(service)/stream/\(online.videoId)?" + Self.query(["api_key": me.token])) }
+        if let online = song.online {
+            let more: [String: Any?] = again ? ["retry": 1, "q": song.title + " " + (song.artists?.first ?? "")] : [:]
+            return URL(string: "\(service)/stream/\(online.videoId)?" + Self.query(more.merging(["api_key": me.token]) { a, _ in a }))
+        }
         if original { return URL(string: "\(base)/Audio/\(song.id)/stream?" + Self.query(["Static": true, "DeviceId": me.device, "ApiKey": me.token])) }
         // The original file when iOS can play it. Anything else (Opus, for one) arrives as AAC in pieces, so skipping around still works.
         return URL(string: "\(base)/Audio/\(song.id)/universal?" + Self.query([
