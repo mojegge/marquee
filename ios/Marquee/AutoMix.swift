@@ -89,7 +89,7 @@ final class AutoMix {
         var own = file
         if own == nil, !streamed { own = try await SongCache.shared.get(a) }
         let (sound, meta) = try await clip
-        try Task.checkCancelled()
+        try Task.checkCancellation()
         let made = try await Joiner.join(sound, aFrom: meta.aFrom, bAt: meta.bAt, bEnd: meta.bEnd, first: own, next: next)
         return Mix(from: a, to: b, leave: made.leave, enter: meta.bAt, offset: made.offset, clear: made.clear, asset: made.asset, transition: made.transition, song: made.song)
     }

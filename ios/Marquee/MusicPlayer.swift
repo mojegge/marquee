@@ -260,7 +260,8 @@ final class MusicPlayer {
         let file = blend != nil ? SongCache.shared.ready(song) : (item.asset as? AVURLAsset).flatMap { $0.url.isFileURL ? $0.url : nil }
         Task {
             // Songs that arrive in pieces have no tracks to look at.
-            let streamed = file == nil && ((try? await item.asset.loadTracks(withMediaType: .audio))?.isEmpty ?? true)
+            var streamed = false
+            if file == nil { streamed = (try? await item.asset.loadTracks(withMediaType: .audio))?.isEmpty ?? true }
             guard player.currentItem === item, self.song == song, following(automatic: true).map({ queue[$0] }) == next else { return }
             AutoMix.shared.prepare(song, next, file: file, streamed: streamed)
         }
