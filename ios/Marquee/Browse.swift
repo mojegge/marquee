@@ -14,12 +14,27 @@ struct Hero: View {
     let items: [Item]
     @State private var start = Int.random(in: 0..<97)
     @Environment(\.theme) private var theme
+    /// Fades into the page. Dark writing on a light look also needs the picture paler behind it, and at the top for the clock and the name.
+    private var fade: [Gradient.Stop] {
+        let page = theme.background
+        return theme.light
+            ? [.init(color: page.opacity(0.9), location: 0), .init(color: page.opacity(0.72), location: 0.17), .init(color: page.opacity(0), location: 0.3),
+               .init(color: page.opacity(0.1), location: 0.42), .init(color: page.opacity(0.82), location: 0.62), .init(color: page, location: 0.88)]
+            : [.init(color: page.opacity(0), location: 0.35), .init(color: page.opacity(0.5), location: 0.675), .init(color: page, location: 1)]
+    }
+    /// The system's dots are white, which can't be seen on a light page.
+    private func dots() {
+        let all = UIPageControl.appearance()
+        all.currentPageIndicatorTintColor = theme.light ? UIColor(theme.accent) : nil
+        all.pageIndicatorTintColor = theme.light ? UIColor(theme.accent.opacity(0.3)) : nil
+    }
 
     var body: some View {
+        let _ = dots()
         TabView {
             ForEach(Array(items.enumerated()), id: \.element) { n, it in
                 Artwork(item: it, kind: .backdrop, width: 1280)
-                    .overlay { LinearGradient(colors: [.clear, theme.background.opacity(0.5), theme.background], startPoint: .init(x: 0.5, y: 0.35), endPoint: .bottom) }
+                    .overlay { LinearGradient(stops: fade, startPoint: .top, endPoint: .bottom) }
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 10) {
                             BillboardPal(turn: start + n).frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, -8)

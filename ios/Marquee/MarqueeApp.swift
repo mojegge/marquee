@@ -55,7 +55,7 @@ struct RootView: View {
             Button("Cancel") { video.cancelOpening() }.glassButton()
         }.padding(28).glass(in: .rect(cornerRadius: 24))
     }
-    private var artFor: [String] { [jf.look.theme, jf.me?.userId ?? ""] + (jf.look.pals ?? []) }
+    private var artFor: [String] { [jf.look.theme, jf.me?.userId ?? "", jf.ready ? "ready" : ""] + (jf.look.pals ?? []) }
 
     @ViewBuilder private func screen(_ theme: Theme) -> some View {
         if jf.me == nil {

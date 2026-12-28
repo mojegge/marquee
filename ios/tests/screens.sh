@@ -37,8 +37,10 @@ shot crate 18 -go crate -spin YES
 shot quiz 16 -tab music -go quiz
 shot visuals 24 -tab music -album al0 -stage visuals
 shot sing 24 -tab music -album al0 -stage sing
+export LONG=1; serve "" "" # channels need films of a few minutes
 shot tv 14 -go tv
 shot tv-on 20 -go tv -tune YES
+unset LONG
 serve kuromi ""
 shot kuromi 25 -tab home -winter off
 shot kuromi-winter 25 -tab home -winter on

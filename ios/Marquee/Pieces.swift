@@ -42,9 +42,9 @@ extension EnvironmentValues { @Entry var theme = Theme() }
 extension View {
     @ViewBuilder func glassButton(prominent: Bool = false) -> some View {
         if #available(iOS 26.0, *) {
-            if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
+            if prominent { buttonStyle(.glassProminent).foregroundStyle(.white) } else { buttonStyle(.glass) }
         } else {
-            if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
+            if prominent { buttonStyle(.borderedProminent).foregroundStyle(.white) } else { buttonStyle(.bordered) }
         }
     }
     @ViewBuilder func glass<S: Shape>(in shape: S) -> some View {

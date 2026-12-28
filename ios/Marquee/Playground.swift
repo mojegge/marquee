@@ -160,8 +160,8 @@ struct CratePage: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                Text("One unwatched film from your library, picked by luck. Better ratings are rarer colours.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if films.isEmpty {
+                    Text("One unwatched film from your library, picked by luck. Better ratings are rarer colours.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Image(systemName: "shippingbox.fill").font(.system(size: 96)).foregroundStyle(LinearGradient(colors: Fun.crate.colours, startPoint: .top, endPoint: .bottom)).padding(40).symbolEffect(.pulse, isActive: busy)
                     Button { Task { await fill() } } label: { Text("Open a crate").fontWeight(.semibold).padding(.horizontal, 14).padding(.vertical, 6) }.glassButton(prominent: true).disabled(busy)
                     if let problem { Text(problem).foregroundStyle(.secondary) }
@@ -237,7 +237,7 @@ struct CrateReel: View {
     private func prize(_ film: Item) -> some View {
         let r = Self.rarity(film)
         return VStack(spacing: 12) {
-            Artwork(item: film, kind: .poster, width: 500).frame(width: 180, height: 270).clipShape(.rect(cornerRadius: 18))
+            Artwork(item: film, kind: .poster, width: 500).frame(width: 150, height: 225).clipShape(.rect(cornerRadius: 18))
                 .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(r.colour, lineWidth: 4) }.shadow(color: r.colour, radius: 26)
             Text(r.name).font(.subheadline.bold()).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 5).background(r.colour, in: .capsule)
             Text(film.title).font(.title2.bold()).multilineTextAlignment(.center)

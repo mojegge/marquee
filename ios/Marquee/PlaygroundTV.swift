@@ -232,7 +232,7 @@ struct TVGuide: View {
         do {
             channels = try await TVSchedule.channels()
             #if DEBUG
-            if UserDefaults.standard.bool(forKey: "tune") { tuned = 0 }
+            if UserDefaults.standard.bool(forKey: "tune"), !channels.isEmpty { tuned = 0 }
             #endif
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }

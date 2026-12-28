@@ -8,7 +8,7 @@ items = {}
 def add(i, name, typ, **k):
     items[i] = {"Id": i, "Name": name, "Type": typ, "ServerId": "x", "ImageTags": {"Primary": "t"}, "BackdropImageTags": ["b"] if typ in ("Movie", "Series") else [], "UserData": ud(), **k}
 for n, t in enumerate(["Harbour Lights", "The Paper Planet", "Midnight Bakery", "Northbound", "Tin Rocket", "The Quiet Orchard", "Seven Umbrellas", "Copper Sky"]):
-    add(f"m{n}", t, "Movie", ProductionYear=2015+n, OfficialRating=["PG", "U", "GB-12A"][n % 3], CommunityRating=6.5+n/5, CriticRating=70+n, RunTimeTicks=1500000000, Genres=["Animation", "Family"] if n % 2 else ["Drama"],
+    add(f"m{n}", t, "Movie", ProductionYear=2015+n, OfficialRating=["PG", "U", "GB-12A"][n % 3], CommunityRating=6.5+n/5, CriticRating=70+n, RunTimeTicks=3000000000 if os.environ.get("LONG") else 1500000000, Genres=["Animation", "Family"] if n % 2 else ["Drama"],
         Overview="A made-up film used to test the app. " * 3, People=[{"Name": "Ann Example", "Id": "p1"}], Taglines=["A test tagline"],
         MediaSources=[{"Id": f"m{n}", "Bitrate": 900000, "DefaultAudioStreamIndex": 1, "MediaStreams": [
             {"Index": 0, "Type": "Video", "Codec": "h264", "CodecTag": "avc1"}, {"Index": 1, "Type": "Audio", "Codec": "aac", "Language": "jpn", "DisplayTitle": "Japanese - AAC", "IsDefault": True},
@@ -89,7 +89,7 @@ class H(BaseHTTPRequestHandler):
         if p.endswith("/Lyrics"): return self.out({"Lyrics": [{"Text": f"Made-up line number {n}", "Start": n*15000000+1000000} for n in range(60)]})
         m = re.match(r"/Videos/\w+/hls/([\w.]+)$", p)
         if m: return self.file("hls/" + m[1], "application/vnd.apple.mpegurl" if m[1].endswith("m3u8") else "video/mp4")
-        if re.match(r"/Videos/\w+/stream", p): return self.file("film.mp4", "video/mp4")
+        if re.match(r"/Videos/\w+/stream", p): return self.file("tv.mp4" if os.environ.get("LONG") else "film.mp4", "video/mp4")
         m = re.match(r"/Items/(\w+)/PlaybackInfo", p)
         if m: return self.out({"PlaySessionId": "ps", "MediaSources": [{**items[m[1]]["MediaSources"][0], "SupportsDirectPlay": m[1] != "m1", "SupportsDirectStream": m[1] != "m1", "ETag": "e", **({"TranscodingUrl": "/Videos/m1/hls/master.m3u8?api_key=pretend"} if m[1] == "m1" else {})}]})
         if self.command in ("POST", "DELETE"): return self.out(b"", code=204)

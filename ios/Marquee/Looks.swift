@@ -67,26 +67,33 @@ final class LookArt {
     /// A cast of characters, for the looks that have one.
     private(set) var pals: [UIImage] = []
     @ObservationIgnored private var loaded = ""
+    /// What is still to be fetched.
+    @ObservationIgnored private var slots: [Slot] = [], names: [String] = []
 
     func load() async {
         let jf = Jellyfin.shared, look = jf.look, me = jf.me?.userId ?? ""
         let key = me + "|" + look.theme + "|" + (look.pals ?? []).joined(separator: ",")
-        guard key != loaded else { return }
-        loaded = key
-        pictures = [:]
-        pals = []
-        guard !me.isEmpty else { return }
-        if look.theme == "kuromi" {
-            for slot in Slot.allCases {
-                let image = await fetch("/theme/" + slot.rawValue)
-                guard loaded == key else { return }
-                pictures[slot] = image
-            }
+        if key != loaded {
+            loaded = key
+            pictures = [:]
+            pals = []
+            slots = look.theme == "kuromi" ? Slot.allCases : []
+            names = Array((look.pals ?? []).shuffled().prefix(12))
         }
-        for name in (look.pals ?? []).shuffled().prefix(12) {
-            let image = await fetch("/theme/pal/" + name)
-            guard loaded == key else { return }
-            if let image { pals.append(image) }
+        // This also runs again once the server has been found, for anything that couldn't be fetched before.
+        guard !me.isEmpty else { return }
+        for wait in [0, 2, 6, 20] where !(slots.isEmpty && names.isEmpty) {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            for slot in slots {
+                let image = await fetch("/theme/" + slot.rawValue)
+                guard loaded == key, !Task.isCancelled else { return }
+                if let image { pictures[slot] = image; slots.removeAll { $0 == slot } }
+            }
+            for name in names {
+                let image = await fetch("/theme/pal/" + name)
+                guard loaded == key, !Task.isCancelled else { return }
+                if let image { pals.append(image); names.removeAll { $0 == name } }
+            }
         }
     }
 
@@ -217,6 +224,15 @@ struct Wordmark: View {
         }
         .shadow(color: theme.light ? .clear : .black.opacity(0.5), radius: 6)
         .accessibilityElement(children: .ignore).accessibilityLabel("Marquee").accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Lets the picture at the top of a page run into the page. On a light look the clock above it is black, so the top is paler too.
+struct Fade: View {
+    @Environment(\.theme) private var theme
+    var body: some View {
+        LinearGradient(colors: [theme.background.opacity(0), theme.background], startPoint: .center, endPoint: .bottom)
+        if theme.light { LinearGradient(colors: [theme.background.opacity(0.85), theme.background.opacity(0)], startPoint: .top, endPoint: .init(x: 0.5, y: 0.4)) }
     }
 }
 
