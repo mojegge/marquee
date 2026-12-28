@@ -288,6 +288,7 @@ enum Rehearsal {
                 if songs.count > 1 { Task { await MixCheck.run(songs[0], songs[1]) } }
             }
         }
+        if jf.unreachable, !Downloads.shared.isEmpty { MusicPlayer.shared.play(Downloads.shared.songs) }
         if let film = d.string(forKey: "film"), let it = try? await jf.item(film) { VideoPlayer.shared.play(it) }
         for _ in 0..<20 {
             try? await Task.sleep(for: .seconds(5))
