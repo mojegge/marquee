@@ -288,6 +288,9 @@ enum Rehearsal {
                 if songs.count > 1 { Task { await MixCheck.run(songs[0], songs[1]) } }
             }
         }
+        if d.bool(forKey: "online") { // the first one fails for a few seconds, and must not be skipped
+            MusicPlayer.shared.play(["abc", "abd"].map { OnlineSong(videoId: $0, title: "Online Tune", artists: ["Web Band"], duration: 8, explicit: false).item })
+        }
         if jf.unreachable, !Downloads.shared.isEmpty { MusicPlayer.shared.play(Downloads.shared.songs) }
         if let film = d.string(forKey: "film"), let it = try? await jf.item(film) { VideoPlayer.shared.play(it) }
         for _ in 0..<20 {

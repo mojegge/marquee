@@ -1,5 +1,5 @@
 """A pretend Jellyfin and Marquee service with made-up titles, for checking the app in the simulator."""
-import json, os, re, sys, urllib.parse
+import json, os, re, sys, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "media")
 LOG = open(os.path.expanduser("~/mock.log"), "w", buffering=1)
@@ -79,6 +79,10 @@ class H(BaseHTTPRequestHandler):
             return self.wfile.write(b'event: end\ndata: {"to": 300}\n\n')
         m = re.match(r"/Items/(\w+)/Images/(\w+)", p)
         if m: return self.file(("w" if m[2] in ("Backdrop", "Thumb") or m[1][0] == "e" else "q" if m[1][:2] in ("al", "ar", "pl", "au") else "p") + str(sum(map(ord, m[1])) % 4) + ".jpg", "image/jpeg")
+        if p == "/api/stream/abc": # away for a few seconds, like the real service when it restarts
+            H.back = getattr(H, "back", None) or time.time() + 6
+            return self.out({"error": "restarting"}, code=502) if time.time() < H.back else self.file("song.m4a", "audio/mp4")
+        if p == "/api/stream/abd": return self.file("song.m4a", "audio/mp4")
         if p.startswith("/Audio/mix") and "/Lyrics" not in p: return self.file("mixa.m4a", "audio/mp4") if "mixa" in p else self.file("mixb.mp3", "audio/mpeg")
         if p.startswith("/Audio/") and p.endswith("/universal"): return self.file("song.m4a", "audio/mp4")
         if p.endswith("/Lyrics"): return self.out({"Lyrics": [{"Text": f"Made-up line number {n}", "Start": n*15000000+1000000} for n in range(6)]})
