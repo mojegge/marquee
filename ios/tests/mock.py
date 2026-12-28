@@ -1,5 +1,6 @@
 """A pretend Jellyfin and Marquee service with made-up titles, for checking the app in the simulator."""
 import json, os, re, sys, threading, time, urllib.parse
+import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "server"))
@@ -141,5 +142,9 @@ def friend():
             if what == "leave": return together.leave(dev, {"code": code})
             do(what, **k)
         time.sleep(0.2)
+class Server(ThreadingHTTPServer):
+    def server_bind(self):   # the usual one looks up this machine's name first, which can take a Mac half a minute
+        socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = self.server_address
+server = Server(("127.0.0.1", 8123), H)
 if os.environ.get("FRIEND"): threading.Thread(target=friend, daemon=True).start()
-ThreadingHTTPServer(("127.0.0.1", 8123), H).serve_forever()
+server.serve_forever()
