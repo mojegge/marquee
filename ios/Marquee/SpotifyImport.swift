@@ -162,7 +162,7 @@ struct SpotifyImportView: View {
         let songs = jf.allowed(list.songs)
         return LazyVStack(alignment: .leading, spacing: 4) {
             ForEach(songs.indices, id: \.self) { i in
-                SongRow(song: songs[i]) { MusicPlayer.shared.play(songs, at: i) }
+                SongRow(song: songs[i]) { MusicPlayer.shared.play(songs, at: i) }.padding(.horizontal, -18) // the row brings its own margins
             }
             if !list.missing.isEmpty {
                 Text("Not found").font(.headline).padding(.top)
