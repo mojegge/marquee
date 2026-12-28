@@ -11,10 +11,12 @@ struct RootView: View {
     @State private var jf = Jellyfin.shared
     @State private var video = VideoPlayer.shared
     @State private var music = MusicPlayer.shared
+    @AppStorage("winter") private var winter = "auto"
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        let theme = Theme(jf.look.theme)
+        // The sign-in page is plain Marquee: looks belong to a person.
+        let theme = jf.me == nil ? Theme() : Theme(jf.look.theme, winter: Winter.on(winter)), _ = LookFont.use(theme.name)
         Group {
             if jf.me == nil {
                 SignInView()
@@ -28,18 +30,21 @@ struct RootView: View {
                     Button("Sign out") { jf.signOut() }.glassButton()
                 }
             } else if jf.ready {
-                MainTabs().id(jf.me?.userId)
+                MainTabs().id("\(jf.me?.userId ?? "") \(theme.name)")
+                    .overlay { if let winter = theme.winter { Snowfall(colour: UIColor(winter.flake)).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true) } }
             } else {
-                ProgressView().controlSize(.large)
+                Loading()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.background.ignoresSafeArea())
+        .background(LookBackdrop())
         .overlay { if video.opening { ProgressView().controlSize(.large).padding(28).glass(in: .rect(cornerRadius: 24)) } }
+        .font(.body)
         .environment(\.theme, theme)
         .tint(theme.accent)
         .preferredColorScheme(theme.light ? .light : .dark)
         .task(id: jf.me) { if !jf.ready { await jf.start() } } // also runs when a film closes, which must not start over
+        .task(id: jf.look.theme + (jf.look.pals ?? []).joined() + (jf.me?.userId ?? "")) { await LookArt.shared.load() }
         .onChange(of: phase) { if phase == .active, jf.unreachable { Task { await jf.start() } } }
         .alert("Sorry", isPresented: .init(get: { video.problem != nil }, set: { if !$0 { video.problem = nil } })) {} message: { Text(video.problem ?? "") }
         .alert("Music", isPresented: .init(get: { music.problem != nil }, set: { if !$0 { music.problem = nil } })) {} message: { Text(music.problem ?? "") }
@@ -93,12 +98,38 @@ struct Pages<Root: View>: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            root.background(theme.background.ignoresSafeArea())
-                .navigationDestination(for: Item.self) { ItemPage(item: $0).background(theme.background.ignoresSafeArea()) }
+            dressed(root)
+                .navigationDestination(for: Item.self) { dressed(ItemPage(item: $0)) }
+                .navigationDestination(for: Extra.self) { dressed(ExtraPage(extra: $0)) }
         }
         #if DEBUG
         .task { if let id = UserDefaults.standard.string(forKey: "open"), path.isEmpty, let it = try? await Jellyfin.shared.item(id) { path.append(it) } }
+        .task { if let name = UserDefaults.standard.string(forKey: "go"), path.isEmpty, let extra = Extra(name) { path.append(extra) } }
         #endif
+    }
+
+    private func dressed<V: View>(_ page: V) -> some View {
+        page.background(LookBackdrop()).foregroundStyle(theme.light ? AnyShapeStyle(theme.ink) : AnyShapeStyle(.primary))
+    }
+}
+
+/// Pages that aren't about one title.
+enum Extra: Hashable {
+    case collections, collection(String)
+
+    init?(_ name: String) {
+        if name == "collections" { self = .collections }
+        else if FilmCollection.all.contains(where: { $0.id == name }) { self = .collection(name) } else { return nil }
+    }
+}
+
+struct ExtraPage: View {
+    let extra: Extra
+    var body: some View {
+        switch extra {
+        case .collections: CollectionsPage()
+        case .collection(let id): if let set = FilmCollection.all.first(where: { $0.id == id }) { CollectionPage(set: set) }
+        }
     }
 }
 
@@ -230,6 +261,7 @@ struct AccountView: View {
                     }
                     NavigationLink { SignInView(adding: true) } label: { Label("Add someone", systemImage: "plus") }
                 }
+                LookSettings()
                 Section {
                     Toggle("Hide explicit music", isOn: .init(get: { jf.hidesExplicit }, set: { on in
                         Task { do { try await jf.setHidesExplicit(on) } catch { filterProblem = true } }

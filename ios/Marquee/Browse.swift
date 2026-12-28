@@ -12,15 +12,17 @@ struct Shelf: Identifiable {
 
 struct Hero: View {
     let items: [Item]
+    @State private var start = Int.random(in: 0..<97)
     @Environment(\.theme) private var theme
 
     var body: some View {
         TabView {
-            ForEach(items) { it in
+            ForEach(Array(items.enumerated()), id: \.element) { n, it in
                 Artwork(item: it, kind: .backdrop, width: 1280)
                     .overlay { LinearGradient(colors: [.clear, theme.background.opacity(0.5), theme.background], startPoint: .init(x: 0.5, y: 0.35), endPoint: .bottom) }
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 10) {
+                            BillboardPal(turn: start + n).frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, -8)
                             Text(it.title).font(.largeTitle.weight(.heavy)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
                             Text([it.productionYear.map(String.init), it.officialRating, it.genres?.prefix(2).joined(separator: ", ")].compactMap { $0 }.joined(separator: " · "))
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -37,17 +39,24 @@ struct Hero: View {
     }
 }
 
-struct ShelvesView<Top: View>: View {
+struct ShelvesView<Middle: View>: View {
     let hero: [Item]
+    /// The rows above and below the ones in the middle, which look after themselves.
+    let first: [Shelf]
     let shelves: [Shelf]
-    @ViewBuilder var bottom: Top
+    @ViewBuilder var middle: Middle
+    @Environment(\.theme) private var theme
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 26) {
             if !hero.isEmpty { Hero(items: hero) }
+            if let winter = theme.winter { Lights(winter: winter).padding(.vertical, hero.isEmpty ? 0 : -14) }
+            ForEach(first) { Row(title: $0.title, items: $0.items, shape: $0.shape, plays: $0.plays) }
+            middle
             ForEach(shelves) { Row(title: $0.title, items: $0.items, shape: $0.shape, plays: $0.plays) }
-            bottom
-        }.padding(.bottom, 24)
+            Parade()
+            if let winter = theme.winter { Clearing(winter: winter) }
+        }.padding(.bottom, theme.winter == nil ? 24 : 0)
     }
 }
 
@@ -65,13 +74,12 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             if let problem, !loaded { LoadProblem(text: problem) { Task { await load() } } }
-            else if !loaded { ProgressView().controlSize(.large).padding(.top, 240).frame(maxWidth: .infinity) }
-            else { ShelvesView(hero: hero, shelves: watching + more) { EmptyView() } }
+            else if !loaded { Loading().padding(.top, 240) }
+            else { ShelvesView(hero: hero, first: watching, shelves: more) { CollectionsRow() } }
         }
         .ignoresSafeArea(edges: hero.isEmpty ? [] : .top)
-        .navigationTitle(hero.isEmpty ? "Home" : "")
-        .navigationBarTitleDisplayMode(hero.isEmpty ? .automatic : .inline)
-        .modifier(AccountButton())
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(AccountButton()).modifier(WordmarkBar())
         .refreshable { await load() }
         // Not tied to the page being in front, so opening a film early doesn't cut the rows short.
         .task { if !started { started = true; Task { await load(); if !loaded { started = false } } } }
@@ -147,12 +155,12 @@ struct KidsHomeView: View {
     var body: some View {
         ScrollView {
             if let problem, shelves.isEmpty { LoadProblem(text: problem) { Task { await load() } } }
-            else if shelves.isEmpty { ProgressView().controlSize(.large).padding(.top, 240).frame(maxWidth: .infinity) }
-            else { ShelvesView(hero: hero, shelves: shelves) { EmptyView() } }
+            else if shelves.isEmpty { Loading().padding(.top, 240) }
+            else { ShelvesView(hero: hero, first: Array(shelves.prefix(2)), shelves: Array(shelves.dropFirst(2))) { CollectionsRow() } }
         }
         .ignoresSafeArea(edges: hero.isEmpty ? [] : .top)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(AccountButton())
+        .modifier(AccountButton()).modifier(WordmarkBar())
         .refreshable { await load() }
         .task { if shelves.isEmpty { await load() } }
         .onChange(of: video.closed) { Task { await load() } }
@@ -292,6 +300,7 @@ struct SearchView: View {
                 if text.trimmingCharacters(in: .whitespaces).count < 2 {
                     Row(title: "Something you haven't watched", items: ideas)
                 } else {
+                    CollectionsRow(text: text)
                     Row(title: "Films", items: found.filter { $0.type == "Movie" })
                     Row(title: "Shows", items: found.filter { $0.type == "Series" })
                     songs("Songs", found.filter { $0.type == "Audio" })
@@ -319,7 +328,7 @@ struct SearchView: View {
     @ViewBuilder private func songs(_ title: String, _ list: [Item]) -> some View {
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title3.bold()).padding(.horizontal, 18).accessibilityAddTraits(.isHeader)
+                RowTitle(title: title)
                 ForEach(list.prefix(8)) { song in SongRow(song: song) { MusicPlayer.shared.play(list, at: list.firstIndex(of: song) ?? 0) } }
             }
         }

@@ -42,7 +42,7 @@ struct TitlePage: View {
                     Row(title: "More like this", items: similar)
                 }.padding(.bottom, 24)
             } else if let problem { LoadProblem(text: problem) { Task { await load() } } }
-            else { ProgressView().controlSize(.large).padding(.top, 240).frame(maxWidth: .infinity) }
+            else { Loading().padding(.top, 240) }
         }
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
@@ -71,6 +71,7 @@ struct TitlePage: View {
             }
             if it.type != "Series", it.resumeSeconds > 0 { Text("Stopped at \(clock(it.resumeSeconds)) of \(clock(it.seconds))").font(.footnote).foregroundStyle(.secondary) }
             if let source = it.mediaSources?.first { tracks(source, it) }
+            CollectionChips(item: it)
             if let line = it.taglines?.first, !line.isEmpty { Text(line).italic().foregroundStyle(.secondary) }
             if let overview = it.overview { Text(overview) }
             let cast = (it.people ?? []).prefix(6).compactMap(\.name)
@@ -190,7 +191,7 @@ struct FolderPage: View {
                 }.padding(.horizontal, 18)
                 if items.isEmpty { ContentUnavailableView("Nothing here", systemImage: "folder") }
             } else if let problem { LoadProblem(text: problem) { Task { await load() } } }
-            else { ProgressView().padding(.top, 200).frame(maxWidth: .infinity) }
+            else { Loading().padding(.top, 200) }
         }
         .navigationTitle(item.title)
         .task { if items == nil { await load() } }
