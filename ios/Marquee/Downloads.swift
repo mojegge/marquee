@@ -83,6 +83,15 @@ final class Downloads {
         c.timeoutIntervalForRequest = 180
         return URLSession(configuration: c, delegate: courier, delegateQueue: nil)
     }()
+    /// For when iOS won't download in the background: the same, but only while the app is running.
+    @ObservationIgnored private lazy var plain: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.httpMaximumConnectionsPerHost = 2
+        c.timeoutIntervalForRequest = 180
+        return URLSession(configuration: c, delegate: courier, delegateQueue: nil)
+    }()
+    @ObservationIgnored private var background = true
+    private func allTasks() async -> [URLSessionTask] { await session.allTasks + plain.allTasks }
 
     var isEmpty: Bool { shelf.songs.isEmpty }
     var songs: [Item] { Jellyfin.shared.allowed(shelf.songs.values.sorted { $0.when > $1.when }.map(\.item)) }
@@ -175,7 +184,7 @@ final class Downloads {
 
     private func fetch(_ song: Item, attempt: Int) {
         guard let request = SongFile.request(song, attempt: attempt) else { return }
-        let task = session.downloadTask(with: request)
+        let task = (background ? session : plain).downloadTask(with: request)
         task.taskDescription = [owner, song.id, String(attempt)].joined(separator: "|")
         task.resume()
     }
@@ -200,10 +209,10 @@ final class Downloads {
     /// Starts anything that was asked for but isn't on its way, such as after leaving home, where the server has another address.
     func carryOn() async {
         let mine = owner
-        guard !shelf.waiting.isEmpty else { return }
+        guard !shelf.waiting.isEmpty, Jellyfin.shared.ready else { return }
         let hosts = Set([Jellyfin.shared.base, Jellyfin.shared.host].compactMap { URL(string: $0)?.host() })
         var busy = Set<String>()
-        for task in await session.allTasks {
+        for task in await allTasks() {
             guard let tag = Tag(task.taskDescription), tag.owner == mine else { continue }
             if hosts.contains(task.originalRequest?.url?.host() ?? "") { busy.insert(tag.song) } else { task.cancel() }
         }
@@ -217,7 +226,7 @@ final class Downloads {
         batch = 0
         tidyCollections()
         store()
-        Task { for task in await session.allTasks where Tag(task.taskDescription)?.owner == mine { task.cancel() } }
+        Task { for task in await allTasks() where Tag(task.taskDescription)?.owner == mine { task.cancel() } }
     }
 
     struct Tag {
@@ -227,6 +236,11 @@ final class Downloads {
             guard parts.count == 3, let n = Int(parts[2]) else { return nil }
             (owner, song, attempt) = (parts[0], parts[1], n)
         }
+    }
+
+    fileprivate func refused(_ tag: Tag) async {
+        background = false
+        if tag.owner == owner, let waiting = shelf.waiting[tag.song] { fetch(waiting.item, attempt: tag.attempt) }
     }
 
     fileprivate func arrived(_ tag: Tag, _ file: URL?) async {
@@ -277,7 +291,8 @@ final class Downloads {
         }
     }
     private func tidyCollections() {
-        shelf.collections.removeAll { c in !c.songs.contains { shelf.songs[$0] != nil || shelf.waiting[$0] != nil } }
+        let known = Set(shelf.songs.keys).union(shelf.waiting.keys)
+        shelf.collections.removeAll { known.isDisjoint(with: $0.songs) }
     }
     private func store() { Self.write(shelf, owner) }
 
@@ -316,7 +331,10 @@ private final class Courier: NSObject, URLSessionDownloadDelegate, @unchecked Se
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let error, (error as? URLError)?.code != .cancelled, let tag = Downloads.Tag(task.taskDescription) else { return }
         NSLog("Marquee: download failed: %@", String(describing: error))
-        tell(tag, nil)
+        if (error as? URLError)?.code == .unknown, session.configuration.identifier != nil {
+            let job = Task { @MainActor in await Downloads.shared.refused(tag) }
+            lock.withLock { work.append(job) }
+        } else { tell(tag, nil) }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

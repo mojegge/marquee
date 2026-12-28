@@ -197,20 +197,20 @@ enum Joiner {
         let length = try await sound.load(.duration).seconds, songLength = try await song.load(.duration).seconds
         guard aFrom > 1, length > 4, bAt < length - 1 else { throw Problem("That mix is too short.") }
 
-        var leave = aFrom
+        var leave = snap(aFrom)
         if let first {
             let asset = SongFile.asset(first)
             guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw Problem("No sound in the song.") }
-            let shift = try find(samples(sound, soundTrack, from: 0, length: 0.8), in: samples(asset, track, from: aFrom - 0.3, length: 1.4))
-            leave = aFrom - 0.3 + shift
+            let shift = try find(samples(sound, soundTrack, from: 0, length: 0.8), in: samples(asset, track, from: leave - 0.3, length: 1.4))
+            leave = snap(leave - 0.3 + shift)
         }
         // The last second of the transition is the next song, untouched.
-        let probe = length - 1.2
-        let guess = bEnd - 1.2
+        let probe = snap(length - 1.2)
+        let guess = snap(bEnd - 1.2)
         guard guess > 0.3, guess + 2 < songLength else { throw Problem("That mix ends too close to the end.") }
         let shift = try find(samples(sound, soundTrack, from: probe, length: 0.8), in: samples(song, songTrack, from: guess - 0.3, length: 1.4))
-        let offset = guess - 0.3 + shift - probe
-        let clear = length - 0.4
+        let offset = snap(guess - 0.3 + shift - probe)
+        let clear = snap(length - 0.4)
 
         let made = AVMutableComposition()
         guard let one = made.addMutableTrack(withMediaType: .audio, preferredTrackID: 1), let two = made.addMutableTrack(withMediaType: .audio, preferredTrackID: 2) else { throw Problem("Couldn't build a mix.") }
@@ -219,7 +219,9 @@ enum Joiner {
         return Joined(asset: made.copy() as? AVComposition ?? made, leave: leave, offset: offset, clear: clear, transition: one.trackID, song: two.trackID)
     }
 
-    static func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 176_400) }
+    /// Whole samples, so that joined pieces never sit half a sample apart.
+    static func time(_ seconds: Double) -> CMTime { CMTime(value: CMTimeValue((seconds * rate).rounded()), timescale: 44_100) }
+    static func snap(_ seconds: Double) -> Double { (seconds * rate).rounded() / rate }
 
     /// The volume curves for a transition: in at the start, and over to the song itself at the end.
     static func curves(_ mix: AutoMix.Mix) -> [AVMutableAudioMixInputParameters] {

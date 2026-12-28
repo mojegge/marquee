@@ -21,53 +21,57 @@ struct RootView: View {
     var body: some View {
         // The sign-in page is plain Marquee: looks belong to a person.
         let theme = jf.me == nil ? Theme() : Theme(jf.look.theme, winter: Winter.on(winter)), _ = LookFont.use(theme.name)
-        Group {
-            if jf.me == nil {
-                SignInView()
-            } else if jf.unreachable, !saved.isEmpty {
-                OfflineView { await jf.start() }
-            } else if jf.unreachable {
-                ContentUnavailableView {
-                    Label("Can't reach your server", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text("Check your internet connection, then try again.")
-                } actions: {
-                    Button("Try again") { Task { await jf.start() } }.glassButton(prominent: true)
-                    Button("Sign out") { jf.signOut() }.glassButton()
-                }
-            } else if jf.ready {
-                MainTabs().id("\(jf.me?.userId ?? "") \(theme.name)")
-                    .overlay { if let winter = theme.winter { Snowfall(colour: UIColor(winter.flake)).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true) } }
-            } else {
-                Loading()
-            }
-        }
+        screen(theme)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(LookBackdrop())
-        .overlay {
-            if video.opening {
-                VStack(spacing: 16) {
-                    ProgressView().controlSize(.large)
-                    Text("Opening…").font(.headline)
-                    Button("Cancel") { video.cancelOpening() }.glassButton()
-                }.padding(28).glass(in: .rect(cornerRadius: 24))
-            }
-        }
+        .overlay { if video.opening { opening } }
         .font(.body)
         .environment(\.theme, theme)
         .tint(theme.accent)
         .preferredColorScheme(theme.light ? .light : .dark)
         .task(id: jf.me) { if !jf.ready { await jf.start() } } // also runs when a film closes, which must not start over
-        .task(id: jf.look.theme + (jf.look.pals ?? []).joined() + (jf.me?.userId ?? "")) { await LookArt.shared.load() }
-        .onChange(of: phase) {
-            guard phase == .active else { return }
-            Task { if jf.unreachable { await jf.start() } else { await saved.carryOn() } }
-        }
-        .alert("Sorry", isPresented: .init(get: { video.problem != nil }, set: { if !$0 { video.problem = nil } })) {} message: { Text(video.problem ?? "") }
-        .alert("Music", isPresented: .init(get: { music.problem != nil }, set: { if !$0 { music.problem = nil } })) {} message: { Text(music.problem ?? "") }
+        .task(id: artFor) { await LookArt.shared.load() }
+        .onChange(of: phase) { if phase == ScenePhase.active { cameBack() } }
+        .alert("Sorry", isPresented: videoProblem) {} message: { Text(video.problem ?? "") }
+        .alert("Music", isPresented: musicProblem) {} message: { Text(music.problem ?? "") }
         #if DEBUG
         .task { Task { await Rehearsal.run() } }
         #endif
+    }
+
+    // Kept apart from the body, which is otherwise too much for the compiler in one go.
+    private var videoProblem: Binding<Bool> { .init(get: { video.problem != nil }, set: { if !$0 { video.problem = nil } }) }
+    private var musicProblem: Binding<Bool> { .init(get: { music.problem != nil }, set: { if !$0 { music.problem = nil } }) }
+    private func cameBack() { Task { if jf.unreachable { await jf.start() } else { await saved.carryOn() } } }
+    private var opening: some View {
+        VStack(spacing: 16) {
+            ProgressView().controlSize(.large)
+            Text("Opening…").font(.headline)
+            Button("Cancel") { video.cancelOpening() }.glassButton()
+        }.padding(28).glass(in: .rect(cornerRadius: 24))
+    }
+    private var artFor: [String] { [jf.look.theme, jf.me?.userId ?? ""] + (jf.look.pals ?? []) }
+
+    @ViewBuilder private func screen(_ theme: Theme) -> some View {
+        if jf.me == nil {
+            SignInView()
+        } else if jf.unreachable, !saved.isEmpty {
+            OfflineView { await jf.start() }
+        } else if jf.unreachable {
+            ContentUnavailableView {
+                Label("Can't reach your server", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text("Check your internet connection, then try again.")
+            } actions: {
+                Button("Try again") { Task { await jf.start() } }.glassButton(prominent: true)
+                Button("Sign out") { jf.signOut() }.glassButton()
+            }
+        } else if jf.ready {
+            MainTabs().id("\(jf.me?.userId ?? "") \(theme.name)")
+                .overlay { if let winter = theme.winter { Snowfall(colour: UIColor(winter.flake)).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true) } }
+        } else {
+            Loading()
+        }
     }
 }
 
