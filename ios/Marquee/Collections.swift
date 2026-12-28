@@ -71,8 +71,8 @@ struct LoadedCollection: Identifiable {
     let set: FilmCollection
     let have: [String: Item]
     let missing: [String]
-    var id: String { set.id }
-    var items: [Item] { set.films.compactMap { have[$0.key] } }
+    var id: String { self.set.id }
+    var items: [Item] { self.set.films.compactMap { have[$0.key] } }
     var seen: Int { items.filter { $0.userData?.played == true }.count }
 
     /// The films to show for one running order, without headings that have nothing under them.
