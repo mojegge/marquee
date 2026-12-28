@@ -69,6 +69,7 @@ struct TitlePage: View {
                 Button { change(it, watched: !seen) } label: { Image(systemName: seen ? "checkmark.circle.fill" : "checkmark.circle").padding(.vertical, 5) }
                     .glassButton().accessibilityLabel(seen ? "Mark unwatched" : "Mark watched")
             }
+            TogetherButton(item: it, choice: choice)
             if it.type != "Series", it.resumeSeconds > 0 { Text("Stopped at \(clock(it.resumeSeconds)) of \(clock(it.seconds))").font(.footnote).foregroundStyle(.secondary) }
             if let source = it.mediaSources?.first { tracks(source, it) }
             CollectionChips(item: it)

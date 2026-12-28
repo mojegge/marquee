@@ -31,10 +31,12 @@ final class VideoPlayer: NSObject {
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var now: Playing?
     @ObservationIgnored private var controller: AVPlayerViewController?
-    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored let player = AVPlayer()
     @ObservationIgnored private var subtitles: SubtitleReader?
     @ObservationIgnored private let caption = CaptionLabel()
-    @ObservationIgnored private var inPicture = false
+    @ObservationIgnored private(set) var inPicture = false
+    /// What is in the player now.
+    var film: Item? { now?.item }
     @ObservationIgnored private var reported = 0.0
     @ObservationIgnored private var watchers: [NSKeyValueObservation] = []
 
@@ -54,7 +56,8 @@ final class VideoPlayer: NSObject {
 
     /// Plays a film or episode. A show plays its next episode.
     /// `converted` asks the server to repackage the file, for when the untouched one won't play.
-    func play(_ item: Item, from start: Double? = nil, choice: Choice = Choice(), converted: Bool = false) {
+    /// `together` is set when a room asks. Anything else played while in a room takes the room along.
+    func play(_ item: Item, from start: Double? = nil, choice: Choice = Choice(), converted: Bool = false, together: Bool = false) {
         guard !opening else { return }
         opening = true
         job = Task {
@@ -62,7 +65,9 @@ final class VideoPlayer: NSObject {
             do {
                 var item = item
                 if item.type == "Series" || item.type == "Season" { item = try await nextEpisode(of: item.type == "Season" ? item.seriesId ?? item.id : item.id) }
-                try await open(Jellyfin.shared.item(item.id), from: start, choice: choice, converted: converted)
+                item = try await Jellyfin.shared.item(item.id)
+                if !together, await Together.shared.take(item, from: start ?? item.resumeSeconds) { return }
+                try await open(item, from: start, choice: choice, converted: converted)
             } catch {
                 guard !Task.isCancelled else { return }
                 if converted { controller?.dismiss(animated: true); finish(leaving: true) }
@@ -72,8 +77,13 @@ final class VideoPlayer: NSObject {
     }
 
     func cancelOpening() { job?.cancel() }
+    /// Returns once nothing is opening any more.
+    func settled() async { await job?.value }
+    func close() { controller?.dismiss(animated: true); finish(leaving: true) }
+    /// In a room everyone goes at the same speed, so Apple's speed menu is put away.
+    func showSpeeds() { controller?.speeds = Together.shared.room == nil ? AVPlaybackSpeed.systemDefaultSpeeds : [] }
 
-    private func nextEpisode(of series: String) async throws -> Item {
+    func nextEpisode(of series: String) async throws -> Item {
         let jf = Jellyfin.shared
         if let up = try await jf.list("/Shows/NextUp", ["SeriesId": series, "Limit": 1, "EnableResumable": true]).first { return up }
         if let first = try await jf.list("/Shows/\(series)/Episodes", ["Limit": 1]).first { return first }
@@ -167,7 +177,7 @@ final class VideoPlayer: NSObject {
         subtitles = nil
         if let track = stream.track { subtitles = SubtitleReader(item: item.id, source: stream.source, track: track, from: start) }
         present()
-        player.play()
+        if Together.shared.room?.item.id == item.id { player.pause(); Together.shared.placed() } else { player.play() }
         report("", extra: ["CanSeek": true])
         if item.type == "Episode", let series = item.seriesId {
             let after = try? await jf.list("/Shows/\(series)/Episodes", ["StartItemId": item.id, "Limit": 2])
@@ -193,6 +203,17 @@ final class VideoPlayer: NSObject {
             caption.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.86),
             caption.bottomAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.bottomAnchor, constant: -28),
         ])
+        PartyBar.dress(c)
+        showSpeeds()
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        c.view.addGestureRecognizer(tap)
+    }
+
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        let party = Together.shared
+        if let bar = party.bar, party.panel, !bar.bounds.contains(tap.location(in: bar)) { party.panel = false } else { party.poke() }
     }
 
     private func show(_ c: UIViewController) {
@@ -251,6 +272,7 @@ final class VideoPlayer: NSObject {
             if was.method == "Transcode" { Task { await Jellyfin.shared.stopConverting(was.session) } }
         }
         guard leaving else { return }
+        Together.shared.leave()
         job?.cancel() // closing the player also stops a second try that is still loading
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -333,6 +355,11 @@ extension VideoPlayer: AVPlayerViewControllerDelegate {
         if c.presentingViewController == nil { show(c) }
         done(true)
     }
+}
+
+extension VideoPlayer: UIGestureRecognizerDelegate {
+    /// Apple's own taps carry on as usual.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 /// White text on a soft dark box, sized for the screen.
