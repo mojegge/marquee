@@ -38,9 +38,11 @@ enum MixCheck {
 
     private static func verdict(_ name: String, _ played: [Float], _ real: [Float], counts: Bool) {
         let level = max(vDSP.rootMeanSquare(real), 1e-6), step = Int(0.01 * Joiner.rate)
-        let worst = stride(from: 0, to: min(played.count, real.count) - step, by: step).map {
+        let away = stride(from: 0, to: min(played.count, real.count) - step, by: step).map {
             vDSP.rootMeanSquare(vDSP.subtract(Array(played[$0..<($0 + step)]), Array(real[$0..<($0 + step)]))) / level
-        }.max() ?? 9
+        }
+        let worst = away.max() ?? 9
+        if counts { NSLog("MIXCHECK %@, every 10 ms: %@", name, away.map { String(format: "%.2f", $0) }.joined(separator: " ")) }
         NSLog("MIXCHECK %@: worst 10 ms is %.3f of the sound away, %@", name, worst, worst < 0.1 ? "PASS" : counts ? "FAIL" : "not good")
     }
 
@@ -57,7 +59,7 @@ enum MixCheck {
 
     private static func mixed(_ asset: AVAsset, _ curves: [AVMutableAudioMixInputParameters], from: Double, length: Double) throws -> [Float] {
         let reader = try AVAssetReader(asset: asset)
-        reader.timeRange = CMTimeRange(start: Joiner.time(from), duration: Joiner.time(length))
+        reader.timeRange = Joiner.range(from, length)
         let output = AVAssetReaderAudioMixOutput(audioTracks: asset.tracks(withMediaType: .audio), audioSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: Joiner.rate, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
             AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])

@@ -239,10 +239,15 @@ enum Joiner {
         return [one, two]
     }
 
+    /// Compressed sound comes out wrong for a moment when it is opened halfway, so reading starts early. `collect` drops the extra.
+    static func range(_ from: Double, _ length: Double) -> CMTimeRange {
+        CMTimeRange(start: time(max(0, from - 0.3)), end: time(from + length))
+    }
+
     /// A piece of sound as single numbers, both channels added together.
     static func samples(_ asset: AVAsset, _ track: AVAssetTrack, from: Double, length: Double) throws -> [Float] {
         let reader = try AVAssetReader(asset: asset)
-        reader.timeRange = CMTimeRange(start: time(from), duration: time(length))
+        reader.timeRange = range(from, length)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
             AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])
